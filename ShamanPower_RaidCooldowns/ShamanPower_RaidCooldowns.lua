@@ -972,6 +972,10 @@ function SP:CreateCallerButtonFrame()
 	end)
 	cog:HookScript("OnLeave", function() GameTooltip:Hide() end)
 	frame.cogBtn = cog
+	-- (3.0.9.20) the Settings Button not always there: a right-click on the panel opens the settings
+	frame:SetScript("OnMouseUp", function(self, button)
+		if button == "RightButton" and SP:RaidCDSettingsButton() ~= "always" then SP:OpenFrameSettings("raidcd", self) end
+	end)
 
 	self.callerButtonFrame = frame
 	self:UpdateCallerButtonFrameStyle()
@@ -1199,7 +1203,7 @@ function SP:UpdateCallerButtons()
 	frame:Show()
 	-- Icon-only: new Mana Tide buttons at an unchanged size fire nothing the
 	-- hover-only settings button hears, so have the core hook them now.
-	if self.opt.raidCDButtonHideFrame then self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true) end
+	if self:RaidCDSettingsButton() == "hover" then self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true) end
 
 	-- Apply scale and opacity settings
 	self:UpdateCallerButtonScale()
@@ -1559,12 +1563,17 @@ function SP:UpdateCallerButtonFrameStyle()
 	if not frame then return end
 	if self.opt.raidCDButtonHideFrame then
 		frame:SetBackdrop(nil)
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
 	else
 		self:ApplyPanelBackdrop(frame)
 		ThemePaintPanel(frame)   -- the theme's colours (nothing on Standard)
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, false)
 	end
+	self:ApplySettingsButton(frame, frame.cogBtn, self:RaidCDSettingsButton())   -- (3.0.9.20)
+end
+
+-- (3.0.9.20) Settings Button: always | hover | never. Never picked: as it always was, on screen with the
+-- panel, on mouseover icons only; a right-click on the panel opens the settings whenever it isn't always there
+function SP:RaidCDSettingsButton()
+	return self:SettingsButtonMode(self.opt.raidCDSettingsBtn, self.opt.raidCDButtonHideFrame and "hover" or "always")
 end
 
 function SP:UpdateCallerButtonOpacity()
@@ -1700,6 +1709,8 @@ function SP:RaidCDDemo(on)
 			end
 			if frame.drumBtn then frame.drumBtn:Hide() end
 			self.callerCooldowns[DEMO_BL_KEY] = nil
+			-- (3.0.9.20) the button the preview hid, back as Settings Button has it (it stayed hidden before)
+			if frame.cogBtn then self:ApplySettingsButton(frame, frame.cogBtn, self:RaidCDSettingsButton()) end
 		end
 		-- Let real data take over (hides the frame when solo / unassigned)
 		self:UpdateCallerButtons()

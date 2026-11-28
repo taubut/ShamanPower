@@ -30,6 +30,8 @@
 --   chargeCount    boolean                                   cdbarShowShieldCount (true)               1
 --   colorCount     boolean                                   shieldChargeColors (true)                 1
 --   chargeBar      boolean                                   cdbarShieldChargeBar (false)              1
+--   chargeSpot     "bottomright" | "bottom" | "bottomleft" | "topright" | "top" | "topleft" | "center"
+--                                                            cdbarShieldChargeSpot ("bottomright")     1   (3.0.9.20)
 -- [effects]  (button animations: never themes)
 --   cueReady / cueReadyStyle       cdbarCueReady / cdbarCueReadyStyle ("pop")                          cooldowns
 --   cueAlmost / cueAlmostStyle     cdbarCueAlmost / cdbarCueAlmostStyle ("glow")                       cooldowns
@@ -40,13 +42,14 @@
 --   cueRunning / cueRunningStyle   cdbarCueRunning / cdbarCueRunningStyle ("red")                      1, 7
 --   cueTimeColor                   cdbarCueTimeColor                                                   all
 -- [flyout]
+--   flyoutShow      boolean                                  (none: on)                                1, 7   (3.0.9.20)
 --   flyoutDirection "auto" | "above" | "below"               cdbarFlyoutDirection ("auto")             1, 7
 --   flyoutIconSize  12..56                                   cooldownFlyoutButtonSize (22)             1, 7
 --   flyoutOpacity   0.1..1.0                                 cooldownFlyoutOpacity (1.0)               1, 7
 -- [clicks]
 --   rightClickOther boolean                                  cdbarShieldRightClickOther (false)        1
 -- [where]
---   onTotemBar      boolean                                  totemicCallOnTotemBar (false)             2
+--   onTotemBar      boolean                                  totemicCallOnTotemBar (Forever true)      2
 --
 -- Type 12 = Earth Shield (TBC Anniversary: its button on the totem bar). Not a cooldown bar item
 -- (no icon in the Items row, never copied by "all"): a data slot of its own, so Lightning / Water /
@@ -73,10 +76,10 @@ local SI_ES = { [SHIELD] = true, [IMBUE] = true, [EARTH] = true }
 local GROUPS = {
 	show    = { "runOutOnly", "runOutReady", "runOutSecs", "almostSecs" },
 	look    = { "buttonStyle", "sweep", "sweepDirection", "progressBar", "progressColor", "timeOnIcon", "ankhCount" },
-	charges = { "chargeCount", "colorCount", "chargeBar" },
+	charges = { "chargeCount", "colorCount", "chargeSpot", "chargeBar" },
 	effects = { "cueReady", "cueReadyStyle", "cueAlmost", "cueAlmostStyle", "cueGone", "cueGoneStyle", "cueMark", "cueMarkStays",
 	            "cueMissing", "cueMissingGlow", "cueRunning", "cueRunningStyle", "cueTimeColor", "cueTimeOnly" },
-	flyout  = { "flyoutDirection", "flyoutIconSize", "flyoutOpacity" },
+	flyout  = { "flyoutShow", "flyoutDirection", "flyoutIconSize", "flyoutOpacity" },
 	clicks  = { "rightClickOther" },
 	where   = { "onTotemBar" },
 }
@@ -88,10 +91,11 @@ local APPLIES = {
 	buttonStyle = SI, sweep = ALL, sweepDirection = ALL, progressBar = ALL, progressColor = ALL,
 	timeOnIcon = CDS_IMBUE, ankhCount = { [3] = true },
 	chargeCount = { [SHIELD] = true }, colorCount = { [SHIELD] = true }, chargeBar = { [SHIELD] = true },
+	chargeSpot = { [SHIELD] = true },
 	cueReady = CDS, cueReadyStyle = CDS, cueAlmost = CDS, cueAlmostStyle = CDS,
 	cueGone = SI, cueGoneStyle = SI, cueMark = SI, cueMarkStays = SI, cueMissing = SI, cueMissingGlow = SI, cueRunning = SI_ES, cueRunningStyle = SI_ES,
 	cueTimeColor = ALL, cueTimeOnly = { [SHIELD] = true },
-	flyoutDirection = SI, flyoutIconSize = SI, flyoutOpacity = SI,
+	flyoutShow = SI, flyoutDirection = SI, flyoutIconSize = SI, flyoutOpacity = SI,
 	rightClickOther = { [SHIELD] = true }, onTotemBar = { [2] = true },
 }
 
@@ -140,6 +144,7 @@ local FALLBACK = {
 	chargeCount   = function(o) return onNotFalse(o.cdbarShowShieldCount) end,
 	colorCount    = function(o) return truthy(o.shieldChargeColors) end,
 	chargeBar     = function(o) return truthy(o.cdbarShieldChargeBar) end,
+	chargeSpot    = function(o) return o.cdbarShieldChargeSpot or "bottomright" end,   -- (3.0.9.20: where it always sat)
 	cueReady        = function(o) return truthy(o.cdbarCueReady) end,
 	cueReadyStyle   = function(o) return o.cdbarCueReadyStyle or "pop" end,
 	cueAlmost       = function(o) return truthy(o.cdbarCueAlmost) end,
@@ -156,6 +161,9 @@ local FALLBACK = {
 	cueRunningStyle = function(o) return o.cdbarCueRunningStyle or "red" end,
 	cueTimeColor    = function(o) return truthy(o.cdbarCueTimeColor) end,
 	cueTimeOnly     = function(o) return truthy(o.cdbarCueTimeOnly) end,
+	-- (3.0.9.20) Show Flyout: off = the button only casts, it never opens (a request: the imbue's flyout off
+	-- on its own); on for everyone until an item is switched off
+	flyoutShow      = function() return true end,
 	flyoutDirection = function(o) return o.cdbarFlyoutDirection or "auto" end,
 	flyoutIconSize  = function(o) return o.cooldownFlyoutButtonSize or 22 end,
 	flyoutOpacity   = function(o) return o.cooldownFlyoutOpacity or 1.0 end,
@@ -345,9 +353,9 @@ end
 -- Refresh after a change: out of a fight at once; in a fight it waits for the fight's end
 -- (WoW: Forever's game-drawn shield display and the bar's buttons are made out of fights only)
 -- ---------------------------------------------------------------------------
-local REMAKE = { buttonStyle = true, onTotemBar = true }   -- the bar is made again
+local REMAKE = { buttonStyle = true, onTotemBar = true, flyoutShow = true }   -- the bar is made again (its flyouts with it)
 local SHIELD_DISPLAY = { sweep = true, sweepDirection = true, progressBar = true, chargeCount = true, colorCount = true,
-	chargeBar = true, cueTimeColor = true, cueRunning = true, cueRunningStyle = true, runOutSecs = true }
+	chargeBar = true, chargeSpot = true, cueTimeColor = true, cueRunning = true, cueRunningStyle = true, runOutSecs = true }
 
 local pending = false
 function SP:CdItemChanged(t, name)
@@ -370,6 +378,14 @@ function SP:CdItemChanged(t, name)
 			if self.UpdateCooldownFlyoutOpacity then self:UpdateCooldownFlyoutOpacity() end
 		elseif name == "rightClickOther" then
 			if self.ApplyShieldButtonClicks then self:ApplyShieldButtonClicks() end
+		elseif name == "chargeSpot" then
+			-- (3.0.9.20) the shield's number to its new spot; over the Charge Bar the bar's next pass places it
+			for _, b in ipairs(self.cooldownButtons or {}) do
+				if b.chargeText and self.PlaceShieldChargeText then
+					if b.chargeStrip then b.chargeStrip.lw = nil end
+					self:PlaceShieldChargeText(b)
+				end
+			end
 		elseif name == "progressBar" then
 			self.cdbarAnyProgressVisible = nil   -- the bar's room for its progress bars: worked out again
 		end

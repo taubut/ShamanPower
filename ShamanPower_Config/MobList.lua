@@ -77,7 +77,16 @@ local function Build()
 		if SP.TremorReminderTargetName then name, blocked = SP:TremorReminderTargetName() end
 		local hostile = UnitCanAttack("player", "target")
 		if blocked or issecretvalue(name) or issecretvalue(hostile) then
-			print("|cff0070ddShamanPower|r: Cannot add this target now: the game is hiding its name.")
+			-- (3.0.9.20) inside dungeons and raids WoW: Forever hides every enemy's name (in and out of a fight), so a
+			-- typed name can't match there either: the reminder comes up at the pull of the boss fights on its list
+			-- (FEAR_BOSS_ENCOUNTERS, ShamanPower_TremorReminder.lua). Say so, not just "hidden" (a player's report).
+			if IsInInstance() then
+				print("|cff0070ddShamanPower|r: Can't add this target: inside dungeons and raids the game hides enemy names"
+					.. " from addons. In there, Tremor Reminder comes up when a boss fight on its list starts. Names on this"
+					.. " list work in the open world.")
+			else
+				print("|cff0070ddShamanPower|r: Cannot add this target now: the game is hiding its name.")
+			end
 		elseif name and hostile then AddName(name)
 		else print("|cff0070ddShamanPower|r: target an enemy first.") end
 	end)

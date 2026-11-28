@@ -79,6 +79,10 @@ local function collect()
 			"Assigned " .. ELEMENT_NAMES[element] .. " totem")
 	end
 	add(_G["ShamanPowerAutoDropAll"], "SHAMANPOWER_DROPALL", "Drop All")
+	-- (3.0.9.20) Compact's strip: Call of the Ancestors / Spirits, each on its own Call binding
+	for _, b in ipairs(SP.AllCompactCallButtons and SP:AllCompactCallButtons() or {}) do
+		if b:IsShown() and b.spBinding then add(b, b.spBinding, b.spLabel) end
+	end
 	add(_G["ShamanPowerEarthShieldBtn"], "SHAMANPOWER_EARTH_SHIELD", "Earth Shield")   -- (Compact: the Earth Shield line)
 	-- Compact's Your Shield Line: its own binding action, so the core's override click presses the
 	-- click that casts (SetupKeybindings, KeyMouseButton). Only while the line is on: off, its key does nothing
@@ -276,6 +280,18 @@ local function onPadButton(_, button)
 	refreshOverlays(); setHoverLine()
 end
 
+-- (3.0.9.20, pafcio on Discord 11-22: "binding for additional mouse buttons seems not working") a mouse's extra button
+-- (Button4, Button5 ...) over a lit button: bound like a key (BUTTON4, SHIFT-BUTTON5 ...). Left, right and the middle
+-- button are not keys here: they keep doing what they do on the bar (the middle one pops a button out)
+local function onMouseButton(_, button)
+	if not hovered or type(button) ~= "string" then return end
+	local n = tonumber(button:match("^Button(%d+)$") or "")
+	if not n or n < 4 then return end
+	local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. "BUTTON" .. n
+	bindKey(hovered, combo)
+	refreshOverlays(); setHoverLine()
+end
+
 -- ---------------------------------------------------------------------------
 -- The mode
 -- ---------------------------------------------------------------------------
@@ -290,6 +306,15 @@ local function build()
 	cap:Hide()
 	cap:SetScript("OnKeyDown", onKey)
 	if PAD_KEYS and cap.EnableGamePadButton then cap:SetScript("OnGamePadButtonDown", onPadButton) end
+	-- (3.0.9.20) the mouse's extra buttons (onMouseButton): the catcher takes clicks but never the hover (the buttons
+	-- under it keep theirs, flyouts still open) and passes each click on to what's under it. Its script first: a mouse
+	-- script switches the frame's mouse on, so the two switches come after it
+	if cap.SetMouseClickEnabled and cap.SetPropagateMouseClicks then
+		cap:SetScript("OnMouseDown", onMouseButton)
+		cap:SetMouseClickEnabled(true)
+		if cap.SetMouseMotionEnabled then cap:SetMouseMotionEnabled(false) end
+		cap:SetPropagateMouseClicks(true)
+	end
 	local acc = 0
 	cap:SetScript("OnUpdate", function(_, elapsed)
 		acc = acc + elapsed
@@ -493,6 +518,128 @@ end
 
 function SP:ToggleKeybindMode() self:SetKeybindMode(not ACTIVE) end
 
+-- ---------------------------------------------------------------------------
+-- (3.0.9.20, the owner: "sounds awful to make a player go out of my settings to do that one bind", then "cant you just
+-- make a fucking box the player can press into to set the key?", WoW's own Key Bindings as the look, one box) one
+-- binding action's key from a key box on a settings row (General > Keybinds: Drop Moused-Over Totem; the box is
+-- ShamanPower_Config Widgets.lua KeyBox). Click the box; the next key (Shift / Ctrl / Alt too) or controller button
+-- binds it as Keybind Mode does (one key: it replaces the action's old keys) and saves. A mouse side button binds when
+-- it's clicked on the box (the catcher never takes the mouse). Escape stops and leaves the key as it was; a right-click
+-- on the box clears it. WoW's own Key Bindings window still sets it too. Out of combat only: a fight starting stops it,
+-- and the box stops it whenever it goes away, so the keyboard is never left held.
+-- ---------------------------------------------------------------------------
+local asker, asking   -- the key catcher (made on first use); { action, done } while it waits for a key
+
+local function stopAsking(bound)
+	local a = asking
+	asking = nil
+	if asker then
+		asker:UnregisterEvent("PLAYER_REGEN_DISABLED")
+		if not InCombatLockdown() then
+			asker:EnableKeyboard(false)
+			if PAD_KEYS and asker.EnableGamePadButton then asker:EnableGamePadButton(false) end
+		end
+		asker:Hide()
+	end
+	if a and a.done then pcall(a.done, bound and true or false) end
+end
+
+local function settingsChanged()
+	local reg = LibStub and LibStub("AceConfigRegistry-3.0", true)
+	if reg then reg:NotifyChange("ShamanPower") end
+end
+
+local function withMods(key)
+	return (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
+end
+
+-- one key for the action (as in Keybind Mode): the new key, then its old keys let go; saved
+function SP:BindActionKey(action, key)
+	if InCombatLockdown() or type(action) ~= "string" or type(key) ~= "string" then return false end
+	local old = { GetBindingKey(action) }
+	local previous = GetBindingAction(key)
+	if not SetBinding(key, action) then return false end
+	for _, k in ipairs(old) do
+		if k ~= key then SetBinding(k) end
+	end
+	SaveBindings(GetCurrentBindingSet())
+	if previous and previous ~= "" and previous ~= action then
+		local was = GetBindingText and GetBindingText(previous, "BINDING_NAME_") or previous
+		print("|cff0070ddShamanPower|r: " .. key .. " was " .. tostring(was) .. "; it now does "
+			.. tostring(_G["BINDING_NAME_" .. action] or action) .. ".")
+	end
+	settingsChanged()
+	return true
+end
+
+-- the action's keys taken off; saved
+function SP:ClearActionKeys(action)
+	if InCombatLockdown() or type(action) ~= "string" then return false end
+	local had = false
+	for _, k in ipairs({ GetBindingKey(action) }) do SetBinding(k); had = true end
+	if had then SaveBindings(GetCurrentBindingSet()) end
+	settingsChanged()
+	return had
+end
+
+local function askBind(key)
+	local a = asking
+	if not a then return end
+	stopAsking(SP:BindActionKey(a.action, key))
+end
+
+local function askKey(_, key)
+	if not asking or MODIFIER_KEYS[key] then return end
+	if key == "ESCAPE" then stopAsking(false) return end
+	askBind(withMods(key))
+end
+
+local function askPad(_, button)
+	if asking and type(button) == "string" and button:match("^PAD") then askBind(withMods(button)) end
+end
+
+-- a mouse button clicked on the key box while it waits: its side buttons (Button4 and up) bind; left, right and
+-- middle never do. True when it bound.
+function SP:KeyCaptureMouse(button)
+	if not asking or type(button) ~= "string" then return false end
+	local n = tonumber(button:match("^Button(%d+)$") or "")
+	if n and n >= 4 then askBind(withMods("BUTTON" .. n)) return true end
+	return false
+end
+
+-- the action waiting for a key (nil: none)
+function SP:KeyCaptureAction() return asking and asking.action or nil end
+
+-- stop waiting (the key stays as it was)
+function SP:KeyCaptureStop() if asking then stopAsking(false) end end
+
+-- wait for the action's key; done(bound) when it ends: a key bound (true), or stopped (false)
+function SP:KeyCaptureStart(action, done)
+	if InCombatLockdown() then print("|cff0070ddShamanPower|r: Leave combat before setting a key.") return false end
+	if type(action) ~= "string" then return false end
+	if asking then stopAsking(false) end
+	if not asker then
+		asker = CreateFrame("Frame", "ShamanPowerKeyAsk", UIParent)
+		asker:SetAllPoints(UIParent)
+		asker:SetFrameStrata("TOOLTIP")
+		asker:EnableMouse(false)
+		asker:Hide()
+		asker:SetScript("OnKeyDown", askKey)
+		if PAD_KEYS and asker.EnableGamePadButton then asker:SetScript("OnGamePadButtonDown", askPad) end
+		asker:SetScript("OnEvent", function() stopAsking(false) end)   -- (a fight starting: before the lockdown)
+	end
+	asking = { action = action, done = done }
+	-- a typing box with the focus (the settings search) would take the key first
+	local typing = GetCurrentKeyBoardFocus and GetCurrentKeyBoardFocus()
+	if typing and typing.ClearFocus then typing:ClearFocus() end
+	asker:RegisterEvent("PLAYER_REGEN_DISABLED")
+	asker:Show()
+	asker:EnableKeyboard(true)
+	asker:SetPropagateKeyboardInput(false)
+	if PAD_KEYS and asker.EnableGamePadButton then asker:EnableGamePadButton(true) end
+	return true
+end
+
 -- Flyout totems bound here have CLICK bindings: the core's key text shows them
 -- (ButtonKeybindText, UpdateFlyoutKeybindText), in the order Keybind Shown picks.
 
@@ -529,5 +676,11 @@ do
 			hidden = function() return not isShaman() end,
 			func = function() SP:SetKeybindMode(true) end,
 		}
+		-- (3.0.9.20) Drop Moused-Over Totem: its line is drawn as a key box (ShamanPower_Config Widgets.lua KeyBox), as in
+		-- WoW's Key Bindings; the line's own text stays for the settings search
+		if vis.args.flyout_hover_key then
+			SP.OptionCustomRow = SP.OptionCustomRow or {}
+			SP.OptionCustomRow[vis.args.flyout_hover_key] = "keybox_flyout_hover"
+		end
 	end
 end

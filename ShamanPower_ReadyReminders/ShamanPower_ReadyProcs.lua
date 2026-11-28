@@ -47,11 +47,12 @@ local function signature(e)
 	local bc = IconOpt(e, "borderColor")
 	local gc = IconOpt(e, "glowColor")
 	return table.concat({ s, tostring(IconOpt(e, "iconShape")), tostring(SP.IconShapeOf and SP:IconShapeOf("ready")),
-		tostring(IconOpt(e, "hideBackground")), tostring(IconOpt(e, "hideBorder")),
+		tostring(IconOpt(e, "hideBackground")), tostring(IconOpt(e, "hideBorder")), tostring(IconOpt(e, "darkEdge")),
 		tostring(bc and (bc.r or bc[1])) .. tostring(bc and (bc.g or bc[2])) .. tostring(bc and (bc.b or bc[3])),
 		tostring(IconOpt(e, "readyEffect") or "glow"), tostring(IconOpt(e, "glowShape") or (SP.opt and SP.opt.glowShape)),
 		tostring(gc and (gc.r or gc[1])) .. tostring(gc and (gc.g or gc[2])) .. tostring(gc and (gc.b or gc[3])),
-		tostring(IconOpt(e, "glowThick")) }, "|")   -- (3.0.9.16: Proc Glow's Glow Thickness)
+		tostring(IconOpt(e, "glowThick")),   -- (3.0.9.16: Proc Glow's Glow Thickness)
+		tostring(IconOpt(e, "procTime")) }, "|")   -- (3.0.9.20: Time Left)
 end
 
 -- the reminder's look on `host` (the game's button, or a frame of ours): backing, icon, edge,
@@ -61,15 +62,35 @@ local function draw(host, e)
 	local parts = Buff.NewParts(host)
 	local hideBg = IconOpt(e, "hideBackground") and true or false
 	local ed = (s >= 24) and 2 or 1
+	local pin = (IconOpt(e, "darkEdge") == false) and 0 or ed   -- (3.0.9.20) Dark Edge off: the picture to the edge
 	parts.bg:SetColorTexture(0, 0, 0, 0.6); parts.bg:SetShown(not hideBg)
 	parts.icon:ClearAllPoints()
-	parts.icon:SetPoint("TOPLEFT", parts.art, "TOPLEFT", ed, -ed); parts.icon:SetPoint("BOTTOMRIGHT", parts.art, "BOTTOMRIGHT", -ed, ed)
+	parts.icon:SetPoint("TOPLEFT", parts.art, "TOPLEFT", pin, -pin); parts.icon:SetPoint("BOTTOMRIGHT", parts.art, "BOTTOMRIGHT", -pin, pin)
 	parts.icon:SetTexture(iconFile(e)); parts.icon:Show()
 	local own = IconOpt(e, "iconShape")
 	Buff.Shape(parts, own)
 	local r, g, b = color(IconOpt(e, "borderColor"), 0.2, 0.7, 1.0)
 	Buff.Edges(parts, ed, ed, r, g, b, not hideBg and not IconOpt(e, "hideBorder"), own)
-	parts.time:Hide()
+	-- (3.0.9.20, Rakii on Discord 11-22: "a timer option... that you see how long the proc is there") Time Left: the
+	-- seconds the buff has left, in the middle (the game writes them on its button: buildEngine hands the text over)
+	if IconOpt(e, "procTime") then
+		SP:SetSPFont(parts.time, "alerts", math.max(8, math.floor(s * 0.34 + 0.5)), "OUTLINE")
+		parts.time:ClearAllPoints()
+		parts.time:SetPoint("CENTER", parts.art, "CENTER", 0, 0)
+		parts.time:Show()
+	else
+		parts.time:Hide()
+	end
+	parts.glow, parts.pulse = P.Effect(host, e, s, pin, iconFile(e), parts.art:GetFrameLevel())
+	return parts
+end
+
+-- The Effect (a glow breathing round the icon, the icon breathing in size) on `host`, in the icon's own Effect, Glow
+-- Shape, Glow Color and Glow Thickness: frames made on `host` (never moved in: the game refuses that on its aura
+-- button), shown with it. `file` is the pulse's picture; `level` the icon's frame level. (3.0.9.20: shared, Lightning
+-- Bolt's Only At 5 Maelstrom Stacks draws its Effect on a bar the game shows at 5 stacks: ShamanPower_ReadyStacks.lua)
+function P.Effect(host, e, s, pin, file, level)
+	local glowF, pulseF
 	local fx = IconOpt(e, "readyEffect") or "glow"
 	local gr, gg, gb = color(IconOpt(e, "glowColor"), 0.3, 0.8, 1.0)
 	local shape = IconOpt(e, "glowShape") or (SP.opt and SP.opt.glowShape) or "default"
@@ -81,12 +102,12 @@ local function draw(host, e)
 		if gr > 0.98 and gg > 0.98 and gb > 0.98 then c = nil end   -- (white: the game's gold)
 		local gf = CreateFrame("Frame", nil, host)
 		gf:SetSize(s, s); gf:SetPoint("CENTER", host, "CENTER", 0, 0)
-		gf:SetFrameLevel(parts.art:GetFrameLevel() + 2); gf:EnableMouse(false)
+		gf:SetFrameLevel(level + 2); gf:EnableMouse(false)
 		SP.ProcGlow_Plain(gf, SP:ProcGlowOptions(gf, c, "rp", true, IconOpt(e, "glowThick") or SP.PROC_GLOW_OUT or 0.2))
-		parts.glow = gf
+		glowF = gf
 	elseif fx == "glow" or fx == "both" then
 		local gf = CreateFrame("Frame", nil, host)
-		gf:SetAllPoints(host); gf:SetFrameLevel(parts.art:GetFrameLevel() + 2); gf:EnableMouse(false)
+		gf:SetAllPoints(host); gf:SetFrameLevel(level + 2); gf:EnableMouse(false)
 		local t = gf:CreateTexture(nil, "OVERLAY", nil, 1)
 		t:SetPoint("TOPLEFT", host, "TOPLEFT", -10, 10); t:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 10, -10)
 		t:SetTexture(GLOW_FILE)
@@ -98,22 +119,22 @@ local function draw(host, e)
 		local a1 = ag:CreateAnimation("Alpha"); a1:SetFromAlpha(0.15); a1:SetToAlpha(0.8); a1:SetDuration(0.5); a1:SetOrder(1)
 		local a2 = ag:CreateAnimation("Alpha"); a2:SetFromAlpha(0.8); a2:SetToAlpha(0.15); a2:SetDuration(0.5); a2:SetOrder(2)
 		ag:Play()
-		parts.glow = gf
+		glowF = gf
 	end
 	if fx == "pulse" or fx == "both" then
 		local pf = CreateFrame("Frame", nil, host)
-		pf:SetAllPoints(host); pf:SetFrameLevel(parts.art:GetFrameLevel() + 1); pf:EnableMouse(false)
+		pf:SetAllPoints(host); pf:SetFrameLevel(level + 1); pf:EnableMouse(false)
 		local t = pf:CreateTexture(nil, "ARTWORK")
-		t:SetPoint("TOPLEFT", pf, "TOPLEFT", ed, -ed); t:SetPoint("BOTTOMRIGHT", pf, "BOTTOMRIGHT", -ed, ed)
-		t:SetTexture(iconFile(e)); t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		t:SetPoint("TOPLEFT", pf, "TOPLEFT", pin, -pin); t:SetPoint("BOTTOMRIGHT", pf, "BOTTOMRIGHT", -pin, pin)
+		t:SetTexture(file); t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 		if SP.ShapeIconTexture then SP:ShapeIconTexture(t, t, "ready") end
 		local ag = pf:CreateAnimationGroup(); ag:SetLooping("REPEAT")
 		local p1 = ag:CreateAnimation("Scale"); p1:SetScale(1.12, 1.12); p1:SetDuration(0.45); p1:SetOrder(1)
 		local p2 = ag:CreateAnimation("Scale"); p2:SetScale(1 / 1.12, 1 / 1.12); p2:SetDuration(0.45); p2:SetOrder(2)
 		ag:Play()
-		parts.pulse = pf
+		pulseF = pf
 	end
-	return parts
+	return glowF, pulseF
 end
 
 -- ---------------------------------------------------------------------------
@@ -151,14 +172,22 @@ local function buildEngine(f, st, e)
 			if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, false) end
 			local host = CreateFrame("Frame", nil, button)
 			host:SetAllPoints(f); host:EnableMouse(false)
-			draw(host, e)
+			local parts = draw(host, e)
+			-- (3.0.9.20) Time Left: the game counts the time down on its button, in a fight too
+			if IconOpt(e, "procTime") and parts and parts.time then
+				SP:SPFontGameOwned(parts.time)
+				pcall(button.SetDurationText, button, parts.time, { textFormatter = Buff.Formatter(3) })
+			end
 			-- its Sound when it comes in a fight: a frame of ours on the game's button says when the button
 			-- shows (a hook on the game's own button is refused). A refused hook is no error: then no sound in
-			-- a fight (out of one the buff is read: P.Pass)
+			-- a fight (out of one the buff is read: P.Pass). (3.0.9.20, Kai) its Ready Flash too
 			local mark = CreateFrame("Frame", nil, button)
 			mark:SetAllPoints(f); mark:EnableMouse(false)
 			st.soundHook = pcall(mark.HookScript, mark, "OnShow", function()
-				if InCombatLockdown() then API.readySound(f) end
+				if InCombatLockdown() then
+					API.readySound(f)
+					if API.readyFlash then API.readyFlash(f) end
+				end
 			end) and true or false
 			st.button = button
 			made = true
@@ -196,8 +225,9 @@ local function demoParts(f, st, e)
 	local d = CreateFrame("Frame", nil, f)
 	d:SetAllPoints(f); d:EnableMouse(false)
 	d:SetFrameLevel(f:GetFrameLevel() + 3)
-	draw(d, e)
+	local parts = draw(d, e)
 	st.demo, st.demoSig = d, st.want
+	st.demoTime = parts and parts.time   -- (3.0.9.20: Time Left, when it is on)
 	return d
 end
 
@@ -241,7 +271,10 @@ function P.Pass(f, inCombat)
 			local on = present(e)
 			if on ~= nil then
 				visible = on
-				if on and st.was == false then API.readySound(f) end   -- (in a fight: the mark's OnShow)
+				if on and st.was == false then   -- (in a fight: the mark's OnShow)
+					API.readySound(f)
+					if API.readyFlash then API.readyFlash(f) end   -- (3.0.9.20, Kai)
+				end
 				st.was = on
 			end
 		else
@@ -251,9 +284,24 @@ function P.Pass(f, inCombat)
 		-- (no game parts here: our own frames, from what can be read)
 		local on = present(e)
 		visible = on == true
-		if on and st.was == false then API.readySound(f) end
+		if on and st.was == false then
+			API.readySound(f)
+			if API.readyFlash then API.readyFlash(f) end   -- (3.0.9.20, Kai)
+		end
 		st.was = on
-		if visible then demoParts(f, st, e):Show() end
+		if visible then
+			demoParts(f, st, e):Show()
+			-- (3.0.9.20) Time Left from the buff itself (read: no game parts here)
+			local t = st.demoTime
+			if t and t:IsShown() then
+				local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+				local ok, a = false, nil
+				if get then ok, a = pcall(get, e.proc.buff) end
+				local x = ok and type(a) == "table" and not secret(a) and a.expirationTime
+				local left = type(x) == "number" and not secret(x) and x > 0 and (x - GetTime()) or nil
+				t:SetText(left and left > 0 and tostring(math.ceil(left)) or "")
+			end
+		end
 	end
 	f.gridReady = visible
 	if visible then
@@ -288,6 +336,7 @@ function P.Demo(f)
 	local st = stateOf(f)
 	if not st.want then P.Appearance(f) end
 	demoParts(f, st, f.entry):Show()
+	if st.demoTime and st.demoTime:IsShown() then st.demoTime:SetText("12") end   -- (3.0.9.20: Time Left, a sample)
 	API.mouseBack(f)
 	f.gridReady = true
 end

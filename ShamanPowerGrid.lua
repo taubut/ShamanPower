@@ -346,7 +346,7 @@ local function layoutRow(element, offset, visible)
 	local host = rowHost(element)
 	if not host then return 0, 0 end
 	local split = SP.opt.gridSplit
-	local horizontal = (SP.opt.layout or "Horizontal") == "Horizontal"
+	local horizontal = (SP.opt.layout or "Horizontal") == "Horizontal" or SP.opt.layout == "Square"   -- (3.0.9.20: a row here)
 	if split then horizontal = not SP.opt.gridOrientation or SP.opt.gridOrientation[element] ~= "vertical" end
 	local size, mainSize = flyout.buttonSize or 28, 26
 	local gap = math.max(4, SP.opt.totemBarPadding or 2)
@@ -470,7 +470,7 @@ local function apply()
 		local visible = barShown and SP:IsElementShown(element)
 		local w, h = layoutRow(element, offset, visible)
 		if visible and not opt.gridSplit then
-			if (opt.layout or "Horizontal") == "Horizontal" then offset = offset + h; width, height = math.max(width, w), offset
+			if (opt.layout or "Horizontal") == "Horizontal" or opt.layout == "Square" then offset = offset + h; width, height = math.max(width, w), offset
 			else offset = offset + w; width, height = offset, math.max(height, h) end
 		end
 	end

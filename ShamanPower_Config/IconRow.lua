@@ -375,9 +375,14 @@ function Proto:ListChanged()
 	wipe(s)
 	Call(self.def.list, s)
 	if #s ~= #self.list then return true end
+	local laidGroups = self.def.group and self.laidGroups
 	for i = 1, #s do
 		if s[i].key ~= self.list[i].key then return true end
 		if self.def.label and s[i].name ~= self.list[i].name then return true end   -- (a name under it: its height)
+		-- (3.0.9.20) the same order, but an item in another group: laid out again. Ready Reminders' Grid with
+		-- every spell hidden: the first spell shown kept its place in the list, so it stayed under Not Shown
+		-- until the page was opened again (a player's report)
+		if laidGroups and Call(self.def.group, s[i]) ~= laidGroups[i] then return true end
 	end
 	return false
 end
@@ -885,6 +890,9 @@ function Proto:LayOut(f, list, width, padX)
 	local sx, sy = self.slotX or {}, self.slotY or {}
 	wipe(sx); wipe(sy)
 	self.slotX, self.slotY = sx, sy
+	local laidGroups = self.laidGroups or {}   -- (3.0.9.20) each item's group as laid out: ListChanged compares
+	wipe(laidGroups)
+	self.laidGroups = laidGroups
 	local lead = def.group and (tonumber(def.groupLabelWidth) or 0) or 0
 	local groupGap = def.group and (tonumber(def.groupGap) or 0) or 0
 	local step = PITCH + (def.under and UNDER_ROOM or 0)
@@ -911,6 +919,7 @@ function Proto:LayOut(f, list, width, padX)
 	end
 	for i, item in ipairs(list) do
 		local g = def.group and Call(def.group, item)
+		laidGroups[i] = g
 		local newGroup = def.group and (i == 1 or g ~= prev)
 		if newGroup and addKey and not addDone and i > 1 and prev == addKey then PlaceAdd() end
 		local gap = (n > 0 and def.gapBefore) and (tonumber(Call(def.gapBefore, item)) or 0) or 0

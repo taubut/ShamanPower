@@ -5366,6 +5366,10 @@ ShamanPower.activeTotemOverlays = {}
 -- downward when the bar sits in the top part of the screen, upward otherwise
 -- (issue #20 - flyouts used to always extend up and could run off screen).
 function ShamanPower:FlyoutGoesBelow(anchorBtn)
+	-- (3.0.9.20) Square with two rows: away from the square, the top row up, the bottom row down, so a flyout never
+	-- covers the other row (Totem Flyout Direction is hidden then); one row: as a horizontal bar, below
+	local row = anchorBtn and anchorBtn.spSquareRow
+	if row and self:TotemBarSquare() and self:TotemSquareRows() > 1 then return row > 1 end
 	local dir = self.opt.totemFlyoutDirection or "auto"
 	if dir == "below" then return true end
 	if dir == "above" then return false end
@@ -5393,12 +5397,13 @@ end
 -- Where the dropped-totem indicator (and the ES one) pops out, relative to
 -- its button. opt.activeOverlayDirection: "auto" follows the bar layout -
 -- above a horizontal bar, on the flyout side of a vertical one (issue #20).
-function ShamanPower:GetActiveOverlayAnchor()
+-- btn: the button it pops out of (a Square's bottom row: below, the side its flyout opens; nil: the bar's way)
+function ShamanPower:GetActiveOverlayAnchor(btn)
 	local dir = self.opt.activeOverlayDirection or "auto"
 	if dir == "auto" then
 		if self.opt.layout == "VerticalLeft" then dir = "left"
 		elseif self.opt.layout == "Vertical" then dir = "right"
-		else dir = self:FlyoutGoesBelow() and "below" or "above" end
+		else dir = self:FlyoutGoesBelow(btn) and "below" or "above" end
 	end
 	-- fifth return: the side of the button it sits on, in FlyoutDirection's terms
 	if dir == "below" then return "TOP", "BOTTOM", 0, -2, "bottom"
@@ -5409,23 +5414,25 @@ function ShamanPower:GetActiveOverlayAnchor()
 end
 
 function ShamanPower:PositionActiveOverlays()
-	local p, rp, ox, oy, side = self:GetActiveOverlayAnchor()
-	-- In combat the flyout arrow sits against the totem button; an overlay on the
-	-- same side moves out past it rather than covering it. Its own pulse bar or
-	-- party dots on the side facing the button would then land on the tab, so the
-	-- overlay leaves room for those too.
-	local facing = (side == "top" and "below") or (side == "bottom" and "above") or (side == "left" and "right") or "left"
 	local pulsePos = self.opt.pulseBarPosition or "on_icon"
-	local reach = (pulsePos == facing) and (1 + (self.opt.pulseBarSize or 4)) or 0
-	local reachVert = (side == "top" and pulsePos == "below_vert") or (side == "bottom" and pulsePos == "above_vert")
-	if self.opt.showPartyRangeDots and IsInGroup() and (self.opt.partyDotPosition or "corners") == facing then
-		reach = math.max(reach, 2 + (self.opt.partyDotSize or 5))
-	end
+	local dotsAt = self.opt.showPartyRangeDots and IsInGroup() and (self.opt.partyDotPosition or "corners") or nil
 	for element = 1, 4 do
 		local ov = self.activeTotemOverlays and self.activeTotemOverlays[element]
 		local btn = self.totemButtons and self.totemButtons[element]
 		-- (a plain frame; one made protected by something secure anchored to it is left alone in a fight)
 		if ov and ov.frame and btn and not (InCombatLockdown() and ov.frame:IsProtected()) then
+			-- each from its own button (3.0.9.20: a Square's two rows pop out on their own sides)
+			local p, rp, ox, oy, side = self:GetActiveOverlayAnchor(btn)
+			-- In combat the flyout arrow sits against the totem button; an overlay on the
+			-- same side moves out past it rather than covering it. Its own pulse bar or
+			-- party dots on the side facing the button would then land on the tab, so the
+			-- overlay leaves room for those too.
+			local facing = (side == "top" and "below") or (side == "bottom" and "above") or (side == "left" and "right") or "left"
+			local reach = (pulsePos == facing) and (1 + (self.opt.pulseBarSize or 4)) or 0
+			local reachVert = (side == "top" and pulsePos == "below_vert") or (side == "bottom" and pulsePos == "above_vert")
+			if dotsAt == facing then
+				reach = math.max(reach, 2 + (self.opt.partyDotSize or 5))
+			end
 			local gx, gy = 0, 0
 			local aT, aB, aL, aR = self:FlyoutArrowPads(btn)
 			local gap = (side == "top" and aT) or (side == "bottom" and aB) or (side == "left" and aL) or aR
@@ -5443,6 +5450,7 @@ function ShamanPower:PositionActiveOverlays()
 	local esOv = self.esActiveOverlay
 	local esBtn = _G["ShamanPowerEarthShieldBtn"]
 	if esOv and esOv.frame and esBtn then
+		local p, rp, ox, oy = self:GetActiveOverlayAnchor()
 		esOv.frame:ClearAllPoints()
 		esOv.frame:SetPoint(p, esBtn, rp, ox, oy)
 	end
@@ -5458,7 +5466,7 @@ function ShamanPower:CreateActiveTotemOverlay(element)
 	local frame = CreateFrame("Frame", "ShamanPowerActiveOverlay" .. element, totemButton)
 	frame:SetSize(26, 26)
 	do
-		local p, rp, ox, oy = self:GetActiveOverlayAnchor()
+		local p, rp, ox, oy = self:GetActiveOverlayAnchor(totemButton)
 		frame:SetPoint(p, totemButton, rp, ox, oy)
 	end
 	frame:SetFrameLevel(totemButton:GetFrameLevel() + 5)
@@ -6610,6 +6618,41 @@ do
 	end
 end
 
+-- (3.0.9.20, the owner: "i dont want the settings button on screen most of the time" / "the same options change
+-- for the other stuff too ... any other on screen thing that can show an options") Settings Button, on every
+-- on-screen frame with one (Totem Coverage, Raid Coverage, Totem Range, Raid Cooldowns, each pop-out): Always,
+-- On Mouseover or Never. Never set: the frame's own old rule (`fallback`), so nothing changes until it is picked.
+ShamanPower.SETTINGS_BUTTON_VALUES = { always = "Always", hover = "On Mouseover", never = "Never" }
+ShamanPower.SETTINGS_BUTTON_ORDER = { "always", "hover", "never" }
+function ShamanPower:SettingsButtonMode(v, fallback)
+	if v == "always" or v == "hover" or v == "never" then return v end
+	return fallback or "always"
+end
+function ShamanPower:ApplySettingsButton(frame, cog, mode)
+	if not (frame and cog) then return end
+	if mode == "never" then
+		self:SetSettingsButtonHoverOnly(frame, cog, false)
+		cog:Hide()
+	else
+		self:SetSettingsButtonHoverOnly(frame, cog, mode == "hover")
+	end
+end
+
+-- a pop-out's (its own, as its Hide Background and Border is): on mouseover with no frame, as it always was
+function ShamanPower:PopOutSettingsButton(key)
+	local s = self.opt and self.opt.poppedOutSettings and self.opt.poppedOutSettings[key] or {}
+	return self:SettingsButtonMode(s.settingsBtn, s.hideFrame and "hover" or "always")
+end
+function ShamanPower:ApplyPopOutCog(frame)
+	if frame and frame.cogBtn then self:ApplySettingsButton(frame, frame.cogBtn, self:PopOutSettingsButton(frame.key)) end
+end
+function ShamanPower:SetPopOutSettingsButton(key, v)
+	self.opt.poppedOutSettings = self.opt.poppedOutSettings or {}
+	self.opt.poppedOutSettings[key] = self.opt.poppedOutSettings[key] or {}
+	self.opt.poppedOutSettings[key].settingsBtn = v
+	self:ApplyPopOutCog(self.poppedOutFrames and self.poppedOutFrames[key])
+end
+
 function ShamanPower:ApplyPanelBackdrop(frame, border, spot)
 	if not frame.SetBackdrop then Mixin(frame, BackdropTemplateMixin) end
 	frame:SetBackdrop(self.PANEL_BACKDROP)
@@ -6774,6 +6817,8 @@ function ShamanPower:CreatePopOutFrame(key, buttonSize, title)
 		titleText:Hide()
 		cogBtn:Hide()
 	end
+	-- (3.0.9.20) Settings Button set to On Mouseover or Never with the frame shown
+	if not hideFrame and self:PopOutSettingsButton(key) ~= "always" then self:ApplyPopOutCog(frame) end
 
 	-- Drag to move (no ALT needed - drag from title area or frame edge)
 	frame:SetScript("OnDragStart", function(self)
@@ -6793,6 +6838,9 @@ function ShamanPower:CreatePopOutFrame(key, buttonSize, title)
 				return
 			end
 			ShamanPower:ReturnPopOutToBar(key)
+		elseif button == "RightButton" and ShamanPower:PopOutSettingsButton(key) ~= "always" then
+			-- (3.0.9.20) the Settings Button not always there: a right-click on the frame opens its settings
+			ShamanPower:ShowPopOutSettingsPanel(key, self)
 		end
 	end)
 
@@ -6893,7 +6941,7 @@ function ShamanPower:TogglePopOutFrame(key)
 			-- Hide frame decorations, show only icon
 			frame:SetBackdrop(nil)
 			if frame.titleText then frame.titleText:Hide() end
-			self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
+			self:ApplyPopOutCog(frame)
 			-- Resize to just fit the button
 			frame:SetSize(frame.buttonSize + 4, frame.buttonSize + 4)
 			-- Reposition button
@@ -6906,7 +6954,7 @@ function ShamanPower:TogglePopOutFrame(key)
 			self:ApplyPanelBackdrop(frame, nil, "mod.popouts-colors")
 			self:FitBarBackdrop(frame)   -- setting the backdrop again resets its corners
 			if frame.titleText then frame.titleText:Show() end
-			self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, false)
+			self:ApplyPopOutCog(frame)
 			-- Resize to full size (cog at top, icon in middle, title at bottom)
 			local titleHeight = 14
 			local cogSize = 12
@@ -7107,7 +7155,7 @@ function ShamanPower:PopOutSingleTotem(element, totemIndex)
 		-- Actually just apply the hidden state directly
 		frame:SetBackdrop(nil)
 		if frame.titleText then frame.titleText:Hide() end
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
+		self:ApplyPopOutCog(frame)
 		frame:SetSize(frame.buttonSize + 4, frame.buttonSize + 4)
 		iconHolder:ClearAllPoints()
 		iconHolder:SetPoint("CENTER", frame, "CENTER", 0, 0)
@@ -7202,7 +7250,7 @@ function ShamanPower:PopOutElementWithFlyout(element)
 	if settings.hideFrame then
 		frame:SetBackdrop(nil)
 		if frame.titleText then frame.titleText:Hide() end
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
+		self:ApplyPopOutCog(frame)
 		frame:SetSize(frame.buttonSize + 4, frame.buttonSize + 4)
 		totemBtn:ClearAllPoints()
 		totemBtn:SetPoint("CENTER", frame, "CENTER", 0, 0)
@@ -7302,7 +7350,7 @@ function ShamanPower:PopOutCooldownItem(cooldownType)
 	if settings.hideFrame then
 		frame:SetBackdrop(nil)
 		if frame.titleText then frame.titleText:Hide() end
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
+		self:ApplyPopOutCog(frame)
 		frame:SetSize(frame.buttonSize + 4, frame.buttonSize + 4)
 		btn:ClearAllPoints()
 		btn:SetPoint("CENTER", frame, "CENTER", 0, 0)
@@ -7370,7 +7418,7 @@ function ShamanPower:PopOutEarthShield()
 	if settings.hideFrame then
 		frame:SetBackdrop(nil)
 		if frame.titleText then frame.titleText:Hide() end
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
+		self:ApplyPopOutCog(frame)
 		frame:SetSize(frame.buttonSize + 4, frame.buttonSize + 4)
 		esBtn:ClearAllPoints()
 		esBtn:SetPoint("CENTER", frame, "CENTER", 0, 0)
@@ -7438,7 +7486,7 @@ function ShamanPower:PopOutDropAll()
 	if settings.hideFrame then
 		frame:SetBackdrop(nil)
 		if frame.titleText then frame.titleText:Hide() end
-		self:SetSettingsButtonHoverOnly(frame, frame.cogBtn, true)
+		self:ApplyPopOutCog(frame)
 		frame:SetSize(frame.buttonSize + 4, frame.buttonSize + 4)
 		dropAllBtn:ClearAllPoints()
 		dropAllBtn:SetPoint("CENTER", frame, "CENTER", 0, 0)
@@ -7875,6 +7923,77 @@ function ShamanPower:ShowsActiveTotemOnBar()
 	return not (self.opt.gridStyle == true and self.GridActive and self:GridActive() and self.opt.gridDropAssigns == false)
 end
 
+-- (3.0.9.20, mockup A121; isak, suggestions 11-24: "a squared layout of my totems ... in comparison to how my
+-- character is placed") Totem Bar Layout "Square (2 x 2)": the totems two by two in Totem Order (1st top left, 2nd
+-- top right, 3rd bottom left, 4th bottom right); a hidden one closes the square up (three = two on top, one under).
+-- Drop All and Totemic Call sit in a column beside it (UpdateMiniTotemBar); the top row's flyouts open up, the bottom
+-- row's down (FlyoutGoesBelow). The icon styles only: Compact (lines), Grid (every totem), Dropped Totems and
+-- Blizzard's bar keep their own layouts, and the bar is a row there.
+function ShamanPower:TotemBarSquare()
+	local o = self.opt
+	if not (o and o.layout == "Square") then return false end
+	if (self.CompactActive and self:CompactActive()) or (self.GridActive and self:GridActive())
+		or (self.DroppedActive and self:DroppedActive()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
+		return false
+	end
+	return true
+end
+
+-- Square: the room between its rows and between its columns for what hangs off each button (its duration bar, the
+-- time above or below that bar, the party dots above or below it), so none of it lands on the next row
+function ShamanPower:TotemSquareGaps()
+	local o = self.opt
+	local rowGap, colGap = 0, 0
+	local pos = o.durationBarPosition or "bottom"
+	if o.showDurationBars ~= false and pos ~= "none" then
+		local size = o.durationBarHeight or 3
+		if pos == "bottom" or pos == "top" then rowGap = 1 + size
+		elseif pos == "bottom_vert" or pos == "top_vert" then rowGap = 1 + 26   -- (as tall as the button)
+		elseif pos == "left" or pos == "right" then colGap = 1 + size end
+	end
+	local txt = o.durationTextLocation
+	if txt == "above" or txt == "below" then rowGap = rowGap + (o.durationTextSize or 8) + 2 end
+	local dotT, dotB = self:GetPartyDotPads()   -- (left and right dots: TotemBarSpacing has their room)
+	return rowGap + dotT + dotB, colGap
+end
+
+-- Square: the n-th shown totem's offset from the first slot (right, down) and its row (1 top, 2 bottom)
+function ShamanPower:TotemSquareSlot(n, sw, sh, spacing)
+	local rowGap, colGap = self:TotemSquareGaps()
+	local col, row = (n - 1) % 2, math.floor((n - 1) / 2)
+	return col * (sw + spacing + colGap), row * (sh + spacing + rowGap), row + 1
+end
+
+-- Square: how wide and tall n shown totems are
+function ShamanPower:TotemSquareSize(n, sw, sh, spacing)
+	if n <= 0 then return 0, 0 end
+	local rowGap, colGap = self:TotemSquareGaps()
+	local cols, rows = math.min(2, n), math.ceil(n / 2)
+	return cols * sw + (cols - 1) * (spacing + colGap), rows * sh + (rows - 1) * (spacing + rowGap)
+end
+
+-- Square: two rows of totems (three or four shown), or one
+function ShamanPower:TotemSquareRows()
+	for e = 1, 4 do
+		local b = self.totemButtons and self.totemButtons[e]
+		if b and b.spSquareRow == 2 then return 2 end
+	end
+	return 1
+end
+
+-- Where the n-th shown totem button sits (its TOPLEFT against the bar's TOPLEFT), and its Square row (nil in the
+-- other layouts): PositionTotemButtons and UpdateTotemButtons both lay the buttons out with it
+function ShamanPower:TotemSlotPoint(n, padding, startOff, sw, sh, spacing, offX, offY, isHorizontal)
+	if self:TotemBarSquare() then
+		local x, y, row = self:TotemSquareSlot(n, sw, sh, spacing)
+		return padding + startOff + x + offX, -padding - y + offY, row
+	end
+	if isHorizontal then
+		return padding + startOff + (n - 1) * (sw + spacing) + offX, -padding + offY, nil
+	end
+	return padding + offX, -padding - startOff - (n - 1) * (sh + spacing) + offY, nil
+end
+
 function ShamanPower:PositionTotemButtons()
 	if not self.autoButton then return end
 
@@ -7902,19 +8021,18 @@ function ShamanPower:PositionTotemButtons()
 		if btn then
 			-- Skip popped out elements entirely (they're reparented elsewhere)
 			if self:IsElementPoppedOut(element) then
-				-- Don't touch popped out buttons
+				btn.spSquareRow = nil   -- Don't touch popped out buttons (not in the Square: its own flyout direction)
 			elseif not elementVisible[element] then
+				btn.spSquareRow = nil
 				btn:Hide()
 			else
 				visiblePosition = visiblePosition + 1
 				btn:ClearAllPoints()
 				btn:SetSize(bw, bh)
 
-				if isHorizontal then
-					btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + startOff + (visiblePosition - 1) * (sw + spacing) + offX, -padding + offY)
-				else
-					btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + offX, -padding - startOff - (visiblePosition - 1) * (sh + spacing) + offY)
-				end
+				local x, y, row = self:TotemSlotPoint(visiblePosition, padding, startOff, sw, sh, spacing, offX, offY, isHorizontal)
+				btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x, y)
+				btn.spSquareRow = row
 
 				-- Match the scale of the visual container
 				btn:SetScale(self.opt.buffscale or 0.9)
@@ -8053,6 +8171,7 @@ function ShamanPower:UpdateTotemButtons()
 
 			-- Handle visibility and positioning (only for non-popped-out elements)
 			if not elementVisible[element] then
+				btn.spSquareRow = nil   -- (not in the Square)
 				-- Hide only if not popped out (popped out buttons are reparented)
 				if not isPoppedOut then
 					btn:Hide()
@@ -8066,11 +8185,9 @@ function ShamanPower:UpdateTotemButtons()
 				-- Position button relative to visual container
 				btn:ClearAllPoints()
 				btn:SetSize(bw, bh)
-				if isHorizontal then
-					btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + startOff + (visiblePosition - 1) * (sw + spacing) + offX, -padding + offY)
-				else
-					btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + offX, -padding - startOff - (visiblePosition - 1) * (sh + spacing) + offY)
-				end
+				local x, y, row = self:TotemSlotPoint(visiblePosition, padding, startOff, sw, sh, spacing, offX, offY, isHorizontal)
+				btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x, y)
+				btn.spSquareRow = row
 
 				-- Match the scale of the visual container
 				btn:SetScale(self.opt.buffscale or 0.9)
@@ -8783,6 +8900,23 @@ function ShamanPower:SyncOpenFlyoutButtons(element)
 	end
 end
 
+-- (3.0.9.20, a player's ask through the owner, 11-25: "they could go over the flyout, and whatever totem they were moused
+-- over they could drop that") Drop the Flyout Totem Under the Mouse: one key (SHAMANPOWER_FLYOUT_HOVER in Key Bindings, a
+-- binding that does nothing by itself). A totem flyout button the mouse comes onto binds that key to its own cast click
+-- (in fights too: the secure environment, as the controller picker does); leaving it or the flyout closing gives the
+-- key back. The keys ride on the buttons as attributes (ShamanPower:UpdateFlyoutHoverKeys, out of combat). Fields, not
+-- file locals (this file is at Lua's local limit).
+ShamanPower.FLYOUT_HOVER_ENTER = [[
+	local m = self:GetAttribute("sp-hovermouse") or "LeftButton"
+	local k = self:GetAttribute("sp-hoverkey1")
+	if k then self:SetBindingClick(true, k, self, m) end
+	k = self:GetAttribute("sp-hoverkey2")
+	if k then self:SetBindingClick(true, k, self, m) end
+]]
+ShamanPower.FLYOUT_HOVER_CLEAR = [[
+	self:ClearBindings()
+]]
+
 -- The totem flyout buttons' secure handlers, shared by every totem button and
 -- the "Empty" choice. The parent broadcasts them with ChildUpdate: "show" opens
 -- or closes the flyout, "assignment" tells each button whether it now holds the
@@ -9030,7 +9164,17 @@ function ShamanPower:CreateTotemFlyout(element)
 			ShamanPower:SetSnippet(btn, "_childupdate-relayout", SP_FLYOUT_CHILD_RELAYOUT)
 
 			-- SECURE HANDLER: Check parent on leave (WORKS IN COMBAT)
-			ShamanPower:SetSnippet(btn, "_onleave", SP_SECURE_ONLEAVE_PARENT)
+			-- (3.0.9.20) giving the hover key back first (Drop the Flyout Totem Under the Mouse)
+			ShamanPower:SetSnippet(btn, "_onleave", ShamanPower.FLYOUT_HOVER_CLEAR .. SP_SECURE_ONLEAVE_PARENT)
+			-- (3.0.9.20) the hover key: bound on entering, given back when the flyout closes. Not with Blizzard-Style
+			-- Flyout Arrows (box mode: no secure code there, and SetSnippet would wire a host's hover for "_onenter")
+			if ShamanPower:FlyoutBoxMode() then
+				btn:SetAttribute("_onenter", nil)
+				btn:SetAttribute("_onhide", nil)
+			else
+				btn:SetAttribute("_onenter", ShamanPower.FLYOUT_HOVER_ENTER)
+				btn:SetAttribute("_onhide", ShamanPower.FLYOUT_HOVER_CLEAR)
+			end
 			btn:SetAttribute("spFlyoutProtocol", true)  -- lets sibling leave snippets tell flyout buttons from decoration
 
 			-- Store spell info as attributes for secure snippets
@@ -11398,6 +11542,7 @@ function ShamanPower:CreateCooldownBar()
 			-- (1=Shield, 2=Recall, 3=Ankh, 4=NS, 5=MTT, 6=BL/Hero, 7=Imbue, 8+ see TrackedCooldowns).
 			-- Every entry carries its own type as the 5th field so two buttons never share a key.
 			btn.cooldownType = spellData[5] or (i <= 5 and i or 6)
+			if btn.chargeText then ShamanPower:PlaceShieldChargeText(btn) end   -- (3.0.9.20) its Charge Count Spot
 
 			-- Store reference to shield button for flyout
 			if spellType == "shield" then
@@ -12114,16 +12259,36 @@ function ShamanPower:ShieldLookChanged()
 	if self.UpdateShieldChargeDisplays then self:UpdateShieldChargeDisplays() end
 end
 
+-- (3.0.9.20, a Discord ask) where the shield's charge number sits on its cooldown bar button: the item's
+-- Charge Count Spot (Bottom Right, where it always sat). With the Charge Bar on, a spot along the bottom
+-- sits just above the bar. The game's own count in a fight (WoW: Forever) hangs on the same corner.
+ShamanPower.CHARGE_SPOTS = {
+	bottomright = { "BOTTOMRIGHT", -1, 1 }, bottom = { "BOTTOM", 0, 1 }, bottomleft = { "BOTTOMLEFT", 1, 1 },
+	topright = { "TOPRIGHT", -1, -1 }, top = { "TOP", 0, -1 }, topleft = { "TOPLEFT", 1, -1 },
+	center = { "CENTER", 0, 0 },
+}
+function ShamanPower:ShieldChargeSpot(t, stripH)
+	local spots = self.CHARGE_SPOTS
+	local s = spots[self.CdItemOpt and self:CdItemOpt(t, "chargeSpot") or "bottomright"] or spots.bottomright
+	local y = s[3]
+	if stripH and s[1]:find("^BOTTOM") then y = stripH + 3 end
+	return s[1], s[2], y
+end
+function ShamanPower:PlaceShieldChargeText(btn, stripH)
+	local ct = btn and btn.chargeText
+	if not ct then return end
+	local p, x, y = self:ShieldChargeSpot(btn.cooldownType, stripH)
+	ct:ClearAllPoints()
+	ct:SetPoint(p, btn, p, x, y)
+end
+
 function ShamanPower:PaintShieldChargeStrip(btn, charges)
 	local strip = btn.chargeStrip
 	if not self:CdItemOpt(btn.cooldownType, "chargeBar") then
 		if strip and strip:IsShown() then
 			strip:Hide(); strip.lines:Hide()
 			strip.lw = nil   -- laid out again (and the count raised again) when it comes back
-			if btn.chargeText then
-				btn.chargeText:ClearAllPoints()
-				btn.chargeText:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
-			end
+			self:PlaceShieldChargeText(btn)
 		end
 		return
 	end
@@ -12164,11 +12329,8 @@ function ShamanPower:PaintShieldChargeStrip(btn, charges)
 			d:SetPoint("TOP", strip, "TOPLEFT", sw * i / ShieldStrip.SEGMENTS, 0)
 			d:SetPoint("BOTTOM", strip, "BOTTOMLEFT", sw * i / ShieldStrip.SEGMENTS, 0)
 		end
-		-- the count sits just above the strip (the engine's count hangs on this one)
-		if btn.chargeText then
-			btn.chargeText:ClearAllPoints()
-			btn.chargeText:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, sh + 3)
-		end
+		-- the count sits just above the strip (the engine's count hangs on this one); a top spot stays at the top
+		self:PlaceShieldChargeText(btn, sh)
 	end
 	local v = math.min(charges or 0, ShieldStrip.SEGMENTS)
 	if strip.lv ~= v then strip.lv = v; strip:SetValue(v) end
@@ -12309,11 +12471,13 @@ function ShamanPower:EnsureShieldChargeContainer(btn)
 					ShamanPower:AdoptSPFont(count, "charges")   -- template font = the design; follows the Fonts settings
 					ShamanPower:SPFontGameOwned(count)   -- (on the game's button: a font change waits out fights and hidden auras)
 					local strip = chargeBar and btn.chargeStrip
+					-- (3.0.9.20) at the item's Charge Count Spot, by the same corner
+					local spot, sx, sy = ShamanPower:ShieldChargeSpot(ct)
 					if strip and btn.chargeText then
 						-- hung on the addon's count, which sits above the strip
-						count:SetPoint("BOTTOMRIGHT", btn.chargeText, "BOTTOMRIGHT", 0, 0)
+						count:SetPoint(spot, btn.chargeText, spot, 0, 0)
 					else
-						count:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -1, 1)
+						count:SetPoint(spot, button, spot, sx, sy)
 					end
 					count:SetTextColor(1, 1, 1)
 
@@ -15182,10 +15346,11 @@ function ShamanPower:CreateShieldFlyout()
 	if not self.shieldButton then return end
 
 	-- Every shield you know (see above); Grid: pinned open as a row beside the button. With only one known
-	-- there is nothing to pick: no flyout.
+	-- there is nothing to pick: no flyout. Show Flyout off (the shield's right-click menu, 3.0.9.20): no
+	-- flyout either, the button only casts (Grid lays its row out all the same).
 	local grid = self:CooldownBarGridOn(1)
 	self._shieldFlyoutGrid = grid and 1 or 0
-	if self:KnownShieldCount() < 2 then
+	if self:KnownShieldCount() < 2 or (not grid and self:CdItemOpt(1, "flyoutShow") == false) then
 		if self.boxFlyouts then self.boxFlyouts.S = nil end
 		self._shieldFlyoutMarked = self:AssignedShieldIndex() or 0
 		self:ApplyShieldButtonClicks()
@@ -15422,7 +15587,8 @@ function ShamanPower:CreateWeaponImbueFlyout()
 	for imbueIndex = 1, 4 do
 		if imbueIndex ~= shown1 and imbueIndex ~= shown2 and self:GetHighestRankImbue(imbueIndex) then others = others + 1 end
 	end
-	if others == 0 or (grid and others < 2) then
+	-- Show Flyout off (the imbue's right-click menu, 3.0.9.20): no flyout, the button only casts
+	if others == 0 or (grid and others < 2) or (not grid and self:CdItemOpt(7, "flyoutShow") == false) then
 		if self.boxFlyouts then self.boxFlyouts.I = nil end
 		return
 	end
@@ -16298,11 +16464,40 @@ function ShamanPower:UpdateMiniTotemBar()
 	if showTotemicCall then extraButtonCount = extraButtonCount + 1 end
 	-- (3.0.9.14) Drop All at the start, Totemic Call at the end: a separator on each side of the totems
 	local splitExtra = (self:TotemBarExtrasLead() > 0 and showTotemicCall) and (separatorSize - spacing) or 0
+	-- (3.0.9.20, mockup A118 B) Compact: Drop All, the other Calls and Totemic Call in one slim strip, one slot along the
+	-- bar after the separator (ShamanPowerCompact.lua SP:LayoutCompactStrip); nil in the icon styles
+	local stripList = visibleCount > 0 and self.CompactStripList and self:CompactStripList(includeDropAll, showTotemicCall) or nil
+	if stripList and #stripList == 0 then stripList = nil end
+	-- (3.0.9.20, mockup A121) Square (2 x 2): the totems two by two, Drop All and Totemic Call in a column beside them
+	local square = self:TotemBarSquare()
+	local squareW, squareH = 0, 0
+	local extraPitch = buttonSize + spacing   -- (Square: the extras' column steps a row of the square at a time)
+	if square then
+		squareW, squareH = self:TotemSquareSize(visibleCount, sw, sh, spacing)
+		extraPitch = sh + spacing + (self:TotemSquareGaps())
+	end
 
-	if isHorizontal then
+	if square and visibleCount > 0 then
+		-- the square, plus a column for the extras: after it, or (Drop All dragged to the start) Drop All's before it
+		-- and Totemic Call's after it
+		local totalWidth = squareW + (padding * 2)
+		local columnH = 0
+		if extraButtonCount > 0 then
+			if self:TotemBarExtrasLead() > 0 and showTotemicCall then   -- (extrasLead is set further down)
+				totalWidth = totalWidth + 2 * (separatorSize + buttonSize)
+				columnH = buttonSize
+			else
+				totalWidth = totalWidth + separatorSize + buttonSize
+				columnH = buttonSize + (extraButtonCount - 1) * extraPitch
+			end
+		end
+		self.autoButton:SetSize(totalWidth, math.max(squareH, columnH) + (padding * 2))
+	elseif isHorizontal then
 		-- Horizontal: wide and short
 		local totalWidth = (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1)) + (padding * 2)
-		if extraButtonCount > 0 and visibleCount > 0 then
+		if stripList then
+			totalWidth = totalWidth + separatorSize + slotAlong
+		elseif extraButtonCount > 0 and visibleCount > 0 then
 			totalWidth = totalWidth + separatorSize + (buttonSize * extraButtonCount) + (spacing * math.max(0, extraButtonCount - 1)) + splitExtra
 		elseif extraButtonCount > 0 then
 			totalWidth = (buttonSize * extraButtonCount) + (spacing * math.max(0, extraButtonCount - 1)) + (padding * 2)
@@ -16311,7 +16506,9 @@ function ShamanPower:UpdateMiniTotemBar()
 	else
 		-- Vertical: narrow and tall
 		local totalHeight = (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1)) + (padding * 2)
-		if extraButtonCount > 0 and visibleCount > 0 then
+		if stripList then
+			totalHeight = totalHeight + separatorSize + slotAlong
+		elseif extraButtonCount > 0 and visibleCount > 0 then
 			totalHeight = totalHeight + separatorSize + (buttonSize * extraButtonCount) + (spacing * math.max(0, extraButtonCount - 1)) + splitExtra
 		elseif extraButtonCount > 0 then
 			totalHeight = (buttonSize * extraButtonCount) + (spacing * math.max(0, extraButtonCount - 1)) + (padding * 2)
@@ -16475,7 +16672,56 @@ function ShamanPower:UpdateMiniTotemBar()
 	-- a second separator: before Totemic Call at the end, while Drop All is at the start (made the first time)
 	local separator2 = _G["ShamanPowerAutoSeparator2"]
 	if separator2 then separator2:Hide() end
-	if extraButtonsShown > 0 and visibleCount > 0 and extrasLead > 0 then
+	if square and extraButtonsShown > 0 and visibleCount > 0 then
+		-- (3.0.9.20, mockup A121 A) Square: a line down the side of the square, then Drop All and Totemic Call in a
+		-- column, one beside each row. Drop All dragged to the start: Drop All, a line, the square, a line, Totemic Call.
+		local squareX = padding + extrasLead
+		local afterX = squareX + squareW + separatorSize
+		separator:ClearAllPoints()
+		separator:SetSize(2, squareH)
+		if extrasLead > 0 then
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + buttonSize + (separatorSize / 2) - 1, -padding)
+			if dropAllButton then
+				dropAllButton:ClearAllPoints()
+				dropAllButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -padding)
+				dropAllButton:Show()
+			end
+			if showTotemicCall and totemicCallButton then
+				if not separator2 then
+					separator2 = self.autoButton:CreateTexture("ShamanPowerAutoSeparator2", "ARTWORK")
+					separator2:SetColorTexture(0.5, 0.5, 0.5, 0.8)  -- (as the first)
+				end
+				separator2:ClearAllPoints()
+				separator2:SetSize(2, squareH)
+				separator2:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", squareX + squareW + (separatorSize / 2) - 1, -padding)
+				separator2:Show()
+				totemicCallButton:ClearAllPoints()
+				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", afterX, -padding)
+				totemicCallButton:Show()
+			elseif totemicCallButton then
+				totemicCallButton:Hide()
+			end
+		else
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", squareX + squareW + (separatorSize / 2) - 1, -padding)
+			local row = 0
+			if showDropAllHere and dropAllButton then
+				dropAllButton:ClearAllPoints()
+				dropAllButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", afterX, -padding)
+				dropAllButton:Show()
+				row = 1
+			elseif dropAllButton and not dropAllPoppedOut then   -- (a popped-out Drop All is its pop-out's)
+				dropAllButton:Hide()
+			end
+			if showTotemicCall and totemicCallButton then
+				totemicCallButton:ClearAllPoints()
+				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", afterX, -padding - row * extraPitch)
+				totemicCallButton:Show()
+			elseif totemicCallButton then
+				totemicCallButton:Hide()
+			end
+		end
+		separator:Show()
+	elseif extraButtonsShown > 0 and visibleCount > 0 and extrasLead > 0 then
 		-- (3.0.9.14) dragged to the start: Drop All, the separator, the totems; Totemic Call stays at the end
 		local totemsEnd = padding + extrasLead + (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1))
 		separator:ClearAllPoints()
@@ -16513,6 +16759,22 @@ function ShamanPower:UpdateMiniTotemBar()
 		elseif totemicCallButton then
 			totemicCallButton:Hide()
 		end
+	elseif stripList then
+		-- (3.0.9.20, mockup A118 B) Compact: the separator, then the slim strip (ShamanPowerCompact.lua)
+		local stripAt = (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1))
+		separator:ClearAllPoints()
+		if isHorizontal then
+			separator:SetSize(2, slotCross)
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + stripAt + (separatorSize / 2) - 1, -padding)
+			self:LayoutCompactStrip(stripList, padding + stripAt + separatorSize, -padding, true, slotAlong, slotCross)
+		else
+			separator:SetSize(slotCross, 2)
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -padding - stripAt - (separatorSize / 2) + 1)
+			self:LayoutCompactStrip(stripList, padding, -padding - stripAt - separatorSize, false, slotAlong, slotCross)
+		end
+		separator:Show()
+		if dropAllButton and not showDropAllHere and not dropAllPoppedOut then dropAllButton:Hide() end
+		if totemicCallButton and not showTotemicCall then totemicCallButton:Hide() end
 	elseif extraButtonsShown > 0 and visibleCount > 0 then
 		separator:ClearAllPoints()
 		if isHorizontal then
@@ -16543,7 +16805,7 @@ function ShamanPower:UpdateMiniTotemBar()
 			end
 			dropAllButton:Show()
 			extraPos = extraPos + 1
-		elseif dropAllButton then
+		elseif dropAllButton and not dropAllPoppedOut then   -- (3.0.9.20: a popped-out Drop All is its pop-out's, below)
 			dropAllButton:Hide()
 		end
 
@@ -16576,7 +16838,7 @@ function ShamanPower:UpdateMiniTotemBar()
 			end
 			dropAllButton:Show()
 			extraPos = extraPos + 1
-		elseif dropAllButton then
+		elseif dropAllButton and not dropAllPoppedOut then
 			dropAllButton:Hide()
 		end
 
@@ -16594,12 +16856,22 @@ function ShamanPower:UpdateMiniTotemBar()
 	else
 		-- Hide separator and extra buttons
 		separator:Hide()
-		if dropAllButton then
+		if dropAllButton and not dropAllPoppedOut then
 			dropAllButton:Hide()
 		end
 		if totemicCallButton then
 			totemicCallButton:Hide()
 		end
+	end
+	-- (3.0.9.20) no strip (an icon style, or nothing for it): Drop All and Totemic Call back to their own size, the Call squares away
+	if not stripList and self.LayoutCompactStrip then self:LayoutCompactStrip(nil) end
+	-- (3.0.9.20) Drop All popped out (middle-click): the bar's layout above passes over it, so it shows in its
+	-- own frame, once a totem is learned. It used to be hidden as "not on the bar", leaving the pop-out an empty
+	-- dark box (a player's report)
+	if dropAllButton and dropAllPoppedOut then
+		local learned = false
+		for e = 1, 4 do if self:IsElementLearned(e) then learned = true break end end
+		dropAllButton:SetShown(learned)
 	end
 
 	-- Update totem buttons (parented to UIParent for combat flyouts)
@@ -17263,6 +17535,7 @@ function ShamanPower:CreateEarthShieldFlyout(forceRebuild)
 	local spellName = self:GetEarthShieldSpell()
 	local swapped = self.opt.swapFlyoutClickButtons
 	local layout = self.opt.layout or "Horizontal"
+	if layout == "Square" then layout = "Horizontal" end   -- (3.0.9.20: rows of buttons, its flyout opens up or down)
 	local flyoutDir = self:FlyoutGoesBelow(_G["ShamanPowerEarthShieldBtn"]) and "below" or "above"
 
 	-- Count and update buttons directly - NO intermediate members table
@@ -18170,6 +18443,21 @@ function ShamanPower:UpdateAutoButtonSize()
 	if self:IsElementShown(4) and not self:IsElementPoppedOut(4) then visibleCount = visibleCount + 1 end
 
 	local baseSize = (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1))
+
+	if self:TotemBarSquare() and visibleCount > 0 then
+		-- (3.0.9.20, mockup A121) Square: the square and its Drop All / Totemic Call column (as UpdateMiniTotemBar),
+		-- then Earth Shield beside the last of them; the height stays the square's
+		local squareW = self:TotemSquareSize(visibleCount, sw, sh, spacing)
+		local showTC = self:CdItemOpt(2, "onTotemBar") and self.opt.cdbarShowRecall ~= false
+		local extras = (showDropAll and 1 or 0) + (showTC and 1 or 0)
+		local totalWidth = padding * 2 + squareW
+		if extras > 0 then
+			totalWidth = totalWidth + ((self:TotemBarExtrasLead() > 0 and showTC) and 2 or 1) * (12 + buttonSize)   -- (12: the line's gap)
+		end
+		if showES then totalWidth = totalWidth + spacing + buttonSize end
+		self.autoButton:SetWidth(totalWidth)
+		return
+	end
 
 	if isHorizontal then
 		local totalWidth = padding * 2
@@ -20466,6 +20754,9 @@ function ShamanPower:UpdateLayout()
 	local x = self.opt.display.buttonWidth or 100
 	local y = self.opt.display.buttonHeight or 34
 	local point = "TOPLEFT"
+	-- (3.0.9.20) Square is the totem bar's alone: a Cooldown Bar with no layout of its own (it follows the totem
+	-- bar's) stays Horizontal, as the Layout setting already does when it is changed there
+	if self.opt.layout == "Square" and self.opt.cdbarLayout == nil then self.opt.cdbarLayout = "Horizontal" end
 	local layout = self.Layouts[self.opt.layout]
 	if not layout then
 		-- Fallback to Vertical (Right) if the configured layout doesn't exist
@@ -22253,6 +22544,28 @@ function ShamanPower:RouteFlyoutBarKeys()
 		end
 	end
 end
+
+-- (3.0.9.20) Drop the Flyout Totem Under the Mouse (ShamanPower.FLYOUT_HOVER_ENTER above): the key(s) set on
+-- SHAMANPOWER_FLYOUT_HOVER and the cast click, onto every totem flyout button. Out of combat (attributes on secure
+-- buttons); a fight leaves it for SetupKeybindings as it ends. No key set: nothing is bound on hover.
+function ShamanPower:UpdateFlyoutHoverKeys()
+	if InCombatLockdown() then return end
+	local k1, k2 = GetBindingKey("SHAMANPOWER_FLYOUT_HOVER")
+	local mouse = (self.opt and self.opt.swapFlyoutClickButtons) and "RightButton" or "LeftButton"   -- (the cast click)
+	for element = 1, 4 do
+		local fl = self.totemFlyouts and self.totemFlyouts[element]
+		for _, btn in ipairs(fl and (fl.allButtons or fl.buttons) or {}) do
+			if btn.SetAttribute and (btn:GetAttribute("myTotemIndex") or 0) > 0 then   -- (not the Empty choice)
+				btn:SetAttribute("sp-hoverkey1", k1)
+				btn:SetAttribute("sp-hoverkey2", k2)
+				btn:SetAttribute("sp-hovermouse", mouse)
+			end
+		end
+	end
+end
+-- after every key setup (bindings changed, login, a fight's end, Click Swap) and every flyout rebuild
+hooksecurefunc(ShamanPower, "SetupKeybindings", function(self) self:UpdateFlyoutHoverKeys() end)
+hooksecurefunc(ShamanPower, "SetupTotemFlyouts", function(self) self:UpdateFlyoutHoverKeys() end)
 
 -- Register for binding updates
 local keybindEventFrame = CreateFrame("Frame")

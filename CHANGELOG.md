@@ -1,5 +1,53 @@
 # ShamanPower Changelog
 
+## v3.0.9.20 (2026-11-28)
+
+### After updating
+- After updating, fully close and restart the game once: 3.0.9.20 adds new files, and a /reload alone does not load them.
+
+### New
+- **Mana Bar:** your mana as a bar, placed anywhere on your screen (Move the Mana Bar, or Unlock UI). Pick when it shows (Always, In Combat, Below Full Mana, or In Combat or Below Full Mana), its width and height, its texture (every bar texture ShamanPower can use), its color (WoW's Mana Blue, Water or your own), its background and its border, and up to two texts, each with its own spot, size, color and outline: Mana / Max, Mana, Max Mana, Percent, Mana and Percent, Mana Missing or Regen per 5 Seconds (on WoW: Forever the game hides your regen in a fight, so that one is blank there). Shaman Extras: Low Mana Color (on, under 25%); Next Cast Mark, which darkens the mana your cast will spend at the end of the bar, as WoW's own player frame does; Five-Second Rule, a gold line that runs out along the bottom of the bar for 5 seconds after you spend mana; and Mana Tide Totem Ready and Mana Potion Ready, icons beside the bar that light up when they're ready and your mana is under Light Up Under (50% to start). The best mana potion in your bags is the one it shows. Its look follows your theme. Off until you turn it on in Bars > Mana Bar.
+- **Windfury Log (WoW: Forever):** when a fight ends, Windfury Proc can keep how much damage your Windfury Weapon and Windfury Totem procs did, how many procs you got and their share of your damage, and rank your fights in the Windfury Log window (Top 10 and Recent). NEW BEST FIGHT! shows for a moment when a fight beats your best (Show New Best Fight), and Print Each Fight In Chat adds one line to your chat after each fight. Open it with Open Windfury Log, or give it a key in the game's Key Bindings > ShamanPower > Open Windfury Log. One log for each character; Reset Windfury Log clears it. Off until you turn on Keep A Fight Log in Alerts & Reminders > Windfury Proc.
+- **Square totem bar:** a new totem bar Layout, Square (2 x 2): your four totems two by two in your Totem Order (first top left, second top right, third bottom left, fourth bottom right), with Drop All and Totemic Call in a column beside them. The top row's flyouts open up and the bottom row's open down, a hidden totem closes the square up, and the rows sit far enough apart for your duration bars. It's for the icon styles: with Compact (lines), Grid (every totem), Dropped Totems or Blizzard's Totem Bar the bar stays a row, and the Cooldown Bar keeps its own layout. In Totem Bar > Style > Layout.
+- **Custom Sounds:** use your own sound files anywhere ShamanPower lets you pick a sound, as many as you like, each under the name you give it. Make a folder called ShamanPower_MySounds in your AddOns folder, next to the ShamanPower folder, and put your .ogg or .mp3 files in it (ShamanPower's updates never touch that folder). Then add each one on General > Custom Sounds by its file name and the name you want in the sound lists. WoW only sees new files when the game starts.
+- **Settings Button:** pick Always, On Mouseover or Never for the small settings button in the corner of Totem Coverage, Raid Coverage, the Totem Range Tracker, Raid Cooldowns and each popped-out tracker. When the button isn't there, right-click the frame for its settings. Each frame keeps its old behavior until you pick.
+- **Show Early (Ready Reminders):** for a reminder set to Only When Ready, Show Early brings its icon up 1 to 5 or 10 seconds before the spell is ready, with its countdown and its While On Cooldown look, then lights it up the moment it's ready. In the reminder's right-click menu, right under Show.
+- **Clearcasting (WoW: Forever):** on the Ready Reminders' Ready Flash tab, click Clearcasting to flash it the moment it procs. Time Left in its right-click menu shows how long the proc has left on its icon.
+- **Lightning Bolt: Only At 5 Maelstrom Stacks (WoW: Forever):** Lightning Bolt's glow or pulse can wait for 5 Maelstrom Weapon stacks instead of playing whenever it's ready. In its right-click menu, under When Ready.
+- **Totem Range Tracker:** Only In Combat brings the overlay up when a fight starts and takes it away when the fight ends (Show Tracker When still decides where it may come up). Out of a fight it keeps watching your totems, so each fight starts with what it saw before the pull. Each tracked totem's Show also has a new choice, Only While I'm Out of Range: its icon shows only while the totem is down and you don't have its buff.
+- **Compact (lines):** Drop All and Totemic Call now sit in one slim strip after your lines, at the size of the lines' icons, so they match the style (a column beside vertical lines). On WoW: Forever, Call of the Ancestors and Call of the Spirits get their own squares in it once you've learned them: click one to drop that Call, or right-click it for Totem Bar > Bar.
+- **Drop Moused-Over Totem:** a new key: hover a totem in a flyout and press it to drop that totem, in fights too. Set it on General > Keybinds: click its key box, then press your key (for a mouse side button, click it on the box); a right-click on the box clears it. It's also in the game's Key Bindings under ShamanPower, as Drop the Flyout Totem Under the Mouse.
+- **Ready Reminders row Anchor:** in a row's right-click menu, Anchor picks the side a row stays put on as icons come and go: Left, Center (it grows both ways) or Right, or Top, Center or Bottom for a column.
+- **Dark Edge (Ready Reminders):** in each icon's right-click menu. Off: the picture fills the whole icon, so icons side by side at Spacing 0 touch.
+- **Charge Count Spot (Cooldown Bar):** pick where the shield's charge count sits on its icon: Bottom Right (as before), Bottom, Bottom Left, Top Right, Top, Top Left or Center. In the shield's right-click menu on the Cooldown Bar page, under Color by Charges Left.
+- **Mirror the Orbs (Shield Charges):** on a vertical orb bar, the orbs can curve the other way, to hug a round portrait for example. In the shield's right-click menu, right under Direction, with an orb look on a vertical bar.
+- **Show Flyout (Cooldown Bar):** turn off one item's flyout, your weapon imbue's for example, and that button only casts it. In the item's right-click menu on the Cooldown Bar page (not with the Grid button style).
+
+### Changes
+- **Totemic Call (WoW: Forever):** it sits on the totem bar by default now. If you never moved it, it moves from the Cooldown Bar to your totem bar. To put it back, right-click it on Totem Bar > Bar and pick Bar: Cooldown Bar.
+- **Reactive Totems:** the Poison and Disease alerts show Cure Poison or Cure Disease, with its key, until you learn Poison Cleansing Totem or Disease Cleansing Totem. Before, they named a totem you didn't have yet.
+- **Keybind Mode:** your mouse's side buttons (Button 4 and up) can be bound now, with Shift, Ctrl or Alt too. Left, right and middle click never bind.
+- **Tremor Reminder (WoW: Forever):** three more boss fights where Tremor Totem helps: Min'loth the Serpent in the Drowned City, and Nar'gurk and War Handler Ashka in Krol'dok Stronghold. Add target inside a dungeon now tells you why it can't add the mob: WoW: Forever hides enemy names in dungeons and raids. The boss fights on the list still work there, and typed names work in the open world.
+- **Cooldown Announce:** when a Mana Tide Totem announcement can't go out (chat is locked in that fight, or the game refuses the message), a line in your own chat says so, instead of nothing. The Support Code also keeps the last few announcements.
+- **Totem Bar Layout:** the totem bar's Layout (Horizontal, Vertical, Vertical Left and the new Square (2 x 2)) moved from Appearance > Totem Bar to Totem Bar > Style, right under Totem Bar Style.
+- **Supporters:** Sophos joins the list.
+
+### Fixes
+- **Shield Charges (WoW: Forever):** putting your shield back on in a fight could leave Only When Missing's gray icon up until the fight ended (and Ready Reminders' Shield and Expiring Alerts kept thinking it was gone). It goes away at once now.
+- **Shield Charges (WoW: Forever):** "Water Shield FADED!" could show in a fight while your shield was still on, the moment other buffs (a trinket's, for example) ran out. It only shows when your shield is really gone now.
+- **Totem Bar:** with Click Through set to Always, the bar and its duration lines still caught your clicks. They go through now.
+- **Expiring Alerts:** a shield icon you'd grayed out still played Sound When Shield Ends. A grayed-out shield is silent now, as grayed-out totems and weapons already were.
+- **Frame Buff Indicators (WoW: Forever):** in groups, errors could show ("Container frame already has an OnAttributeChanged script", and "ShamanPower_HealingTracker tried to call the protected function GetAllPrivateAuras()"). They're gone, and the indicators still show on your party and raid frames.
+- **Totem Range Tracker and Totem Plates:** they showed tooltips with General > Show Tooltips off. They follow it now.
+- **Ready Reminders Grid:** with every spell hidden, showing one again left it under Not Shown until you switched tabs. It moves up at once now.
+- **Drop All:** popped out with a middle-click, it showed as an empty dark box. It shows the button now.
+- **Raid Coverage:** its settings button and its right-click opened nothing. They open its settings now.
+- **Raid Cooldowns:** its settings button stayed hidden after the settings preview. It comes back now.
+- **Cooldown Bar:** the flyout Opacity slider in a weapon imbue's or shield's right-click menu did nothing. It works now.
+
+### Thanks
+- Thanks to isak, Vetax, eisn, Magic, Kai, Rakii, Miklo, Abaddon, pafcio, Falcon, Daimosok, LuVaN, Dibul, Professional kitten herder, Zegma, Drupyz, Imba, Marquardt, miska, denko, dotbig, Tripts and cake for the ideas and reports on Discord, to a player on GitHub for the report, and to my Patreon supporters Afren, Bobjee, Sophos and Zegma.
+
 ## v3.0.9.19 (2026-11-19)
 
 ### Fixes

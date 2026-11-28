@@ -1272,6 +1272,7 @@ function SP.Wizard.BuildTotemBarStep(card, inner, y)
 	bar:SetScript("OnUpdate", function(_, el)
 		local m = mode()
 		local lay = OPT().layout or "Horizontal"
+		if lay == "Square" then lay = "Horizontal" end   -- (3.0.9.20: Square (2 x 2), rows of buttons: drawn as a row here)
 		local rowsMode = OPT().totemRows == true and (m == "normal" or m == "tt" or m == "single" or m == "dynamic" or m == "dropped")
 		local rg = rowsMode and (OPT().rowsGo == "down" and "down" or "across") or nil
 		if lay ~= lastLay or m ~= lastMode or rg ~= lastRowsGo then lastLay, lastMode, lastRowsGo = lay, m, rg; relayout(lay, m); skin(m) end
@@ -1418,6 +1419,7 @@ function SP.Wizard.BuildTotemBarStep(card, inner, y)
 	end
 	local function layoutFly()
 		local lay = OPT().layout or "Horizontal"
+		if lay == "Square" then lay = "Horizontal" end   -- (3.0.9.20: its flyouts open up, as a horizontal bar's)
 		for i, b in ipairs(flyBtns) do
 			b.f:ClearAllPoints()
 			if lay == "Horizontal" then b.f:SetPoint("BOTTOM", fire.main, "TOP", 0, 2 + (i - 1) * FB)
@@ -3899,7 +3901,7 @@ function SP.Wizard.BuildCooldownBarStep(card, inner, y)
 	local lastGeom = { false }   -- never equal to a real value: the first frame lays out
 	local function layoutMock()
 		local lay = OPT().cdbarLayout or OPT().layout or "Horizontal"
-		local vertical = (lay ~= "Horizontal")
+		local vertical = (lay ~= "Horizontal" and lay ~= "Square")   -- (3.0.9.20: Square is the totem bar's; a row here)
 		local n, x = 0, 10
 		for _, b in ipairs(buttons) do
 			if visible(b.sp) then

@@ -390,6 +390,9 @@ local OPT = {
 	bar = { suffix = "showChargeBar", def = false },
 	look = { key = LOOK_KEY, def = "bar", nilIs = "bar" },
 	direction = { suffix = "chargeBarDirection", def = "below", nilIs = "below" },
+	-- (3.0.9.20, eisn's ask) Mirror the Orbs: a vertical orb bar's arc the other way (the middle orb out to the
+	-- left, not the right), from the mirrored strips (Media/Textures/*_M.tga)
+	mirror = { suffix = "chargeBarMirror", def = false, nilIs = false },
 	orbColor = { suffix = "orbColor", def = "bar", nilIs = "bar" },
 	orbEmpty = { suffix = "orbEmpty", def = true, nilIs = true },
 	anim = { key = ANIM_KEY, def = false, nilIs = false },
@@ -412,7 +415,7 @@ local GROUPS = { "show", "icon", "bar", "color", "sound", "gone" }
 local GROUP_NAMES = {
 	show = { "show", "scale", "opacity" },
 	icon = { "icon", "number", "numberPosition" },
-	bar = { "bar", "look", "direction", "orbColor", "orbEmpty", "anim", "texture" },
+	bar = { "bar", "look", "direction", "mirror", "orbColor", "orbEmpty", "anim", "texture" },
 	color = { "chargeColor", "gradient", "gradientDirection", "gradientColor1", "gradientColor2", "gradientFade" },
 	sound = { "sound", "soundName" },
 	gone = { "goneEffect", "goneGlowColor", "goneGlowShape", "goneGlowThick" },
@@ -435,7 +438,8 @@ end
 
 -- One shield's view: its own values under the field names the drawing reads.
 local VIEW_FIELD = { showIcon = "icon", showNumber = "number", numberPosition = "numberPosition", showChargeBar = "bar",
-	chargeBarDirection = "direction", orbColor = "orbColor", orbEmpty = "orbEmpty", scale = "scale", opacity = "opacity" }
+	chargeBarDirection = "direction", orbColor = "orbColor", orbEmpty = "orbEmpty", scale = "scale", opacity = "opacity",
+	chargeBarMirror = "mirror" }
 local views = { {}, {}, {} }
 shieldView = function(which)
 	local s = SP.opt and SP.opt.shieldChargeDisplay or NO_SETTINGS
@@ -817,6 +821,11 @@ styleChargeBar = function(bar, which)
 		if look == "icon" then file = ORB_DIR .. ORB_ICON[which]
 		elseif isStorm(look) then file = ORB_DIR .. (STORM_LOOK[look][which] or STORM_LOOK.storm[which])
 		else file = ORB_DIR .. "Orbs_" .. ((look == "flat") and "Flat" or "Glow") .. "_" .. n end
+		-- (3.0.9.20) Mirror the Orbs, on a vertical bar: the mirrored strip (the game turns it the same way, so
+		-- its middle orb sticks out to the other side); the empty track follows (placeParts)
+		local dir = settings.chargeBarDirection
+		bar.spMirror = (settings.chargeBarMirror == true and (dir == "right" or dir == "left")) or nil
+		if bar.spMirror then file = file .. "_M" end
 		bar.spOwnTexture = true
 		if bar.spOrbFile ~= file then bar:SetStatusBarTexture(file); bar.spOrbFile = file; bar.spBarTex = nil end
 		-- the strip is cropped to the fill: whole orbs (Anniversary takes only the enum, not the string)
@@ -1112,7 +1121,11 @@ local function placeParts(box, s, icon, number, corner, iconTex, text, chargeBar
 		if chargeBar.SetRotatesTexture then chargeBar:SetRotatesTexture(true) end   -- a patterned bar texture stands up with it
 		-- the orbs' empty track stands up with them (turned like the fill: its left end
 		-- at the bottom), or its row of rings is squeezed into a thin scribble
-		if chargeBar.back then chargeBar.back:SetTexCoord(1, 0, 0, 0, 1, 1, 0, 1) end
+		-- (3.0.9.20) Mirror the Orbs: the track turned the same way and flipped, as the mirrored fill strip is
+		if chargeBar.back then
+			if chargeBar.spMirror then chargeBar.back:SetTexCoord(1, 1, 0, 1, 1, 0, 0, 0)
+			else chargeBar.back:SetTexCoord(1, 0, 0, 0, 1, 1, 0, 1) end
+		end
 		chargeBar:ClearAllPoints()
 		chargeBar:SetSize(bthk * s, h)
 		local side = (icon and ICON_SIZE / 2) or (number and NUMBER_SIDE) or nil
@@ -1180,7 +1193,7 @@ end
 -- is up again. With the icon off, the charge bar plays it (3.0.9, barGoneEffect below). In a fight on WoW: Forever the game hides whether the shield is up: the Cooldown
 -- Manager's own shield item tells the moment (ShieldGoneHooks, below); until it has spoken,
 -- nothing plays there.
-local goneHook = { bound = false, anyUp = nil, up = {}, have = {} }   -- anyUp: a Lightning / Water Shield is up (seeded out of a fight); up: each shield as the hook last saw it; have: the shields with an item
+local goneHook = { bound = false, anyUp = nil, up = {}, have = {}, wait = {} }   -- wait: a "gone" waiting out its pass (shieldEvent); anyUp: a Lightning / Water Shield is up (seeded out of a fight); up: each shield as the hook last saw it; have: the shields with an item
 local function goneSettings(which)
 	local sv = SP.opt and SP.opt.shieldChargeDisplay or NO_SETTINGS
 	local k = KEY[which]
@@ -1685,10 +1698,8 @@ local function itemMaelstrom(item)
 	local ok2, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, id)
 	return ok2 and type(info) == "table" and infoHas(info, MW_IDS) or false
 end
-local function shieldEvent(item, up)
-	local w = itemShield(item)
-	if SP.shieldHookDebug then print("ShamanPower debug: Cooldown Manager hook", up and "applied" or "removed", "shield", tostring(w)) end
-	if not w then return end
+-- the Cooldown Manager's word on shield w (1 Lightning, 2 Water), acted on
+local function shieldSay(w, up)
 	goneHook.bound = true
 	goneHook.up[w] = up and true or false
 	-- a shield is up when one was seen up; none when every shield seen is down (per shield: a swap is not a loss)
@@ -1700,6 +1711,33 @@ local function shieldEvent(item, up)
 	if SP.ExpiringAlertShieldHook then SP:ExpiringAlertShieldHook(w, up) end   -- Expiring Alerts' shield-gone alert, in a fight too
 	if SP.ShieldSoundHook then SP:ShieldSoundHook(w, up) end   -- (3.0.9.9) the drop sound at Shield Sound Volume (ShamanPowerShieldSound.lua)
 	if SP.ReadyShieldHook then SP:ReadyShieldHook(w, up) end   -- (3.0.9.17) Ready Reminders' Shield, in a fight too
+end
+-- (3.0.9.20, denko on Discord 11-23, with a video: "Water Shield FADED!" in a fight while the shield sat in his buffs
+-- with all 3 charges, the moment two other buffs ran out) The Cooldown Manager hears your buffs and your target's
+-- (Blizzard_CooldownViewer: UNIT_AURA for player and target) and finds the items a removed buff belongs to by the
+-- buff's instance number alone (CheckAuraRemovedAlertTriggers), so a shield's item can say "removed" while the shield
+-- is still on. In that same pass the item looks for its aura again (OnUnitAuraRemovedEvent -> RefreshData) and, with
+-- the shield still on, takes it again (OnAuraInstanceInfoSet, heard as "up"). So "gone" waits out that pass (one
+-- frame) and counts only if no "up" for the same shield came in it. A shield that really goes is a frame later.
+local function shieldEvent(item, up)
+	local w = itemShield(item)
+	if SP.shieldHookDebug then print("ShamanPower debug: Cooldown Manager hook", up and "applied" or "removed", "shield", tostring(w)) end
+	if not w then return end
+	goneHook.bound = true
+	local wait = goneHook.wait
+	if up then
+		wait[w] = nil   -- (a "gone" heard in this pass was not one)
+		shieldSay(w, true)
+		return
+	end
+	if wait[w] then return end
+	local token = {}
+	wait[w] = token
+	C_Timer.After(0, function()
+		if wait[w] ~= token then return end
+		wait[w] = nil
+		shieldSay(w, false)
+	end)
 end
 -- Is the hook wanted at all: a shield's When It's Gone effect is on, or Expiring Alerts' shield alerts
 local function hookWanted()
@@ -1765,6 +1803,16 @@ local function bindShieldHooks()
 						hookedItems[item] = true
 						hooksecurefunc(item, "TriggerAuraRemovedAlert", function(it) shieldEvent(it, false) end)
 						hooksecurefunc(item, "TriggerAuraAppliedAlert", function(it) shieldEvent(it, true) end)
+						-- (3.0.9.20, denko on Discord, 11-19: "sometimes if i refresh it in combat it will still show the
+						-- missing icon") when the game sends a full aura update, the Cooldown Manager only rebuilds its
+						-- items (OnUnitAura: no info or isFullUpdate -> RefreshLayout) and runs neither alert, so a shield
+						-- put back then was never heard and Only When Missing kept its gray icon until the fight ended.
+						-- OnAuraInstanceInfoSet runs whenever an item takes an aura, in that rebuild too: on a shield's
+						-- item it says the shield is up. (Only up: the matching "cleared" also runs when the pool
+						-- hands an item over, which isn't a shield going.)
+						if item.OnAuraInstanceInfoSet then
+							hooksecurefunc(item, "OnAuraInstanceInfoSet", function(it) shieldEvent(it, true) end)
+						end
 					end
 					local w = itemShield(item)
 					if w then have[w] = true end

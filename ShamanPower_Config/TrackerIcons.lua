@@ -648,7 +648,8 @@ do
 	end
 
 	local EFFECTS = { { "none", "None" }, { "glow", "Glow" }, { "pulse", "Pulse" }, { "both", "Glow + Pulse" } }
-	local SHOWS = { { "always", "Always" }, { "notmissing", "While Totem Is Down" }, { "inrange", "Only While I'm in Range" } }
+	local SHOWS = { { "always", "Always" }, { "notmissing", "While Totem Is Down" }, { "inrange", "Only While I'm in Range" },
+		{ "outofrange", "Only While I'm Out of Range" } }   -- (3.0.9.20, Vetax)
 	local OOR_LOOKS = { { "red", "Red (Grayed With a Red Film)" }, { "gray", "Gray" }, { "dim", "Dim" }, { "none", "Full Color" } }
 	local MISS_LOOKS = { { "gray", "Gray" }, { "dim", "Dim" }, { "none", "Full Color" } }
 	local GROUP_KEYS = {
@@ -764,7 +765,8 @@ do
 		items[#items + 1] = { text = on and "Stop Tracking This Totem" or "Track This Totem",
 			onClick = function() SetTracked(id, not on); Range:Changed(false) end }
 		items[#items + 1] = Choice("Show", SHOWS, Get(id, "showMode"), Put(id, "showMode"),
-			"Always: it shows the whole time. While Totem Is Down: hidden while no one has it down. Only While I'm in Range: it shows only while you have its buff.")
+			"Always: it shows the whole time. While Totem Is Down: hidden while no one has it down. Only While I'm in Range: it shows only while you have its buff."
+				.. " Only While I'm Out of Range: it shows only while the totem is down and you don't have its buff.")
 		items[#items + 1] = SEP
 		items[#items + 1] = { text = "Appearance", label = true }
 		items[#items + 1] = Menu.Group("Appearance", function()
@@ -953,13 +955,14 @@ do
 		local s = Saved(key)
 		if not s then return false end
 		return s.scale ~= nil or s.opacity ~= nil or s.hideFrame == true or (IsTotem(key) and s.flyoutDirection ~= nil)
+			or s.settingsBtn ~= nil   -- (3.0.9.20)
 	end
 
-	-- Copy Settings: its four settings as they are now (a value of its own, or none: the default)
+	-- Copy Settings: its settings as they are now (a value of its own, or none: the default)
 	local function Snapshot(key)
 		local s = Saved(key) or {}
 		return { scale = s.scale, opacity = s.opacity, hideFrame = s.hideFrame == true, flyoutDirection = s.flyoutDirection,
-			totem = IsTotem(key) }
+			settingsBtn = s.settingsBtn, totem = IsTotem(key) }
 	end
 	-- a snapshot onto a tracker, through the engine's own setters (they move and repaint it). Flyout
 	-- Direction only between totem buttons (the only trackers that have it)
@@ -978,6 +981,7 @@ do
 			Saved(key).opacity = nil
 		end
 		if Hidden(key) ~= (snap.hideFrame and true or false) then SP:TogglePopOutFrame(key) end
+		if (Saved(key) or {}).settingsBtn ~= snap.settingsBtn then SP:SetPopOutSettingsButton(key, snap.settingsBtn) end   -- (3.0.9.20)
 		if snap.totem and IsTotem(key) then
 			if snap.flyoutDirection ~= nil then
 				SP:SetPopOutFlyoutDirection(key, snap.flyoutDirection)
@@ -1030,6 +1034,19 @@ do
 		hb.words = "only the icon, no background or border"
 		hb.disabled = lock
 		r[#r + 1] = hb
+		-- (3.0.9.20) its corner button: Always, On Mouseover, Never
+		local sbList = {}
+		for _, v in ipairs(SP.SETTINGS_BUTTON_ORDER) do sbList[#sbList + 1] = { v, SP.SETTINGS_BUTTON_VALUES[v] } end
+		local sb = Choice("Settings Button", sbList, function()
+			return SP:PopOutSettingsButton(key), S().settingsBtn ~= nil
+		end, function(v)
+			SP:SetPopOutSettingsButton(key, v)
+			Changed(Popouts, true)
+			return true
+		end, "The small button in this tracker's corner that opens its settings. On Mouseover: only while your mouse is over it."
+			.. " Never: not at all; right-click the frame around its icon, or come back here.", { kind = "plain" })
+		sb.words = "the corner button that opens its settings"
+		r[#r + 1] = sb
 		r[#r + 1] = SEP
 		-- where it sits, and its panel
 		r[#r + 1] = { text = "Position & Keys", label = true }
@@ -1164,7 +1181,7 @@ do
 				if frames[key] then
 					Apply(RESET, key)
 				else
-					s.scale, s.opacity, s.hideFrame, s.flyoutDirection = nil, nil, nil, nil
+					s.scale, s.opacity, s.hideFrame, s.flyoutDirection, s.settingsBtn = nil, nil, nil, nil, nil
 				end
 			end
 		end

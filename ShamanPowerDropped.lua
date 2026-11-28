@@ -247,7 +247,7 @@ local function Layout()
 	local c = container
 	if not c then return end
 	local o = SP.opt
-	local horizontal = o.layout == "Horizontal"
+	local horizontal = o.layout == "Horizontal" or o.layout == "Square"   -- (3.0.9.20: Square is the icon styles'; a row here)
 	local spacing = SP:TotemBarSpacing()
 	local order = o.totemBarOrder or { 1, 2, 3, 4 }
 	local unlocked = SP.IsMasterUnlocked and SP:IsMasterUnlocked() or false
@@ -389,7 +389,9 @@ function SP:ApplyDroppedTotems()
 		end
 		for _, name in ipairs({ "ShamanPowerAutoDropAll", "ShamanPowerAutoTotemicCall", "ShamanPowerTotemicCallBtn", "ShamanPowerEarthShieldBtn", "ShamanPowerCompactShieldBtn" }) do
 			local f = _G[name]
-			if f then f:Hide() end
+			-- (3.0.9.20) a popped-out Drop All is its pop-out's, as a popped-out element is (above)
+			local popped = name == "ShamanPowerAutoDropAll" and self.IsDropAllPoppedOut and self:IsDropAllPoppedOut()
+			if f and not popped then f:Hide() end
 		end
 		local sep = _G.ShamanPowerAutoSeparator
 		if sep then sep:Hide() end
@@ -421,7 +423,8 @@ function SP:ApplyDroppedTotems()
 		self:DisableUpdateSubsystem("dropped")
 		if self.autoButton and self.autoButton.spDroppedMouse then
 			self.autoButton.spDroppedMouse = nil
-			self.autoButton:EnableMouse(true)
+			-- (3.0.9.20) back only if Click Through The Totem Bar doesn't keep it off
+			self.autoButton:EnableMouse(not self.ClickThroughMouse or self:ClickThroughMouse("tb"))
 		end
 		if not on and ExtrasBack(self) then
 			self:UpdateMiniTotemBar()

@@ -96,10 +96,17 @@ local function Gather()
 			for _, c in ipairs(SP:RowsCopies(e) or {}) do put(c, "tb") end
 		end
 	end
+	-- (3.0.9.20, a report: "If i put my mouse on the totem bar I cant actually click through it") the bar's
+	-- own frame, ShamanPowerAuto, the one holding the buttons: a Button, so its mouse is on from the start
+	-- (it takes the ALT-drag), and it covers the whole bar. With only its buttons let go it still caught
+	-- every click on the bar. Unlock UI moves the bar by a box of its own, so nothing is lost
+	put(SP.autoButton, "tb")
 	put(_G.ShamanPowerAutoDropAll, "tb")
 	-- (3.0.9.9) Call Flyout on Drop All: its Calls, and its holder shut at the fight's start
 	for _, b in pairs(SP.callFlyoutButtons or {}) do put(b, "tb") end
 	parent(SP.callFlyoutHeader, "tb")
+	-- (3.0.9.20) Compact's strip: the Call of the Ancestors / Spirits squares (ShamanPowerTotemSets.lua)
+	for _, b in ipairs(SP.AllCompactCallButtons and SP:AllCompactCallButtons() or {}) do put(b, "tb") end
 	put(_G.ShamanPowerAutoTotemicCall, "tb")
 	put(_G.ShamanPowerEarthShieldBtn, "tb")
 	parent(_G.ShamanPowerEarthShieldBtn, "tb")
@@ -166,7 +173,8 @@ function SP:ApplyClickThrough()
 	for _, f in ipairs(frames) do
 		local mode = Mode(f.spClickThroughBar)
 		local owner = f.spOwner or f   -- (a flyout arrow: its button's Running Out state)
-		local on = mode ~= "always" and not (mode == "combat" and fight) and not owner._roMouseOff
+		-- (spDroppedMouse: the bar's frame while Dropped Totems shows, its mouse off then, ShamanPowerDropped.lua)
+		local on = mode ~= "always" and not (mode == "combat" and fight) and not owner._roMouseOff and not f.spDroppedMouse
 		f:EnableMouse(on)
 		if mode ~= "off" then
 			listed[#listed + 1] = f

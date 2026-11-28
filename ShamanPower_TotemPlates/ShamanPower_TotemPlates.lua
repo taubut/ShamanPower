@@ -679,6 +679,8 @@ function SP:CreateTotemPlateFrame(nameplate)
         -- Tooltip on hover
         frame:SetScript("OnEnter", function(self)
             if self.totemInfo then
+                self.highlight:SetAlpha(0.3)
+                if not (SP.opt and SP.opt.ShowTooltips) then return end   -- (3.0.9.20) General > Show Tooltips
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:SetText(self.totemInfo.displayName or self.totemInfo.name, 1, 1, 1)
                 if self.isEnemy then
@@ -687,7 +689,6 @@ function SP:CreateTotemPlateFrame(nameplate)
                     GameTooltip:AddLine("Friendly Totem", 0.2, 1, 0.2)
                 end
                 GameTooltip:Show()
-                self.highlight:SetAlpha(0.3)
             end
         end)
 

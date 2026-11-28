@@ -299,7 +299,7 @@ local function ShieldSoundRows(it)
 			.. " The same setting as Earth Shield's sound on Shield Charges.")
 		or ("The moment your " .. it.name .. " leaves you (its last charge used, run out, canceled or replaced), in fights"
 			.. " too" .. (FOREVER and ": the game plays it, so the page's Volume doesn't change it." or ".")
-			.. " It plays with this alert on or off. The same setting as this shield's sound on Shield Charges."),
+			.. " It plays only while this alert is on. The same setting as this shield's sound on Shield Charges."),
 		{ kind = "sound" }) }
 	if Get(it, "sound") then
 		r[#r + 1] = SoundList(function() return Get(it, "soundName") end, function(v) return Set(it, "soundName", v) end)

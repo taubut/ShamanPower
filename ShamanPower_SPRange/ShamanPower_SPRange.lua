@@ -282,7 +282,7 @@ local function RefreshBuffAliases()
 end
 RefreshBuffAliases()
 SPCompat.OnSpellDataChanged(function()
-	if SP.spRangeFrame and SP.spRangeFrame:IsShown() and not SP:IsOff() then RefreshBuffAliases() end
+	if SP.spRangeFrame and (SP.spRangeFrame:IsShown() or SP.spRangeHeld) and not SP:IsOff() then RefreshBuffAliases() end
 end)
 
 -- Only totems this client has. WoW: Forever has no Totem of Wrath and no Wrath
@@ -683,22 +683,27 @@ function SP:CreateSPRangeFrame()
 
 	-- Right-click to configure (when border is hidden)
 	frame:SetScript("OnMouseUp", function(self, button)
-		if button == "RightButton" and SP.opt.rangeTracker.hideBorder then
-			SP:ShowSPRangeConfig()
+		if button ~= "RightButton" then return end
+		local rt = SP.opt.rangeTracker
+		if rt.settingsBtn and SP:SPRangeSettingsButton() ~= "always" then
+			SP:OpenFrameSettings("sprange", self)   -- (3.0.9.20) Settings Button On Mouseover / Never: what the button opens
+		elseif rt.hideBorder then
+			SP:ShowSPRangeConfig()   -- (as it always was with no border)
 		end
 	end)
 
 	-- Tooltip
 	frame:SetScript("OnEnter", function(self)
+		if not (SP.opt and SP.opt.ShowTooltips) then return end   -- (3.0.9.20) General > Show Tooltips, as on every frame
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip:AddLine("Totem Range Tracker", 1, 0.82, 0)
 		GameTooltip:AddLine(" ")
 		if SP.opt.rangeTracker.hideBorder then
 			GameTooltip:AddLine("ALT+drag to move", 0.7, 0.7, 0.7)
-			GameTooltip:AddLine("Right-click for settings", 0.7, 0.7, 0.7)
 		else
 			GameTooltip:AddLine("Drag to move", 0.7, 0.7, 0.7)
 		end
+		if SP:SPRangeRightClickSettings() then GameTooltip:AddLine("Right-click for settings", 0.7, 0.7, 0.7) end
 		GameTooltip:Show()
 	end)
 	frame:SetScript("OnLeave", function(self)
@@ -977,6 +982,7 @@ function SP:CreateSPRangeTotemButton(parent, totemData, index)
 	-- Tooltip
 	btn:EnableMouse(true)
 	btn:SetScript("OnEnter", function(self)
+		if not (SP.opt and SP.opt.ShowTooltips) then return end   -- (3.0.9.20) General > Show Tooltips
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		GameTooltip:AddLine(totemData.name, 1, 1, 1)
 		if totemData.detection == "weapon" then
@@ -1039,7 +1045,8 @@ function SP:UpdateSPRangeFrame()
 	self:LayoutSPRangeButtons()
 end
 
--- Show a Tracked Totem's Icon (Look): "always" (nil), "notmissing", "inrange". A button whose
+-- Show a Tracked Totem's Icon (Look): "always" (nil), "notmissing", "inrange", "outofrange" (3.0.9.20,
+-- Vetax: only while the totem is down and you don't have its buff). A button whose
 -- status the mode hides keeps its status reads (UpdateSPRangeStatus) so it can come back.
 local function SPRangeShownByMode(btn)
 	if SP.sprangeDemoActive then return true end   -- the preview shows every icon
@@ -1049,6 +1056,7 @@ local function SPRangeShownByMode(btn)
 	if not status or status == "unknown" then return true end   -- (not read yet: shown until it is)
 	if mode == "notmissing" then return status ~= "missing" end
 	if mode == "inrange" then return status == "inrange" end
+	if mode == "outofrange" then return status == "outofrange" end
 	return true
 end
 
@@ -1135,7 +1143,7 @@ end
 function SP:UpdateSPRangeStatus()
 	if self.sprangeDemoActive then return end
 	local frame = self.spRangeFrame
-	if not frame or not frame:IsShown() then return end
+	if not frame or not (frame:IsShown() or self.spRangeHeld) then return end   -- (held: Only In Combat, waiting)
 
 	for id, btn in pairs(frame.totemButtons) do
 		local totemData = btn.totemData
@@ -1206,7 +1214,6 @@ function SP:UpdateSPRangeBorder()
 		if self.spRangeFrame.title then
 			self.spRangeFrame.title:Hide()
 		end
-		self:SetSettingsButtonHoverOnly(self.spRangeFrame, self.spRangeFrame.settingsBtn, true)
 	else
 		-- Show border and background
 		SP:ApplyPanelBackdrop(self.spRangeFrame)
@@ -1214,8 +1221,19 @@ function SP:UpdateSPRangeBorder()
 		if self.spRangeFrame.title then
 			self.spRangeFrame.title:Show()
 		end
-		self:SetSettingsButtonHoverOnly(self.spRangeFrame, self.spRangeFrame.settingsBtn, false)
 	end
+	self:ApplySettingsButton(self.spRangeFrame, self.spRangeFrame.settingsBtn, self:SPRangeSettingsButton())   -- (3.0.9.20)
+end
+
+-- (3.0.9.20) Settings Button: always | hover | never. Never picked: as it always was, on screen with the
+-- border, on mouseover without it; a right-click opens the settings whenever it isn't always there
+function SP:SPRangeSettingsButton()
+	local rt = self.opt and self.opt.rangeTracker or {}
+	return self:SettingsButtonMode(rt.settingsBtn, rt.hideBorder and "hover" or "always")
+end
+function SP:SPRangeRightClickSettings()
+	local rt = self.opt and self.opt.rangeTracker or {}
+	return rt.hideBorder or self:SPRangeSettingsButton() ~= "always"
 end
 
 -- Update SPRange frame opacity
@@ -1253,6 +1271,7 @@ end
 -- preview's frame being shown said "on" and the toggle could never switch off.
 function SP:SPRangeOverlayOn()
 	if self.spRangeManuallyOpened then return true end
+	if self.spRangeHeld then return true end   -- (Only In Combat: on, waiting for a fight)
 	if self.sprangeDemoActive then return self.sprangeRealShown == true end
 	return self.spRangeFrame ~= nil and self.spRangeFrame:IsShown() == true
 end
@@ -1269,6 +1288,7 @@ function SP:ToggleSPRange()
 	-- UpdateSPRangeVisibility applies it when the preview ends.
 	if self:SPRangeOverlayOn() then
 		if not self.sprangeDemoActive then self.spRangeFrame:Hide() end
+		if self.spRangeHeld then self.spRangeHeld = nil; self:DisableUpdateSubsystem("spRange") end
 		self.sprangeRealShown = false
 		self.spRangeManuallyOpened = false  -- User closed it manually
 		ShamanPower_RangeTracker.shown = false
@@ -1276,7 +1296,10 @@ function SP:ToggleSPRange()
 	else
 		self.spRangeManuallyOpened = true  -- User opened it manually
 		ShamanPower_RangeTracker.shown = true
-		if self:SPRangeAllowedHere() then
+		if self:SPRangeAllowedHere() and self:SPRangeWaitsForFight() then
+			if not self.sprangeDemoActive then self:SetSPRangeOverlayShown(true) end
+			self:Print("Totem Range Tracker is on. It comes up when a fight starts (Only In Combat).")
+		elseif self:SPRangeAllowedHere() then
 			if not self.sprangeDemoActive then self:ShowSPRangeOverlay() end
 			self:Print("Totem Range Tracker shown. Click the gear for settings.")
 		else
@@ -1431,8 +1454,8 @@ function SP:SetupSPRangeUpdater()
 	-- Register SPRange updates with consolidated update system (1fps)
 	if not self.updateSystem.subsystems["spRange"] then
 		self:RegisterUpdateSubsystem("spRange", 1.0, function()
-			-- Only run if SPRange frame is actually visible
-			if not SP.spRangeFrame or not SP.spRangeFrame:IsShown() then
+			-- Only run if SPRange frame is actually visible (or Only In Combat holds it for a fight)
+			if not SP.spRangeFrame or not (SP.spRangeFrame:IsShown() or SP.spRangeHeld) then
 				return
 			end
 			SP:UpdateSPRangeStatus()
@@ -1565,7 +1588,8 @@ function SP:SPRangeAllowedHere()
 	return select(2, UnitClass("player")) == "SHAMAN" or self:SPRangeHasAnyShamanInGroup()
 end
 
-function SP:ShowSPRangeOverlay()
+-- Everything showing the overlay does but the Show itself (Only In Combat readies it this way, below)
+function SP:PrimeSPRangeOverlay()
 	-- Hidden/off modules leave spell changes pending until this active boundary.
 	RefreshBuffAliases()
 	local pos = ShamanPower_RangeTracker.position
@@ -1576,7 +1600,55 @@ function SP:ShowSPRangeOverlay()
 	self:UpdateSPRangeFrame()
 	self:UpdateSPRangeBorder()
 	self:UpdateSPRangeOpacity()
+end
+
+function SP:ShowSPRangeOverlay()
+	self:PrimeSPRangeOverlay()
 	self.spRangeFrame:Show()
+end
+
+-- (3.0.9.20, Vetax on Discord 11-22) Only In Combat (Settings > Totem Range Tracker, off as always): out
+-- of a fight an overlay that may be up waits hidden ("held") and comes up when a fight starts
+-- (PLAYER_REGEN_DISABLED, before the lockdown), going away again when it ends. Show Tracker When still
+-- decides where it may be up. While it waits its buttons stay built and keep reading once a second, so
+-- it comes up showing what it saw before the pull (on WoW: Forever a fight's buff reads come back empty).
+function SP:SPRangeCombatOnly()
+	return (self.opt and self.opt.rangeTracker and self.opt.rangeTracker.combatOnly == true) or false
+end
+function SP:SPRangeWaitsForFight()
+	return self:SPRangeCombatOnly() and not self.spRangeFighting
+end
+
+-- The overlay up (true) or down. Only In Combat holds one that may be up until a fight starts.
+function SP:SetSPRangeOverlayShown(up)
+	local frame = self.spRangeFrame
+	if not frame then return end
+	if up and self:SPRangeWaitsForFight() then
+		if self.sprangeDemoActive then return end   -- (the preview owns the frame; this runs again when it ends)
+		if not self.spRangeHeld then
+			self.spRangeHeld = true
+			if not frame:IsShown() then self:PrimeSPRangeOverlay() end
+		end
+		if frame:IsShown() then frame:Hide() end
+		self:SetupSPRangeUpdater()
+		self:EnableUpdateSubsystem("spRange")   -- (the frame's OnHide switched its reads off)
+		return
+	end
+	local held = self.spRangeHeld
+	self.spRangeHeld = nil
+	if up then
+		if not frame:IsShown() then
+			if held then   -- (built and read while it waited: up as it is)
+				RefreshBuffAliases()
+				frame:Show()
+			else
+				self:ShowSPRangeOverlay()
+			end
+		end
+	else
+		if frame:IsShown() then frame:Hide() end
+		if held then self:DisableUpdateSubsystem("spRange") end
+	end
 end
 
 -- Auto-show/hide SPRange based on group composition
@@ -1585,29 +1657,32 @@ function SP:UpdateSPRangeVisibility()
 
 	-- Windfury-only mode: no overlay at all (the report keeps running)
 	if self.WindfuryOnly and self:WindfuryOnly() then
-		if self.spRangeFrame:IsShown() then self.spRangeFrame:Hide() end
+		self:SetSPRangeOverlayShown(false)
 		return
 	end
 
 	-- Opened by hand (shamans may want to track their own totems): kept open, but
 	-- only where Show the Overlay allows it
 	if self.spRangeManuallyOpened then
-		local want = self:SPRangeAllowedHere()
-		if want and not self.spRangeFrame:IsShown() then self:ShowSPRangeOverlay()
-		elseif not want and self.spRangeFrame:IsShown() then self.spRangeFrame:Hide() end
+		self:SetSPRangeOverlayShown(self:SPRangeAllowedHere() and true or false)
 		return
 	end
 
 	-- ShamanPower switched off: no auto-show (an overlay opened by hand is the player's call)
 	local shouldShow = not self:IsOff() and self:SPRangeHasAnyShamanInGroup() and self:SPRangeAllowedHere()
+	self:SetSPRangeOverlayShown(shouldShow and true or false)
+end
 
-	if shouldShow then
-		if not self.spRangeFrame:IsShown() then self:ShowSPRangeOverlay() end
-	else
-		if self.spRangeFrame:IsShown() then
-			self.spRangeFrame:Hide()
-		end
-	end
+-- Only In Combat: a fight starting or ending (nothing else changes while it is off)
+do
+	local f = CreateFrame("Frame")
+	if SPCompat and SPCompat.StressRegister then SPCompat.StressRegister(f, "Totem Range (Only In Combat)") end
+	f:RegisterEvent("PLAYER_REGEN_DISABLED")   -- (before the lockdown)
+	f:RegisterEvent("PLAYER_REGEN_ENABLED")
+	f:SetScript("OnEvent", function(_, event)
+		SP.spRangeFighting = (event == "PLAYER_REGEN_DISABLED")
+		if SP:SPRangeCombatOnly() then SP:UpdateSPRangeVisibility() end
+	end)
 end
 
 -- Initialize SPRange on addon load (for non-shamans primarily, but works for all)
@@ -1615,6 +1690,7 @@ function SP:InitializeSPRange()
 	self:InitSPRange()
 	self:CreateSPRangeFrame()
 	self:SetupSPRangeUpdater()
+	self.spRangeFighting = InCombatLockdown() and true or false   -- (a /reload in a fight)
 
 	-- (a CurseForge report, 11-12) turned on by hand, it stays on after a logout or /reload: the choice was
 	-- saved (ShamanPower_RangeTracker.shown) but nothing read it back, so it came up off every login
@@ -1726,7 +1802,9 @@ function SP:SPRangeDemo(on)
 		if self.sprangeDemoTicker then self.sprangeDemoTicker:Cancel(); self.sprangeDemoTicker = nil end
 		self.sprangeDemo = nil
 		self.sprangeDemoStatus = nil
-		if self.spRangeFrame and self.spRangeFrame.settingsBtn then self.spRangeFrame.settingsBtn:Show() end
+		if self.spRangeFrame and self.spRangeFrame.settingsBtn then   -- (3.0.9.20: back as Settings Button has it)
+			self:ApplySettingsButton(self.spRangeFrame, self.spRangeFrame.settingsBtn, self:SPRangeSettingsButton())
+		end
 		-- Clear sample data and let real data take over
 		self:UpdateSPRangeFrame()
 		self:UpdateSPRangeStatus()

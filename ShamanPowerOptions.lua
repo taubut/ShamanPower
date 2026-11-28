@@ -2600,7 +2600,8 @@ ShamanPower.options = {
 							type = "select",
 							width = 1.4,
 							name = "Totem Bar Layout",
-							desc = WithNotes("Choose the Totem Bar's direction.",
+							desc = WithNotes("Choose the Totem Bar's direction. Square (2 x 2): your totems two by two in your Totem Order (first top left, second top right, third bottom left, fourth bottom right), with Drop All and Totemic Call beside them. The top row's flyouts open up and the bottom row's open down."
+								.. " Square is for the icon styles: with Grid (every totem), Dropped Totems or Blizzard's Totem Bar the bar stays a row.",
 								CompactOn, "Compact style is on: the bar's direction comes from Compact Style > Lines, and totem flyouts open from the end of the lines. This setting is not used for that."),
 							disabled = function(info)
 								return not isShaman
@@ -2660,7 +2661,9 @@ ShamanPower.options = {
 								["Horizontal"] = "Horizontal",
 								["Vertical"] = "Vertical (Right)",
 								["VerticalLeft"] = "Vertical (Left)",
-							}
+								["Square"] = "Square (2 x 2)",   -- (3.0.9.20, mockup A121: isak's ask)
+							},
+							sorting = { "Horizontal", "Vertical", "VerticalLeft", "Square" },
 						},
 						totem_flyout_direction = {
 							order = 1.2,
@@ -2669,8 +2672,10 @@ ShamanPower.options = {
 							desc = "Direction totem flyouts appear when totem bar is horizontal",
 							width = 1.0,
 							hidden = function(info)
-								-- Compact decides the bar's direction itself, so ask the bar, not opt.layout
+								-- Compact decides the bar's direction itself, so ask the bar, not opt.layout. Square (3.0.9.20):
+								-- its flyouts open away from it (top row up, bottom row down), so nothing to pick
 								return not ShamanPower.opt.showTotemFlyouts or not ShamanPower:IsTotemBarHorizontal()
+									or ShamanPower:TotemBarSquare()
 							end,
 							values = {
 								["auto"] = "Auto",
@@ -4216,7 +4221,14 @@ ShamanPower.options = {
 							order = 0.05,
 							type = "description",
 							name = "|cffffa040The range overlay is hidden right now. It shows by itself only for a non-shaman grouped with a shaman; click this page's power dot or type /sprange to show it while you adjust these.|r",
-							hidden = function() return not (ShamanPower.SPRangeLoaded and not (ShamanPower.spRangeFrame and ShamanPower.spRangeFrame:IsShown())) end,
+							hidden = function() return ShamanPower.spRangeHeld == true or not (ShamanPower.SPRangeLoaded and not (ShamanPower.spRangeFrame and ShamanPower.spRangeFrame:IsShown())) end,
+						},
+						-- (3.0.9.20) Only In Combat holds it out of a fight
+						held_note = {
+							order = 0.06,
+							type = "description",
+							name = "|cffffa040Only In Combat is on: the range overlay comes up when a fight starts.|r",
+							hidden = function() return ShamanPower.spRangeHeld ~= true end,
 						},
 						module_missing_note = {
 							order = 0.01,
@@ -4326,10 +4338,10 @@ ShamanPower.options = {
 							order = 5.1,
 							type = "select",
 							name = "Show Totem Icons",
-							desc = "Always: every tracked totem shows, gray while no one has put it down and red while you are out of its range. Not While It's Missing: a totem no one has put down is hidden until someone does. Only While I'm in Range: a totem shows only while you have its buff.",
+							desc = "Always: every tracked totem shows, gray while no one has put it down and red while you are out of its range. Not While It's Missing: a totem no one has put down is hidden until someone does. Only While I'm in Range: a totem shows only while you have its buff. Only While I'm Out of Range: a totem shows only while it is down and you don't have its buff.",
 							width = "full",
-							values = { always = "Always", notmissing = "While Totem Is Down", inrange = "Only While I'm in Range" },
-							sorting = { "always", "notmissing", "inrange" },
+							values = { always = "Always", notmissing = "While Totem Is Down", inrange = "Only While I'm in Range", outofrange = "Only While I'm Out of Range" },
+							sorting = { "always", "notmissing", "inrange", "outofrange" },
 							get = function() return ShamanPower.opt.rangeTracker.showMode or "always" end,
 							set = function(_, value)
 								ShamanPower.opt.rangeTracker.showMode = (value ~= "always") and value or nil
@@ -5433,6 +5445,24 @@ ShamanPower.options = {
 							set = function(_, val)
 								ShamanPower.opt.coverage = ShamanPower.opt.coverage or {}
 								ShamanPower.opt.coverage.hideBorder = val
+								if ShamanPower.UpdateCoverageBorder then ShamanPower:UpdateCoverageBorder() end
+							end,
+						},
+						-- (3.0.9.20, the owner's ask) the list's corner button: Always, On Mouseover, Never
+						coverage_settings_button = {
+							order = 11.5425,
+							type = "select",
+							name = "Settings Button",
+							desc = "The small button in the list's corner that opens its settings. On Mouseover: only while your mouse is over the list. Never: not at all. Either way, right-click the list for its settings.",
+							values = { always = "Always", hover = "On Mouseover", never = "Never" },
+							sorting = { "always", "hover", "never" },
+							width = 1.0,
+							hidden = function() return not (ShamanPower.CoverageAvailable and ShamanPower:CoverageAvailable()) end,
+							disabled = function() return not (ShamanPower.opt.coverage and ShamanPower.opt.coverage.enabled) end,
+							get = function() return ShamanPower.CoverageSettingsButton and ShamanPower:CoverageSettingsButton() or "always" end,
+							set = function(_, val)
+								ShamanPower.opt.coverage = ShamanPower.opt.coverage or {}
+								ShamanPower.opt.coverage.settingsBtn = val
 								if ShamanPower.UpdateCoverageBorder then ShamanPower:UpdateCoverageBorder() end
 							end,
 						},
@@ -10223,6 +10253,19 @@ do
 			if SP.UpdateSPRangeVisibility then SP:UpdateSPRangeVisibility() end
 		end,
 	}
+	-- (3.0.9.20, Vetax) Only In Combat: ShamanPower_SPRange.lua SP:SetSPRangeOverlayShown
+	range.combat_only = {
+		order = 0.62, type = "toggle", name = "Only In Combat", width = "full",
+		desc = "The overlay comes up when a fight starts and goes away when it ends. Show Tracker When still decides"
+			.. " where it may come up. Out of a fight it keeps watching your totems, so it starts each fight showing what it saw before the pull.",
+		disabled = function() return not SP.SPRangeLoaded end,
+		get = function() return (SP.opt.rangeTracker and SP.opt.rangeTracker.combatOnly == true) or false end,
+		set = function(_, v)
+			SP:EnsureProfileTable("rangeTracker")
+			SP.opt.rangeTracker.combatOnly = v and true or nil
+			if SP.UpdateSPRangeVisibility then SP:UpdateSPRangeVisibility() end
+		end,
+	}
 	-- Totems to Track (A18, 3.0.8): one row of totems (ShamanPower_Config TrackerIcons.lua draws it),
 	-- clicks only: a click tracks a totem or stops tracking it (ShamanPower_RangeTracker.tracked,
 	-- as the old switches wrote it). The text below is what "Search all settings" finds in it.
@@ -11960,6 +12003,125 @@ do
 	})
 end
 
+-- General > Custom Sounds (3.0.9.20, LuVaN, Dibul and others on Discord; the owner named the tab: "Sounds" would
+-- read as where every volume is set): the player's own sound files (ShamanPowerMedia.lua), each added once under
+-- the name they choose, then in every sound list ShamanPower has. Not "Sounds": no volume here.
+do
+	local SP = ShamanPower
+	local settings = SP.options.args.settings.args
+	local FOLDER = SP.CUSTOM_SOUND_DIR and SP.CUSTOM_SOUND_DIR:gsub("\\$", "") or "Interface\\AddOns\\ShamanPower_MySounds"
+	local typedFile, typedName, said = "", "", nil
+	local function redraw()
+		if SP.RefreshConfig then SP:RefreshConfig() end
+	end
+	-- (the settings window keeps gold and strips other colors: Tree.lua KEEP_COLORS) a problem in gold
+	local STATE = {
+		found = "Found",
+		missing = "|cffffd200Not found:|r check the file name. Just put the file in the folder? Close WoW and start it again.",
+		unknown = "|cffffd200Your game sound is off,|r so the file can't be checked.",
+		taken = "|cffffd200Another addon has a sound with this name:|r remove this one and add it again with another name.",
+		reload = "|cffffd200The new file plays from your next /reload.|r",
+	}
+	local yours = { order = 3, type = "group", inline = true, name = "Your Sounds", args = {},
+		hidden = function() return #SP:CustomSounds() == 0 end }
+	local function rebuild()
+		local args = {}
+		for i, e in ipairs(SP:CustomSounds()) do
+			local name = e.name
+			args["s" .. i] = { order = i, type = "description", width = "full", fontSize = "medium",
+				name = function()
+					local st = SP.customSoundState and SP.customSoundState[name]
+					return name .. " (" .. e.file .. ")" .. (st and STATE[st] and ("   " .. STATE[st]) or "")
+				end }
+			args["p" .. i] = { order = i + 0.1, type = "execute", width = 0.75, name = "Play",
+				desc = "Plays " .. name .. " the way a sound list plays it.",
+				disabled = function()
+					local st = SP.customSoundState and SP.customSoundState[name]
+					return st ~= "found" and st ~= "unknown"
+				end,
+				func = function() SP:PlaySoundWithVolume(SP:GetSoundFile(name), nil, true) end }
+			args["r" .. i] = { order = i + 0.2, type = "execute", width = 0.75, name = "Remove",
+				desc = "Takes " .. name .. " off this list. It leaves the sound lists at your next /reload; a setting that"
+					.. " picked it plays Raid Warning from then on. The file in the folder stays.",
+				func = function()
+					for j, x in ipairs(SP:CustomSounds()) do
+						if x == e then SP:RemoveCustomSound(j) break end
+					end
+					said = "Removed " .. name .. ". It leaves the sound lists at your next /reload."
+					rebuild()
+					redraw()
+				end }
+		end
+		yours.args = args
+	end
+	SP.RebuildCustomSoundRows = rebuild
+	if SP.RegisterCustomSounds then hooksecurefunc(SP, "RegisterCustomSounds", rebuild) end
+
+	settings.settings_customsounds = { type = "group", name = "Custom Sounds", order = 2.95, args = {
+		cs_desc = { order = 0, type = "description", fontSize = "medium",
+			name = "Use your own sound files anywhere ShamanPower lets you pick a sound. Add as many as you like,"
+				.. " each under the name you choose." },
+		folder = { order = 1, type = "group", inline = true, name = "Put Your Sounds in Their Folder", args = {
+			about = { order = 1, type = "description", width = "full",
+				name = "Make a folder called |cffffffffShamanPower_MySounds|r in your AddOns folder, next to the"
+					.. " ShamanPower folder, and put your |cffffffff.ogg|r or |cffffffff.mp3|r files in it."
+					.. " ShamanPower's updates never touch that folder." },
+			path = { order = 2, type = "input", width = "full", name = "Folder",
+				desc = "Click Copy Folder Path, or click the box and press Ctrl+A then Ctrl+C.",
+				get = function() return FOLDER end,
+				set = function() end },   -- read-only: the box always shows the folder
+			copy = { order = 3, type = "execute", width = "full", name = "Copy Folder Path",
+				desc = "Opens a small box with the folder path selected: press Ctrl+C to copy it.",
+				func = function()
+					SP:ShowSPDialog({ key = "customSoundsFolder", title = "Custom Sounds Folder",
+						text = "The path is selected: press |cffFFD100Ctrl+C|r to copy it.", editText = FOLDER })
+				end },
+			restart = { order = 4, type = "description", width = "full",
+				name = "|cffffd200WoW only sees new files when the game starts.|r After you put a file in the folder,"
+					.. " close WoW and start it again (a /reload isn't enough)." },
+		} },
+		add = { order = 2, type = "group", inline = true, name = "Add a Sound", args = {
+			file = { order = 1, type = "input", width = "full", name = "File Name",
+				desc = "The file's name, like airhorn.ogg. In a folder inside ShamanPower_MySounds? Type the folder"
+					.. " too, like voices\\airhorn.ogg.",
+				get = function() return typedFile end,
+				set = function(_, v) typedFile = v or "" end },
+			name = { order = 2, type = "input", width = "full", name = "Name",
+				desc = "What it's called in the sound lists. Leave it empty to use the file's name.",
+				get = function() return typedName end,
+				set = function(_, v) typedName = v or "" end },
+			go = { order = 3, type = "execute", width = "full", name = "Add Sound",
+				desc = "Adds the sound. From then on it's in every sound list in ShamanPower.",
+				func = function()
+					local ok, st = SP:AddCustomSound(typedFile, typedName)
+					if not ok then
+						said = "|cffffd200" .. tostring(st) .. "|r"
+					else
+						local mine = SP:CustomSounds()
+						local name = mine[#mine].name
+						typedFile, typedName = "", ""
+						if st == "found" then
+							said = "Added " .. name .. ". It's in every sound list now."
+						elseif st == "missing" then
+							said = "Added " .. name .. ", but its file isn't there. Check the file name. Just put the"
+								.. " file in the folder? Close WoW and start it again."
+						elseif st == "reload" then
+							said = "Added " .. name .. ". It plays this file from your next /reload."
+						else
+							said = "Added " .. name .. ". Your game sound is off, so the file couldn't be checked."
+						end
+					end
+					rebuild()
+					redraw()
+				end },
+			said = { order = 4, type = "description", width = "full", fontSize = "medium",
+				hidden = function() return said == nil end,
+				name = function() return said or "" end },
+		} },
+		yours = yours,
+	} }
+end
+
 -- General > Keybinds: everything about keys in one place (Look & Feel > Visibility
 -- held these before). The Keybind Mode button is added by ShamanPowerKeybindMode.lua.
 do
@@ -11996,6 +12158,14 @@ do
 	place(3.2, "Flyouts", "Totem Flyouts", "A totem you took out of its flyout (Totem Bar > Bar > Totems in the Flyouts) that has a key from Keybind Mode.")
 	place(3.3, "Cdbar", "Cooldown Bar", "Its items (your shield, Totemic Call, Nature's Swiftness, Mana Tide, Bloodlust or Heroism, the weapon imbue),"
 		.. " and the shields and imbues in their flyouts.")
+	-- (3.0.9.20, a player's ask) the hover key (ShamanPower.lua UpdateFlyoutHoverKeys): set with Set Key right under it
+	-- (ShamanPowerKeybindMode.lua flyout_hover_set, the owner's ask) or in WoW's Key Bindings
+	args.flyout_hover_key = { order = 4, type = "description", width = "full", fontSize = "medium",
+		name = function()
+			-- (the owner's wording: "drop mouse overed totem", spelled right)
+			local k = GetBindingKey("SHAMANPOWER_FLYOUT_HOVER")
+			return "Drop Moused-Over Totem" .. (k and ("  |cffFFD100" .. k .. "|r") or "")
+		end }
 end
 
 -- Appearance is grouped by the thing being styled, not by slider type.
@@ -12707,10 +12877,11 @@ do
 		desc = "Unlocks only the Totem Range Tracker: drag its box where you want it, then press Done. It can't be done in a fight.",
 		hidden = function() return not SP.UnlockModuleFrames end, func = function() SP:UnlockModuleFrames("sprange") end }
 	SP.OrderSettingsBands(SP.options.args.fluffy.args.sprange_section, {
+		-- (3.0.9.20) combat_only listed here: unlisted rows fall to the end of the page (after Position)
 		{ keys = { "module_missing_note", "not_shown_note" } },   -- a warning stays on top; the rest goes under the pictures (2026-10-17)
 		{ header = "tracked_header", name = "Totems to Track", keys = { "rangeIcons" } },
 		{ keys = { "sprange_desc" } },
-		{ keys = { "show_overlay", "show_when", "open_window" } },
+		{ keys = { "show_overlay", "show_when", "combat_only", "open_window" } },
 		-- (3.0.9.2) each totem's own look is in its right-click menu above (Icon Size, names, Show and
 		-- the rest); what is left here is the overlay's own
 		{ header = "look_header", name = "Overlay", keys = {
@@ -13915,6 +14086,57 @@ do
 				desc = "Show it once, as a proc does, with its sound",
 				disabled = off,
 				func = function() if SP.WindfuryProcTest then SP:WindfuryProcTest() end end,
+			},
+			-- (3.0.9.20, A120) the Fight Log: each fight's Windfury damage once it ends, ranked in the Windfury Log window
+			wf_header_log = { order = 50, type = "header", name = "Fight Log" },
+			wf_log_desc = {
+				order = 50.5, type = "description", width = "full", fontSize = "medium",
+				name = "When each fight ends, keeps how much damage your Windfury Weapon and Windfury Totem procs did, and ranks"
+					.. " your fights in the Windfury Log. One log for each character.\n",
+			},
+			wf_log = {
+				order = 51, type = "toggle", width = "full", name = "Keep A Fight Log",
+				desc = "Save each fight's Windfury damage, procs and share of your damage when the fight ends (WoW: Forever shows"
+					.. " these numbers only after a fight). Turn Windfury Proc on first.",
+				disabled = function() return off() or not opt("enabled", false) end,
+				get = function() return opt("fightLog", false) == true end,
+				set = function(_, v) set("fightLog", v and true or false) end,
+			},
+			wf_log_best = {
+				order = 52, type = "toggle", width = 1.5, name = "Show New Best Fight",
+				desc = "When a fight beats your best, NEW BEST FIGHT! shows for a moment where the Windfury Proc alert does",
+				disabled = function() return off() or not opt("enabled", false) or not opt("fightLog", false) end,
+				get = function() return opt("fightLogBest", true) ~= false end,
+				set = function(_, v) set("fightLogBest", v and true or false) end,
+			},
+			wf_log_chat = {
+				order = 53, type = "toggle", width = 1.5, name = "Print Each Fight In Chat",
+				desc = "One line in your chat after each fight with Windfury damage",
+				disabled = function() return off() or not opt("enabled", false) or not opt("fightLog", false) end,
+				get = function() return opt("fightLogChat", false) == true end,
+				set = function(_, v) set("fightLogChat", v and true or false) end,
+			},
+			wf_log_open = {
+				order = 54, type = "execute", width = 1.5, name = "Open Windfury Log",
+				desc = "Your fights ranked by Windfury damage. A key for it: the game's Key Bindings > ShamanPower > Open Windfury Log.",
+				disabled = function() return off() or not SP.ToggleWindfuryLog end,
+				func = function() SP:ToggleWindfuryLog(true) end,
+			},
+			wf_log_reset = {
+				order = 55, type = "execute", width = 1.5, name = "Reset Windfury Log",
+				desc = "Clear every fight in this character's Windfury Log (it asks first)",
+				disabled = function() return off() or not SP.ResetWindfuryLog end,
+				func = function()
+					SP:ShowSPDialog({
+						key = "windfury_log_reset",
+						title = "Reset Windfury Log?",
+						text = "This clears every fight in this character's Windfury Log, its bests and totals. It can't be undone.",
+						buttons = {
+							{ text = "Reset", onClick = function() SP:ResetWindfuryLog() end },
+							{ text = "Cancel" },
+						},
+					})
+				end,
 			},
 		} }
 	end

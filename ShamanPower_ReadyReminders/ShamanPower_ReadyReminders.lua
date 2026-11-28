@@ -26,6 +26,9 @@ local DEFAULTS = {
 	enabled = (SPCompat.FOREVER),
 	mode = "ready",        -- "ready": show only when ready | "cooldown": show only while on cooldown | "always": dim + countdown on cooldown
 	                       -- | "flash": never on screen, only the Ready Flash
+	-- (3.0.9.20, the owner's ask: "say i wanna know when like riptide has like 3 seconds left on CD") Only When
+	-- Ready: the icon comes up this many seconds before it is ready, as it looks While On Cooldown (0 = when ready)
+	showEarly = 0,
 	onlyInCombat = false,
 	-- D51: with Only In Combat on, the icon fades to fadeOpacity out of combat instead of
 	-- hiding (the page's default; each icon sets its own in its right-click menu)
@@ -70,6 +73,9 @@ local DEFAULTS = {
 	-- Red Tint: the game's own out-of-range icon red (its Cooldown Manager's ITEM_NOT_IN_RANGE_COLOR)
 	rangeColor = { r = 0.64, g = 0.15, b = 0.15 },
 	hideBackground = false,
+	-- (3.0.9.20) Dark Edge: the thin dark edge round the picture, inside the icon (the picture 2 px in). Off: the
+	-- picture fills the icon, so icons side by side at Spacing 0 touch (GitHub #34)
+	darkEdge = true,
 	showNames = false,     -- spell name under each icon
 	soundOnReady = false,
 	soundName = "Raid Warning",
@@ -341,6 +347,7 @@ local ICON_KEYS = { "mode", "outOfRange", "readyEffect", "glowColor", "glowShape
 	"opacity", "dimOpacity", "desaturate", "sweepStyle", "sweepDirection", "barStyle", "barHeight", "barColor",
 	"textPosition", "textSize", "borderColor", "rangeLook", "rangeColor", "hideBackground", "hideBorder",
 	"showNames", "soundVolume",
+	"darkEdge",   -- (3.0.9.20)
 	-- D51: Fade Instead of Hide (with Only In Combat) and its Faded Opacity
 	"fadeInsteadOfHide", "fadeOpacity",
 	-- D52: the buff the spell puts on you, on its icon
@@ -356,7 +363,13 @@ local ICON_KEYS = { "mode", "outOfRange", "readyEffect", "glowColor", "glowShape
 	-- (3.0.9.14) Show For: the specs it shows for (none ticked: every spec)
 	"specElemental", "specEnhancement", "specRestoration",
 	-- (3.0.9.17, A116) Shield's Show and its charges
-	"shieldShow", "shieldCount", "shieldCountPos", "shieldBar" }
+	"shieldShow", "shieldCount", "shieldCountPos", "shieldBar",
+	-- (3.0.9.20) Only When Ready: Show Early
+	"showEarly",
+	-- (3.0.9.20, Rakii on Discord 11-22) Clearcasting's Time Left (ShamanPower_ReadyProcs.lua)
+	"procTime",
+	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: Only At 5 Maelstrom Stacks (ShamanPower_ReadyStacks.lua Bolt)
+	"mwFive" }
 local ICON_KEY = {}
 for _, k in ipairs(ICON_KEYS) do ICON_KEY[k] = true end
 local resolved = {}   -- [catalog key] = { gen = n, <setting> = value }: one table per icon, made once
@@ -977,7 +990,7 @@ local function layoutGrid(byCatalog)
 			local vis = false
 			if inList then
 				if byCatalog or mode == "always" then vis = true
-				elseif mode == "ready" then vis = (f.gridReady or f.realDone == true) and true or false   -- realDone: the curve has lit it
+				elseif mode == "ready" then vis = (f.gridReady or f.realDone == true or f.gridEarly) and true or false   -- realDone: the curve has lit it; gridEarly: Show Early
 				else vis = not f.gridReady and not f.realDone end                                         -- "cooldown": the curve has hidden it
 				if vis and not f.gridVis then gridSeq = gridSeq + 1; f.gridSeq = gridSeq end
 				if vis then nVis = nVis + 1 end
@@ -1058,10 +1071,30 @@ end
 -- icons on it in the row's order, its spacing apart, running right (a row) or down
 -- (a column). Each row's block is its own box in Unlock UI.
 -- ---------------------------------------------------------------------------
+-- (3.0.9.20, Abaddon on Discord 11-21: "the CD reminder row will grow sideways when it should be anchored to the center
+-- and expand accordingly") Each row's Anchor (its right-click menu): the end that stays where the row was put while its
+-- icons come and go: "start" (left; a column's top), "center" (it grows both ways from its middle), "end" (right; a
+-- column's bottom). The row's spot is saved by that point, so its box grows away from it. Unset: as always (by its top
+-- left once moved; a row never moved sits by the top middle of the screen).
+function R.rowGrow(r)
+	local g = r and r.grow
+	if g == "start" or g == "center" or g == "end" then return g end
+	return (r and r.pos) and "start" or "center"
+end
 function R.saveRowPos(i)
 	local a, r = R.anchors[i], rowsList()[i]
 	if not (a and r and a:GetLeft()) then return end
-	r.pos = { point = "TOPLEFT", x = a:GetLeft(), y = a:GetTop() - UIParent:GetHeight() }
+	local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+	local col = r.direction == "column"
+	if r.grow == "center" then
+		if col then r.pos = { point = "LEFT", x = a:GetLeft(), y = (a:GetTop() + a:GetBottom()) / 2 - H / 2 }
+		else r.pos = { point = "TOP", x = (a:GetLeft() + a:GetRight()) / 2 - W / 2, y = a:GetTop() - H } end
+	elseif r.grow == "end" then
+		if col then r.pos = { point = "BOTTOMLEFT", x = a:GetLeft(), y = a:GetBottom() }
+		else r.pos = { point = "TOPRIGHT", x = a:GetRight() - W, y = a:GetTop() - H } end
+	else
+		r.pos = { point = "TOPLEFT", x = a:GetLeft(), y = a:GetTop() - H }
+	end
 end
 function R.applyRowPos(i)
 	local a, r = R.anchors[i], rowsList()[i]
@@ -1114,7 +1147,7 @@ local function layoutRows(byCatalog)
 			local vis = false
 			if inList then
 				if byCatalog or mode == "always" then vis = true
-				elseif mode == "ready" then vis = (f.gridReady or f.realDone == true) and true or false
+				elseif mode == "ready" then vis = (f.gridReady or f.realDone == true or f.gridEarly) and true or false
 				else vis = not f.gridReady and not f.realDone end
 			end
 			if vis ~= (f.gridVis or false) or inList ~= (f.gridIn or false) then changed = true end
@@ -1251,6 +1284,18 @@ function SP:ReadyRowSet(i, field, value)
 	local r = rowsList()[i]
 	if not r then return end
 	r[field] = value
+	-- (3.0.9.20) a row with an Anchor turned into a column (or back): its spot held by that end the new way
+	if field == "direction" and r.grow and R.anchors[i] and R.anchors[i]:GetLeft() then R.saveRowPos(i); R.applyRowPos(i) end
+	R.changed()
+end
+-- (3.0.9.20) the row's Anchor (R.rowGrow): its spot is saved again by the new end, so it stays where it is on screen
+function SP:ReadyRowGrow(i) return R.rowGrow(rowsList()[i]) end
+function SP:ReadyRowSetGrow(i, value)
+	local r = rowsList()[i]
+	if not r then return end
+	r.grow = (value == "start" or value == "center" or value == "end") and value or nil
+	local a = R.anchors[i]
+	if a and a:GetLeft() then R.saveRowPos(i); R.applyRowPos(i) end
 	R.changed()
 end
 -- Unlock UI with just this row's box
@@ -1667,6 +1712,14 @@ function SP:UpdateReadyReminderAppearance(key)
 	local e = f.entry
 	local size = IconOpt(e, "iconSize") or 48
 	f:SetSize(size, size)
+	-- (3.0.9.20) Dark Edge: the picture 2 px in from the icon's edge (the thin dark edge), or right to it
+	-- (off: icons side by side at Spacing 0 touch). The swipe, the gray sheet and Dark Icons follow the picture
+	local inset = (IconOpt(e, "darkEdge") == false) and 0 or 2
+	if f.spIconInset ~= inset then
+		f.icon:ClearAllPoints()
+		f.icon:SetPoint("TOPLEFT", inset, -inset); f.icon:SetPoint("BOTTOMRIGHT", -inset, inset)
+		f.spIconInset = inset
+	end
 	-- Icon Shape (3.0.9): this spell's own, else the shape every icon shares: the icon and what is
 	-- drawn on it, the backing (shaped on the frame's rectangle) and the swipe
 	local ownShape = IconOpt(e, "iconShape")
@@ -1946,6 +1999,7 @@ end
 local function stopGlowPulse(f)
 	if f.glowShown then glowOff(f); f.glowShown = nil end
 	if f.pulsing then f.pulseAnim:Stop(); f.pulsing = nil end
+	if f.spBolt then SP.ReadyStacks.Bolt.Shown(f, false) end   -- (3.0.9.20) Lightning Bolt's 5-stack Effect too
 end
 local function stopEffects(f)
 	stopGlowPulse(f)
@@ -1956,6 +2010,21 @@ end
 -- cooldown" (where a ready icon is never shown) on the icon while it counts down.
 local function playEffects(f)
 	if f.entry.weaponSet and not R.WeaponSet.glowWanted(f.entry) then stopGlowPulse(f) return end   -- (A28) the effect only while holding the picked set
+	-- (3.0.9.20, Miklo) Lightning Bolt's Only At 5 Maelstrom Stacks: the game's part plays the Effect, only at 5 stacks
+	-- (ShamanPower_ReadyStacks.lua Bolt); the icon's own glow and pulse stay off. Switched off: that part goes
+	local bolt = SP.ReadyStacks and SP.ReadyStacks.Bolt
+	if bolt then
+		if bolt.On(f.entry) then
+			stopGlowPulse(f)
+			bolt.Ensure(f)
+			local bfx = IconOpt(f.entry, "readyEffect") or "glow"
+			local glowOK = (bfx == "glow" or bfx == "both") and not (IconOpt(f.entry, "glowCombatOnly") and not InCombatLockdown())
+			bolt.Shown(f, glowOK or bfx == "pulse" or bfx == "both")
+			return
+		elseif f.spBolt then
+			bolt.Ensure(f)
+		end
+	end
 	local fx = IconOpt(f.entry, "readyEffect") or "glow"
 	-- Glow Only In Combat: out of a fight the icon shows with no glow (the pulse is its own)
 	local glowWanted = (fx == "glow" or fx == "both") and not (IconOpt(f.entry, "glowCombatOnly") and not InCombatLockdown())
@@ -1969,6 +2038,7 @@ function SP:ReadyReminderGlowRefresh(only, quiet)
 		if only == nil or f == only then
 			if SP.PaintGlowShape and f.glow then SP:PaintGlowShape(f.glow, glowShapeOf(f.entry)) end   -- (its own shape, after any shared repaint)
 			if f.glowShown then glowOff(f); glowOn(f, quiet) end
+			if f.spBolt then SP.ReadyStacks.Bolt.Ensure(f) end   -- (3.0.9.20) Lightning Bolt's 5-stack Effect, in the new look
 		end
 	end
 end
@@ -3115,6 +3185,8 @@ local function flashArt(entry)
 	if entry.imbue then return imbueIcon(), entry.name end
 	if entry.shield then return SP.ReadyShield.icon(), entry.name end   -- (3.0.9.17)
 	if entry.weaponSet then return R.WeaponSet.icon(), R.WeaponSet.word() end   -- (A28)
+	-- (3.0.9.20, Kai) Clearcasting: the buff's own picture (the entry is the talent's)
+	if entry.proc then return GetSpellTextureC(entry.proc.buff) or entry.proc.icon or 136170, entry.name end
 	local id = clientSpellID(entry)
 	return id and GetSpellTextureC(id) or 136024, entry.name
 end
@@ -4529,6 +4601,13 @@ local function readyPass(self)
 				cooling = true
 				if timed and not f.flashedEarly and not faded then flashEarlyCheck(f, duration, remaining) end
 			end
+			-- (3.0.9.20) Show Early: Only When Ready comes up its seconds before the spell is ready, drawn as a cooling
+			-- icon is in "always" mode (While On Cooldown's look); our estimate times it, as it times Flash Early. A
+			-- cooldown we never timed waits for ready, as before.
+			local se = mode == "ready" and IconOpt(entry, "showEarly") or 0
+			local early = se > 0 and not ready and timed and remaining <= se
+				and not entry.imbue and not entry.shield and not entry.weaponSet
+			f.gridEarly = early or nil
 			f.gridReady = ready
 			if ready then
 				-- faded (D51): quiet; it still counts as seen ready, so the pull plays nothing for it
@@ -4549,8 +4628,9 @@ local function readyPass(self)
 					if not f:IsShown() then f:Show() end
 					setReady(f, true)
 				end
-			elseif mode == "always" or mode == "cooldown" then
+			elseif mode == "always" or mode == "cooldown" or early then
 				f.wasReady = false; f.lastDuration = duration
+				if early then curveMouseBack(f) end   -- (hidden, Only When Ready held its mouse: on screen now)
 				if not f:IsShown() then f:Show() end
 				drawCooldown(f, start, duration, remaining)
 			elseif entry.shield and SP.ReadyShield.always(entry) then
@@ -5632,7 +5712,8 @@ SP.ReadyStacksAPI = { IconOpt = IconOpt, SV = SV, Buff = Buff, color = color, sp
 	readySound = readySound }   -- (3.0.9.9) Maelstrom Weapon's sound at 5 stacks: every reminder's own ready sound
 -- (3.0.9.14) Clearcasting (ShamanPower_ReadyProcs.lua, loaded next): what it uses from here
 SP.ReadyProcAPI = { IconOpt = IconOpt, Buff = Buff, color = color, mouseOff = curveMouseOff, mouseBack = curveMouseBack,
-	readySound = readySound }
+	readySound = readySound,
+	readyFlash = readyFlash }   -- (3.0.9.20, Kai on Discord 11-21) the Ready Flash when it procs
 
 -- ---------------------------------------------------------------------------
 -- Slash + events

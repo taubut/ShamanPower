@@ -281,6 +281,7 @@ local NAV = {
 			-- the Totem Bar Style dropdown is on Main: a shaman sees the bar change as they hover its list
 			{ label = "Main",      preview = PLAYER_IS_SHAMAN and MOCK_TOTEM or nil, paths = { P("settings", "settings_show") } },
 			{ label = "Keybinds",  paths = { P("settings", "settings_keybinds") } },
+			{ label = "Custom Sounds", paths = { P("settings", "settings_customsounds") } },   -- (3.0.9.20)
 			{ label = "Reset",     paths = { P("settings", "settings_frames") } },
 		}},
 		-- Appearance (3.0.9.1, from G's review): everything about how ShamanPower looks, beside General, not under
@@ -343,6 +344,14 @@ local NAV = {
 		{ label = "Controller", shamanOnly = true, lock = true, power = POWER_CONTROLLER,
 			desc = "Your totem bar shaped like your controller, for Blizzard's controller mode.",
 			path = P("fluffy", "controller_page") },
+		-- (3.0.9.20, A106 + A119) your mana as a bar, off by default (ShamanPowerManaBar.lua)
+		{ label = "Mana Bar", shamanOnly = true, lock = true,
+			power = { label = "Mana Bar", desc = "Turn the Mana Bar on or off.",
+				loaded = function() local sp = SP() return sp and type(sp.ManaBarOn) == "function" or false end,
+				get = function() local o = SP().opt; return o and type(o.manaBar) == "table" and o.manaBar.enabled == true or false end,
+				set = function(v) local sp = SP(); sp.opt.manaBar = sp.opt.manaBar or {}; sp.opt.manaBar.enabled = v and true or nil; sp:UpdateManaBar() end },
+			desc = "Your mana as a bar, placed anywhere on your screen.",
+			path = P("fluffy", "manabar_page") },
 	}},
 	{ group = "Group Tools", power = true, entries = {
 		{ label = "Raid Cooldowns", preview = "raidcd",       path = P("fluffy", "raid_cd_section") },

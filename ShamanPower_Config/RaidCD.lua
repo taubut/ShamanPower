@@ -288,6 +288,16 @@ if FS then
 					SP:UpdateCallerButtonFrameStyle(); Notify()
 				end,
 			},
+			-- (3.0.9.20) the corner button that opens these settings
+			settingsButton = {
+				desc = "The small button in the corner that opens these settings. On Mouseover: only while your mouse is over the"
+					.. " buttons. Never: not at all. Either way, right-click the panel around the buttons for these settings.",
+				get = function() return SP.RaidCDSettingsButton and SP:RaidCDSettingsButton() or "always" end,
+				set = function(v)
+					SP.opt.raidCDSettingsBtn = v
+					if SP.UpdateCallerButtonFrameStyle then SP:UpdateCallerButtonFrameStyle() end; Notify()
+				end,
+			},
 		}
 	end
 end

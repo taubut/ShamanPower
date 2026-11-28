@@ -64,6 +64,7 @@ local item = { id = 200311 }
 function item:GetCooldownID() return self.id end
 function item:TriggerAuraAppliedAlert() end
 function item:TriggerAuraRemovedAlert() end
+function item:OnAuraInstanceInfoSet() end
 function item:SetAlpha() end
 local viewer = { itemFramePool = { EnumerateActive = function() return pairs({ [item] = true }) end } }
 function viewer:RefreshLayout() end
@@ -74,15 +75,24 @@ __sim.setCombat(true)
 item:TriggerAuraAppliedAlert(); SP:UpdateShieldChargeDisplays()
 check("in a fight, the Cooldown Manager says it's on: hidden", not f:IsShown())
 if f.engine then check("in a fight: the game's count not shown", not f.engine:IsShown()) end
-item:TriggerAuraRemovedAlert(); SP:UpdateShieldChargeDisplays()
+-- ("gone" counts once its pass is over, one frame later: shield_false_gone.lua)
+item:TriggerAuraRemovedAlert(); __sim.advance(0.05); SP:UpdateShieldChargeDisplays()
 check("in a fight, the Cooldown Manager says it went: shown", f:IsShown())
 if f.engine then check("shown: still not the game's count", not f.engine:IsShown()) end
 item:TriggerAuraAppliedAlert(); SP:UpdateShieldChargeDisplays()
 check("in a fight, cast again: hidden", not f:IsShown())
 
+-- (3.0.9.20, denko on Discord, 11-19: "sometimes if i refresh it in combat it will still show the missing icon") on a
+-- full aura update the Cooldown Manager only rebuilds its items and runs neither alert; the shield's item taking its
+-- aura again (OnAuraInstanceInfoSet, which the rebuild runs) says it's back
+item:TriggerAuraRemovedAlert(); __sim.advance(0.05); SP:UpdateShieldChargeDisplays()
+check("(gone again: shown)", f:IsShown())
+item:OnAuraInstanceInfoSet(324, 78)
+check("in a fight, cast again in a full aura update (no alert, the item takes the aura): hidden", not f:IsShown())
+
 -- In Combat, Only When Missing: never out of a fight
 SP:SetShieldOpt("LS", "show", "fightsMissing")
-item:TriggerAuraRemovedAlert(); SP:UpdateShieldChargeDisplays()
+item:TriggerAuraRemovedAlert(); __sim.advance(0.05); SP:UpdateShieldChargeDisplays()
 check("In Combat, Only When Missing: gone in a fight: shown", f:IsShown())
 __sim.setCombat(false)
 SP.ShieldChargesRestricted = realR

@@ -204,6 +204,13 @@ if SPCompat.FOREVER then -- luacheck: globals WOW_PROJECT_ID WOW_PROJECT_MAINLIN
         -- The Hall of Thanes (Forever-new dungeon)
         ["Durgen Dirgehammer"] = true, -- Intimidating Shout (fear)
 
+        -- (3.0.9.20, Drupyz on Discord) The Drowned City and Krol'dok Stronghold (Forever-new dungeons). Checked
+        -- 2026-11-25 against the Forever client's spell data (Tremor Totem removes mechanic 1 charm, 5 fear, 10
+        -- sleep) and the dungeon guides. The other bosses there don't fear, charm or sleep.
+        ["Min'loth the Serpent"] = true, -- Fear (fear), serpent phase
+        ["Nar'gurk"] = true, -- Convert (charm)
+        ["War Handler Ashka"] = true, -- her wolves' Frightening Howl (fear)
+
         -- Molten Core
         ["Flamewaker Protector"] = true, -- Dominate Mind (charm)
         ["Lucifron"] = true, -- Dominate Mind (charm)
@@ -479,6 +486,11 @@ if SPCompat.FOREVER then
         [2810] = "Ras Frostwhisper",
         -- The Hall of Thanes
         [3496] = "Durgen Dirgehammer",
+        -- The Drowned City (3.0.9.20)
+        [3479] = "Min'loth the Serpent",
+        -- Krol'dok Stronghold (3.0.9.20; the game calls her fight Handler Ashka)
+        [3449] = "Nar'gurk",
+        [3453] = "War Handler Ashka",
         -- Molten Core (Dominate Mind in Lucifron's fight)
         [663] = "Lucifron",
         -- Zul'Gurub

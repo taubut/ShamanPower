@@ -1193,7 +1193,7 @@ function SP:CreateCoverageFrame()
 		CoverageOpts().position = SP:SavePositionRecord(self)
 	end)
 	frame:SetScript("OnMouseUp", function(self, button)
-		if button == "RightButton" and CoverageOpts().hideBorder then SP:OpenFrameSettings("coverage", self) end
+		if button == "RightButton" and SP:CoverageRightClickSettings() then SP:OpenFrameSettings("coverage", self) end
 	end)
 	frame:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -1201,10 +1201,10 @@ function SP:CreateCoverageFrame()
 		GameTooltip:AddLine(" ")
 		if CoverageOpts().hideBorder then
 			GameTooltip:AddLine("ALT+drag to move", 0.7, 0.7, 0.7)
-			GameTooltip:AddLine("Right-click for settings", 0.7, 0.7, 0.7)
 		else
 			GameTooltip:AddLine("Drag to move", 0.7, 0.7, 0.7)
 		end
+		if SP:CoverageRightClickSettings() then GameTooltip:AddLine("Right-click for settings", 0.7, 0.7, 0.7) end
 		GameTooltip:Show()
 	end)
 	frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1971,16 +1971,28 @@ end
 function SP:UpdateCoverageBorder()
 	local frame = self.coverageFrame
 	if not frame then return end
-	if CoverageOpts().hideBorder then
+	local co = CoverageOpts()
+	if co.hideBorder then
 		frame:SetBackdrop(nil)
 		frame.title:Hide()
-		self:SetSettingsButtonHoverOnly(frame, frame.settingsBtn, true)
 	else
 		SP:ApplyPanelBackdrop(frame)
 		ThemeCoveragePanel(frame)
 		frame.title:Show()
-		self:SetSettingsButtonHoverOnly(frame, frame.settingsBtn, false)
 	end
+	-- (3.0.9.20, the owner's ask: "make it so i can hide the totem coverage tracker menu icon" / "i dont want the
+	-- settings button on screen most of the time") Settings Button: Always, On Mouseover or Never
+	self:ApplySettingsButton(frame, frame.settingsBtn, self:CoverageSettingsButton())
+end
+-- The Settings Button: always | hover | never. Never picked: as it always was, on screen with the
+-- background and title, on mouseover without them (Hide Background and Title).
+function SP:CoverageSettingsButton()
+	local co = CoverageOpts()
+	return self:SettingsButtonMode(co.settingsBtn, co.hideBorder and "hover" or "always")
+end
+-- a right-click on the list opens its settings whenever the button isn't always there
+function SP:CoverageRightClickSettings()
+	return CoverageOpts().hideBorder or self:CoverageSettingsButton() ~= "always"
 end
 
 function SP:UpdateCoverageOpacity()
@@ -2129,7 +2141,7 @@ function SP:CoverageDemo(on)
 		if self.coverageDemoTicker then self.coverageDemoTicker:Cancel(); self.coverageDemoTicker = nil end
 		self.coverageDemoStatus = nil
 		self.coverageDemo = nil
-		if frame.settingsBtn then frame.settingsBtn:Show() end
+		if frame.settingsBtn then frame.settingsBtn:SetShown(self:CoverageSettingsButton() ~= "never") end   -- (3.0.9.20: Never stays hidden)
 		-- every cell the demo painted (the panel's four and the free-placement cells)
 		local cells = {}
 		for element = 1, 4 do cells[#cells + 1] = frame.buttons[element] end

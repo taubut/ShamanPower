@@ -91,7 +91,7 @@ local function HasAPI() return type(SP.ShieldOpt) == "function" and type(SP.SetS
 -- own, drawn in blue. The sound starts from today's one shared Sound When Your Shield Drops.
 local START = {
 	show = "up", scale = 1, opacity = 1, icon = false, number = true, numberPosition = "center", bar = false,
-	look = "bar", direction = "below", orbColor = "bar", orbEmpty = true, anim = false, texture = "default",
+	look = "bar", direction = "below", mirror = false, orbColor = "bar", orbEmpty = true, anim = false, texture = "default",
 	gradient = "default", gradientDirection = "default", gradientFade = 0.15,
 }
 local WHICH_OF = { LS = 1, WS = 2, ES = 3 }
@@ -375,6 +375,13 @@ local function BarRows(s)
 		end, alone and "The bar lies flat or stands upright (the icon and the number are off, so there is nothing to sit beside)."
 			or "Where the bar sits: under, over or beside the icon or number. Vertical bars fill from the bottom.",
 			{ kind = "none" })   -- (a choice of places)
+		-- (3.0.9.20, eisn's ask) a vertical orb bar's arc the other way
+		local dir = Val(s, "direction")
+		if look ~= "bar" and (dir == "right" or dir == "left") then
+			r[#r + 1] = OnOffName(s, "Mirror the Orbs", "mirror",
+				"The orbs curve the other way: the middle orb sticks out to the left instead of the right. Handy when the"
+					.. " orbs sit beside something round, like a portrait.", { kind = "none" })
+		end
 		if look == "bar" then
 			r[#r + 1] = Choice("Texture", TextureList(), function()
 				local v, own = Get(s, "texture")
@@ -505,7 +512,8 @@ local function SoundRows(s)
 	local r = { OnOffName(s, "Sound When Shield Ends", "sound", s == ES
 		and "When your Earth Shield is gone from the player you put it on. The same setting as Earth Shield's sound in Expiring Alerts."
 		or ("The moment your " .. (NAMES[s] or "shield") .. " leaves you (its last charge used, run out, canceled or replaced),"
-			.. " in fights too. The same setting as this shield's sound in Expiring Alerts."), { kind = "sound" }) }
+			.. " in fights too. It plays only while this shield's alert is on in Expiring Alerts. The same setting as this"
+			.. " shield's sound in Expiring Alerts."), { kind = "sound" }) }
 	if Val(s, "sound") then
 		r[#r + 1] = {
 			text = "Sound", subMaxHeight = 300, pic = { kind = "sound" },   -- (every sound: the speaker)

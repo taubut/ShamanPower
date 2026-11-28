@@ -23,6 +23,20 @@ local FOREVER = (SPCompat.FOREVER)
 local GetCD = (SPCompat and SPCompat.GetSpellCooldown) or GetSpellCooldown
 local secret = issecretvalue or function() return false end
 
+-- (3.0.9.20, denko on Discord 11-22: "the Mana Tide announcer in party chat, sometimes it just wont say anything") The
+-- last few announcements and what became of each (sent, or why not), for the support code (ShamanPowerSupportCode.lua
+-- Z.state), and how many of your casts came with the spell hidden (then nothing can tell which spell it was). Plain
+-- values only. An announcement the game kept out of group chat is said in your own chat (blocked, below).
+local LOG_MAX = 8
+SP.AnnounceLog = SP.AnnounceLog or { list = {}, hidden = 0 }
+local function logAnnounce(kind, spellName, result, detail)
+	local L = SP.AnnounceLog.list
+	local _, inst = IsInInstance()
+	L[#L + 1] = { at = math.floor(GetTime()), kind = kind, spell = spellName, result = result,
+		detail = detail and tostring(detail):sub(1, 120) or nil, combat = InCombatLockdown() and true or nil, inst = inst }
+	while #L > LOG_MAX do table.remove(L, 1) end
+end
+
 -- The cooldowns we speak about, by name (every rank shares it). Bloodlust and
 -- Heroism only where the client has them.
 local SPELLS = {
@@ -106,14 +120,28 @@ local function groupChannel()
 	return nil
 end
 
+-- true, "sent"; or false and why: "empty", "nogroup" (not in a group), "off", "locked" (the game's chat lockdown),
+-- "noapi", "refused" (the game turned the message down; its error third)
 local function send(msg, channel)
-	if not msg or msg == "" or not channel then return false end
-	if SP:IsOff() then return false end   -- switched off: a "ready soon" timer from before says nothing
-	if chatLocked() then return false end
+	if not msg or msg == "" then return false, "empty" end
+	if not channel then return false, "nogroup" end
+	if SP:IsOff() then return false, "off" end   -- switched off: a "ready soon" timer from before says nothing
+	if chatLocked() then return false, "locked" end
 	local fn = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
-	if not fn then return false end
-	local ok = pcall(fn, msg, channel)
-	return ok
+	if not fn then return false, "noapi" end
+	local ok, err = pcall(fn, msg, channel)
+	if not ok then return false, "refused", err end
+	return true, "sent"
+end
+
+-- (3.0.9.20) the game kept an announcement out of group chat: said in your own chat, so it isn't silently missing
+local function blocked(why, spellName)
+	local what = "Your " .. (spellName or "cooldown") .. " announcement didn't go out: "
+	if why == "locked" then
+		SP:Print(what .. "the game doesn't let addons post in group chat during this fight.")
+	elseif why == "refused" then
+		SP:Print(what .. "the game turned the chat message down.")
+	end
 end
 
 local function announceChannel()
@@ -178,20 +206,32 @@ local function scheduleSoon(spell, castAt, spellID, gen, tries)
 			return
 		end
 		local sec = math.floor((now or lead) + 0.5)
-		send(withName(fill(c.soonText, spell.name, sec)), announceChannel())
+		local ok, why, err = send(withName(fill(c.soonText, spell.name, sec)), announceChannel())
+		logAnnounce("soon", spell.name, why, err)
+		if not ok then blocked(why, spell.name) end
 	end)
 end
 
 local function onCast(spellID)
 	if SP:IsOff() then return end
-	if type(spellID) ~= "number" or secret(spellID) then return end
+	if secret(spellID) then   -- (3.0.9.20) counted: which spell it was can't be told
+		local Lg = SP.AnnounceLog
+		Lg.hidden = (Lg.hidden or 0) + 1
+		Lg.hiddenAt = math.floor(GetTime())
+		return
+	end
+	if type(spellID) ~= "number" then return end
 	local name = GetSpellInfo(spellID)
 	local spell = name and byName[name]
 	if not spell then return end
 	if spell.lust and not hasLust() then return end
 	local a = cfg()
 	if not a[spell.opt] then return end
-	if a.announceUse then send(withName(fill(a.useText, spell.name)), announceChannel()) end
+	if a.announceUse then
+		local ok, why, err = send(withName(fill(a.useText, spell.name)), announceChannel())
+		logAnnounce("use", spell.name, why, err)
+		if not ok then blocked(why, spell.name) end
+	end
 	if a.announceSoon then
 		local castAt = GetTime()
 		soonGen[spell.key] = (soonGen[spell.key] or 0) + 1
@@ -365,7 +405,9 @@ local function onChat(event, text, sender)
 		else
 			msg = fill(a.replyReadyText, MANA_TIDE.name)
 		end
-		if send(msg, CHAT_CHANNEL[event]) then lastReplyAt = now end
+		local ok, sent, err = send(msg, CHAT_CHANNEL[event])
+		logAnnounce("reply", MANA_TIDE.name, sent, err)
+		if ok then lastReplyAt = now end
 	end
 	-- the Mana Tide call on your own screen, as if an assigned caller pressed the button
 	if localCallOn(a) and (not left or left <= 0) and now - lastCallAt >= 5 then

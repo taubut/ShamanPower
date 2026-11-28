@@ -18,6 +18,7 @@ ns.SUPPORTERS = {
 	supporters = {
 		"Afren",
 		"Bobjee",
+		"Sophos",
 		"Zegma",
 	},
 }

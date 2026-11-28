@@ -246,21 +246,39 @@ local function soon()
 end
 
 -- a frame handed another player (the game does this out of combat): bound again.
--- (3.0.9.18, denko on Discord, 11-19, in dungeons: "calling '?' on bad self (Attempt to access forbidden object from
--- code tainted by an AddOn)", 903 times in his support code) this module watched the game's shared
--- CompactUnitFrame_SetUnit, which the nameplates go through too, forbidden ones included (Forever's Blizzard_NamePlates:
--- FORBIDDEN_NAME_PLATE_CREATED), and asked each frame its name. Now only the party and raid frames themselves are
--- watched, each for its own "unit" (CompactUnitFrame_SetUnit sets it on the frame): nothing else reaches this module
-local watched = setmetatable({}, { __mode = "k" })
-local function watch(f)
-	if watched[f] then return end
-	watched[f] = true
-	local ok, err = pcall(f.HookScript, f, "OnAttributeChanged", function(_, name)
-		if name == "unit" then soon() end
-	end)
-	if not ok then geterrorhandler()(err) end   -- (a roster change still binds the frame again)
+-- Told by the game's own code that hands the party and raid frames their players, and by nothing else (Forever's
+-- Blizzard_UnitFrame and Blizzard_CompactRaidFrames): the party frames' RefreshMembers (on a roster change, a loading
+-- screen, and every Raid Frame option: sorting, groups, pets), the raid frames' LayoutFrames (Keep Groups Together off)
+-- and CompactRaidGroup_UpdateUnits (Keep Groups Together on). Each is followed with hooksecurefunc, which runs after the
+-- game's own code without tainting it; the hook is never handed a nameplate, and is never given anything to call.
+-- Nothing is put on the game's frames themselves.
+-- (3.0.9.20, the owner's BugSack, 11-20 and 11-22) 3.0.9.19 watched each party and raid frame with
+-- HookScript("OnAttributeChanged"). Blizzard's private auras (Blizzard_PrivateAurasUI) keep that script on the same frames
+-- for themselves and refuse a frame that already has one: "Container frame already has an OnAttributeChanged script",
+-- then "AddOn 'ShamanPower_HealingTracker' tried to call the protected function 'GetAllPrivateAuras()'" and an ipairs
+-- error in their code. The game also clears that script when a private aura anchor goes, our watch with it.
+-- (3.0.9.18, denko on Discord, 11-19, in dungeons) before that, the shared CompactUnitFrame_SetUnit was hooked, which the
+-- nameplates go through too, forbidden ones included: none of the three above is.
+local function handedOut()
+	local sv = DB()
+	if sv and (sv.enabled or next(H.recs)) then soon() end
 end
-H.watched = watched   -- (tests)
+local hooked = {}
+local function hookGame()
+	if not hooked.party and CompactPartyFrame and type(CompactPartyFrame.RefreshMembers) == "function" then
+		hooksecurefunc(CompactPartyFrame, "RefreshMembers", handedOut)
+		hooked.party = true
+	end
+	if not hooked.raid and CompactRaidFrameContainer and type(CompactRaidFrameContainer.LayoutFrames) == "function" then
+		hooksecurefunc(CompactRaidFrameContainer, "LayoutFrames", handedOut)
+		hooked.raid = true
+	end
+	if not hooked.groups and type(CompactRaidGroup_UpdateUnits) == "function" then
+		hooksecurefunc("CompactRaidGroup_UpdateUnits", handedOut)
+		hooked.groups = true
+	end
+end
+H.hooked = hooked   -- (tests)
 
 -- everything brought up to date; in a fight (or while the game hides auras) it waits
 function SP:UpdateHealingTracker()
@@ -279,10 +297,11 @@ function SP:UpdateHealingTracker()
 	H.pending = false
 	ev:UnregisterEvent("PLAYER_REGEN_ENABLED")
 	if H.ticker then H.ticker:Cancel() H.ticker = nil end
+	if sv.enabled == true then hookGame() end   -- (nothing is followed while the feature has never been on)
 	local seen = {}
 	for _, e in ipairs(frameList()) do
 		local f = _G[e[1]]
-		if f then seen[f] = true; watch(f); sync(f, sv, e[2]) end
+		if f then seen[f] = true; sync(f, sv, e[2]) end
 	end
 	for f, rec in pairs(H.recs) do   -- (a frame made under another name: kept up to date as well)
 		if not seen[f] then sync(f, sv, rec.kind) end

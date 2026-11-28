@@ -123,7 +123,17 @@ do
 		"outlineGradient_color1", "outlineGradient_color2", "outlineGradient_fade",
 	})
 
-	a.tb_size_desc = desc("Choose the bar's direction, overall size and the space between buttons.")
+	-- (3.0.9.20, the owner: "why would this be appearance? all other totem bar layout options are here in totem bar >
+	-- style") the totem bar's Layout (Horizontal, Vertical, Vertical Left, Square (2 x 2)) sits on Totem Bar > Style,
+	-- right under the style picker; links to its old spots land there
+	local mode = SP.options.args.settings.args.settings_totemMode
+	if a.layout and mode then
+		SP.MoveSettingsOptions({ "fluffy", "totembar_appearance" }, { "settings", "settings_totemMode" }, { "layout" })
+		local lay = mode.args.layout
+		lay.order, lay.name, lay.width = 0.15, "Layout", "full"
+		SP.SettingsPathAliases["fluffy/layout_section/layout"] = { "settings", "settings_totemMode", "layout" }
+	end
+	a.tb_size_desc = desc("Choose the bar's overall size and the space between buttons.")
 	a.tb_icons_desc = desc("Changes the totem icons, their flyouts, the dropped-totem indicators and Drop All.")
 	a.tb_opacity_desc = desc("Choose how visible the buttons are, then whether active buttons become fully visible.")
 	a.tb_panel_desc = desc("The panel behind the buttons. Its background color changes with how many assigned totems are down.")
@@ -143,8 +153,8 @@ do
 	a.tb_indicator_desc = desc("Choose where the separate dropped-totem indicator appears. This also places the Earth Shield indicator when there is one.")
 
 	SP.OrderSettingsBands(tb, {
-		{ header = "tb_size_header", name = "Size & Spacing", keys = { "tb_size_desc", "layout", "buffscale", "totemBarPadding" },
-		  names = { layout = "Layout", buffscale = "Scale", totemBarPadding = "Button Spacing" } },
+		{ header = "tb_size_header", name = "Size & Spacing", keys = { "tb_size_desc", "buffscale", "totemBarPadding" },
+		  names = { buffscale = "Scale", totemBarPadding = "Button Spacing" } },
 		{ header = "tb_icons_header", name = "Icons", keys = { "tb_icons_desc", "icon_shape", "icon_dark" } },
 		{ header = "tb_opacity_header", name = "Opacity", keys = { "tb_opacity_desc", "totemBarOpacity", "totemBarFullOpacityWhenActive" },
 		  names = { totemBarOpacity = "Opacity", totemBarFullOpacityWhenActive = "Fully Visible While a Totem Is Down" } },
@@ -153,7 +163,7 @@ do
 		  names = { hide_totem_bar_frame = "Hide Background and Border" } },
 		{ header = "tb_indicator_header", name = "Dropped Totem Indicator", keys = { "tb_indicator_desc", "activeOverlayDirection" } },
 	})
-	local W = { layout = "full", buffscale = 1.0, totemBarPadding = 1.0, icon_shape = "full", icon_dark = "full", totemBarOpacity = 1.0,
+	local W = { buffscale = 1.0, totemBarPadding = 1.0, icon_shape = "full", icon_dark = "full", totemBarOpacity = 1.0,
 		totemBarFullOpacityWhenActive = "full", hide_totem_bar_frame = "full", activeOverlayDirection = "full" }
 	for k, w in pairs(W) do if a[k] then a[k].width = w end end
 	if a.hide_totem_bar_frame then a.hide_totem_bar_frame.desc = "Hide the panel behind the totem buttons, its background and its border, and show the icons alone." end

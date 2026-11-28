@@ -12,6 +12,7 @@
 --     scale    = { get = fn -> percent, set = fn(percent), min = 50, max = 300 },
 --     opacity  = { get = fn -> percent, set = fn(percent) },
 --     hideFrame= { get = fn -> bool,    set = fn(bool) },
+--     settingsButton = { get = fn -> "always"|"hover"|"never", set = fn(v), desc = "..." },   -- (3.0.9.20)
 --     rows     = function(Row) ... end,          -- extra rows, optional
 --     actions  = { { text = "...", func = fn, desc = "..." }, ... },
 --   }
@@ -32,7 +33,7 @@ local panel
 -- Only rebuild when the set of rows changes; refreshing a slider must not
 -- release the control currently being dragged.
 local function RowShape(spec)
-	local shape = (spec.scale and "s" or "") .. (spec.opacity and "o" or "") .. (spec.hideFrame and "h" or "")
+	local shape = (spec.scale and "s" or "") .. (spec.opacity and "o" or "") .. (spec.hideFrame and "h" or "") .. (spec.settingsButton and "b" or "")
 	if spec.rows then
 		spec.rows(function(kind, opts) shape = shape .. ":" .. kind .. ":" .. (opts.label or "") end)
 	end
@@ -86,6 +87,18 @@ local function Populate(spec)
 		Row("Toggle", {
 			label = "Hide Background and Border", desc = "Hide the panel and its border; the icons stay and can still be dragged.",
 			get = spec.hideFrame.get, set = spec.hideFrame.set,
+		})
+	end
+	-- (3.0.9.20) the corner button that opens this panel: Always, On Mouseover, Never
+	if spec.settingsButton then
+		local sb = spec.settingsButton
+		Row("Dropdown", {
+			label = "Settings Button",
+			desc = sb.desc or ("The small button in the corner that opens these settings. On Mouseover: only while your mouse is over it."
+				.. " Never: not at all. Either way, right-click it for these settings."),
+			values = function() return ShamanPower.SETTINGS_BUTTON_VALUES end,
+			order = function() return ShamanPower.SETTINGS_BUTTON_ORDER end,
+			get = sb.get, set = sb.set,
 		})
 	end
 	if spec.rows then spec.rows(Row) end

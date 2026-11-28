@@ -889,7 +889,13 @@ function Z.state()
 	end
 	if SP.SPRangeOverlayOn then
 		m.range = { on = safe(SP.SPRangeOverlayOn, SP), hand = SP.spRangeManuallyOpened == true,
-			here = SP.SPRangeAllowedHere and safe(SP.SPRangeAllowedHere, SP) or nil }
+			here = SP.SPRangeAllowedHere and safe(SP.SPRangeAllowedHere, SP) or nil,
+			held = SP.spRangeHeld == true or nil }   -- (3.0.9.20: Only In Combat, waiting for a fight)
+	end
+	-- (3.0.9.20, denko: Mana Tide's announcement sometimes silent) the last announcements and why any didn't go out
+	local an = SP.AnnounceLog
+	if an and (#an.list > 0 or (an.hidden or 0) > 0) then
+		m.ann = { list = copyPlain(an.list, "ann"), hidden = an.hidden, hiddenAt = an.hiddenAt, now = math.floor(GetTime()) }
 	end
 	if SP.ReactiveEngineLive then m.rt = { live = safe(SP.ReactiveEngineLive, SP), built = SP.reactiveEngineBuilt == true } end
 	local rr = rawget(_G, "ShamanPower_ReadyReminders")

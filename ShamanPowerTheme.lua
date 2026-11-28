@@ -1343,6 +1343,9 @@ local LOOK = {
 		"borderSizeCooldown", "borderSizeCooldownFlyouts", "classColors", "showAs" },
 	opt = { "barTexture", "dotShape", "dotGem", "glowShape", "procGlowOut", "frameEdge", "iconShape", "iconShapeCooldown",
 		"iconShapeReady", "iconShapeSplit", "iconBordersSquare", "iconDark", "iconDarkCooldown", "iconDarkReady", "durationBarBackground",
+		-- the Mana Bar's looks (3.0.9.20, ShamanPowerManaBar.lua; nil = its default look)
+		"manaBarTexture", "manaBarColorMode", "manaBarColor", "manaBarBgColor", "manaBarBorder",
+		"manaBarBorderTexture", "manaBarBorderColor", "manaBarLowColor",
 		"barGradientDirection", "barGradientDirections", "totemCooldownSweepDirection", "cdbarSweepDirection",
 		"totemBarCountdownColors", "cdbarCountdownColors", "readyCountdownColors",
 		"totemBarBuffTimerColors", "cdbarBuffTimerColors", "readyBuffTimerColors" },
@@ -1793,6 +1796,8 @@ function SP:ResetEverythingToDefault()
 	for _, k in ipairs({ "barTexture", "dotShape", "dotGem", "glowShape", "procGlowOut", "frameEdge",
 		"iconShape", "iconShapeCooldown", "iconShapeReady", "iconShapeSplit", "iconBordersSquare",
 		"iconDark", "iconDarkCooldown", "iconDarkReady",
+		"manaBarTexture", "manaBarColorMode", "manaBarColor", "manaBarBgColor", "manaBarBorder",
+		"manaBarBorderTexture", "manaBarBorderColor", "manaBarLowColor",
 		"durationBarBackground", "barGradientDirections", "totemCooldownSweepDirection", "cdbarSweepDirection",
 		"totemBarCountdownColors", "cdbarCountdownColors", "readyCountdownColors", "countdownPreset",
 		"totemBarBuffTimerColors", "cdbarBuffTimerColors", "readyBuffTimerColors", "buffTimerPreset" }) do
@@ -1837,7 +1842,8 @@ Cards.THEME_KEYS = { "palette", "shield", "custom" }       -- (plus global, spot
 -- Dark (3.0.9.13, mockup A102): a fourth preset, Standard's look with Dark Icons on the
 -- totem bar, the cooldown bar and Ready Reminders. Not a theme of its own (it has no
 -- colors): its card applies Standard, then these.
-Cards.PRESET_EXTRA = { dark = { ["o.iconDark"] = true, ["o.iconDarkCooldown"] = true, ["o.iconDarkReady"] = true } }
+Cards.PRESET_EXTRA = { dark = { ["o.iconDark"] = true, ["o.iconDarkCooldown"] = true, ["o.iconDarkReady"] = true,
+	["o.manaBarBorder"] = "dark" } }   -- (and the Mana Bar's Dark border)
 function Cards.IsPreset(key) return (THEMES[key] or Cards.PRESET_EXTRA[key]) and true or false end
 Cards.MODULES = { "ShamanPower_ReadyReminders", "ShamanPowerTremorReminderDB", "ShamanPower_TargetTracker", "ShamanPower_ReactiveTotems" }
 Cards.RR = { "borderColor", "glowColor", "barColor", "rangeColor", "buffEdgeColor", "resetColor", "stackColor", "stackColor5", "oomColor", "oomGlowColor" }
@@ -2397,7 +2403,10 @@ function Cards.Kinds()
 	if Cards.kinds then return Cards.kinds end
 	local K = {}
 	local s = function(set) return { "s", set } end
-	for _, k in ipairs({ "barTexture", "shieldTexture", "elementColorPalette" }) do K["o." .. k] = s() end
+	for _, k in ipairs({ "barTexture", "shieldTexture", "elementColorPalette", "manaBarTexture", "manaBarBorderTexture" }) do K["o." .. k] = s() end
+	K["o.manaBarColorMode"] = s({ water = true, custom = true })
+	K["o.manaBarBorder"] = s({ dark = true, none = true, texture = true })
+	for _, k in ipairs({ "manaBarColor", "manaBarBgColor", "manaBarBorderColor", "manaBarLowColor" }) do K["o." .. k] = { "c" } end
 	K["o.dotShape"], K["o.glowShape"], K["o.frameEdge"] = s(Cards.KeysOf(SP.DOT_SHAPES)), s(Cards.KeysOf(SP.GLOW_SHAPES)), s(Cards.KeysOf(SP.FRAME_EDGES))
 	for _, k in ipairs({ "iconShape", "iconShapeCooldown", "iconShapeReady" }) do K["o." .. k] = s(Cards.KeysOf(SP.ICON_SHAPES)) end
 	K["o.compactIdleColor"] = s({ grey = true, element = true })
@@ -2632,6 +2641,9 @@ Cards.LABEL = {
 	["o.iconShapeReady"] = "Icon Shape (Ready Reminders)", ["o.iconBordersSquare"] = "Keep Borders Square",
 	["o.iconDark"] = "Dark Icons (Totem Bar)", ["o.iconDarkCooldown"] = "Dark Icons (Cooldown Bar)",
 	["o.iconDarkReady"] = "Dark Icons (Ready Reminders)",
+	["o.manaBarTexture"] = "Mana Bar Texture", ["o.manaBarColorMode"] = "Mana Bar Color", ["o.manaBarColor"] = "Mana Bar Color",
+	["o.manaBarBgColor"] = "Mana Bar Background", ["o.manaBarBorder"] = "Mana Bar Border",
+	["o.manaBarBorderTexture"] = "Mana Bar Border", ["o.manaBarBorderColor"] = "Mana Bar Border", ["o.manaBarLowColor"] = "Mana Bar Low Mana Color",
 	["o.durationBarBackground"] = "Duration Bar Background", ["o.shieldTexture"] = "Shield Charges Texture",
 	["o.rangeElementColors"] = "Range Counter Colors", ["o.elementColorPalette"] = "Element Colors",
 	["o.elementColorsCustom"] = "Custom Element Colors", ["o.cBuffGood"] = "Status Colors", ["o.cBuffNeedSome"] = "Status Colors",

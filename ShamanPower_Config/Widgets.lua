@@ -1546,4 +1546,114 @@ function Widgets:CardFinish(c, height)
 	for i = c.lineUsed + 1, #c.lines do c.lines[i]:Hide() end
 end
 
+-- ---------------------------------------------------------------------------
+-- (3.0.9.20) KeyBox: a settings row with one key box, as in WoW's own Key Bindings window (the owner's picture, one
+-- box): the row's name on the left, the box on the right with the key, or "Not Bound" dimmed. Click the box, then
+-- press a key (Shift / Ctrl / Alt too) or a controller button; a mouse side button: click it on the box. Escape stops,
+-- a right-click clears. Waiting for the key is the core's (ShamanPowerKeybindMode.lua SP:KeyCaptureStart). One row per
+-- KEYBOXES entry: ns.CustomRows["keybox_<id>"] (the core names the option for it in SP.OptionCustomRow).
+-- ---------------------------------------------------------------------------
+do
+	local KEYBOXES = {
+		flyout_hover = { action = "SHAMANPOWER_FLYOUT_HOVER", label = "Drop Moused-Over Totem",
+			tip = "Hover a totem in a flyout and press this key to drop it." },
+	}
+	local GOLD_R, GOLD_G, GOLD_B = 1, 0.82, 0
+	local function SPx() return rawget(_G, "ShamanPower") end
+	for id, def in pairs(KEYBOXES) do
+		local R = {}
+		ns.CustomRows["keybox_" .. id] = R
+		local function Paint()
+			local f = R.frame
+			if not f then return end
+			local sp = SPx()
+			local waiting = sp and sp.KeyCaptureAction and sp:KeyCaptureAction() == def.action
+			local key = GetBindingKey(def.action)
+			if waiting then
+				f.key:SetText("Press a Key")
+				f.key:SetTextColor(GOLD_R, GOLD_G, GOLD_B)
+			elseif key then
+				f.key:SetText(key)
+				f.key:SetTextColor(Core:Color("text"))
+			else
+				f.key:SetText("Not Bound")
+				f.key:SetTextColor(Core:Color("textMute"))
+			end
+			Core:SetBorderColor(f.box, (waiting or f.box.hover) and "accent" or "border")
+		end
+		R.Paint = Paint
+		local function Build(body)
+			local f = CreateFrame("Frame", nil, body)
+			f:SetHeight(ROW_H)
+			f.label = f:CreateFontString(nil, "OVERLAY")
+			f.label:SetFontObject(Core.fonts.row)
+			f.label:SetJustifyH("LEFT")
+			f.label:SetTextColor(Core:Color("text"))
+			local box = CreateFrame("Button", nil, f)
+			box:SetSize(DROPDOWN_W, DROPDOWN_H)
+			box:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+			Core:SolidTex(box, "windowBg", "BACKGROUND")
+			Core:MakeBorder(box, "border")
+			f.key = box:CreateFontString(nil, "OVERLAY")
+			f.key:SetFontObject(Core.fonts.row)
+			f.key:SetPoint("LEFT", box, "LEFT", 6, 0)
+			f.key:SetPoint("RIGHT", box, "RIGHT", -6, 0)
+			f.key:SetJustifyH("CENTER")
+			f.key:SetWordWrap(false)
+			box:SetScript("OnClick", function(_, button)
+				local sp = SPx()
+				if not sp then return end
+				if button == "RightButton" then
+					if sp.KeyCaptureStop then sp:KeyCaptureStop() end
+					if sp.ClearActionKeys then sp:ClearActionKeys(def.action) end
+				elseif sp.KeyCaptureAction and sp:KeyCaptureAction() == def.action then
+					sp:KeyCaptureStop()
+				elseif sp.KeyCaptureStart then
+					sp:KeyCaptureStart(def.action, function() Paint() end)
+				end
+				Paint()
+			end)
+			-- a mouse side button clicked on the box while it waits binds (left and right are the box's own clicks)
+			box:SetScript("OnMouseDown", function(_, button)
+				local sp = SPx()
+				if sp and sp.KeyCaptureMouse and sp:KeyCaptureMouse(button) then Paint() end
+			end)
+			box:SetScript("OnEnter", function(self) self.hover = true; Paint() end)
+			box:SetScript("OnLeave", function(self) self.hover = false; Paint() end)
+			-- the box going away (its page or the window closed) stops the waiting: the keyboard is never left held
+			f:SetScript("OnHide", function()
+				local sp = SPx()
+				if sp and sp.KeyCaptureAction and sp:KeyCaptureAction() == def.action then sp:KeyCaptureStop() end
+			end)
+			Core:AttachTooltip(box, def.label, def.tip, "Click: set   Right-click: clear")
+			f.box = box
+			R.frame = f
+			return f
+		end
+		function R:Render(body, x, y, width)
+			local f = self.frame or Build(body)
+			f:SetParent(body)
+			f:ClearAllPoints()
+			f:SetPoint("TOPLEFT", body, "TOPLEFT", x or 0, -(y or 0))
+			f:SetWidth(width)
+			local padX = PAD + (Widgets.CARD_INSET or 0)   -- in line with the rows' labels and controls
+			f.box:ClearAllPoints()
+			f.box:SetPoint("RIGHT", f, "RIGHT", -padX, 0)
+			f.label:ClearAllPoints()
+			f.label:SetPoint("LEFT", f, "LEFT", padX, 0)
+			f.label:SetPoint("RIGHT", f.box, "LEFT", -8, 0)
+			f.label:SetText(def.label)
+			f:Show()
+			Paint()
+			return f, ROW_H
+		end
+		function R:Release()
+			if self.frame then
+				Core:HideTooltipFor(self.frame.box)
+				self.frame:Hide()
+			end
+		end
+	end
+end
+
 return Widgets

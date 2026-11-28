@@ -17,6 +17,7 @@ SP.TOWN_MODULES = {
 	{ key = "tb", name = "Totem Bar (and its flyouts)" }, { key = "lb", name = "Loadout Bar" },
 	{ key = "ctl", name = "Controller Bar", forever = true }, { key = "ea", name = "Expiring Alerts" },
 	{ key = "es", name = "Earth Shield Tracker" }, { key = "pb", name = "Party Buff Tracker" },
+	{ key = "mb", name = "Mana Bar" },
 }
 
 -- a plain true (a hidden value is neither true nor false here)

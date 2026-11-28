@@ -507,6 +507,76 @@ function SP:CreateTotemSetButtons()
 	end
 end
 
+-- (3.0.9.20, mockup A118 B "slim strip", the owner's pick; Falcon on Discord, bug-reports 11-22: "Another icon next to the
+-- first ... each configuring/dropping its own set") Compact (lines): Call of the Ancestors and Call of the Spirits each get
+-- a square in the strip next to Drop All (ShamanPowerCompact.lua SP:LayoutCompactStrip), once learned and while Drop All
+-- is on. A click drops that Call; a right-click opens Totem Bar > Bar, where each Call's four totems are set (its line in
+-- the Buttons row). The key shown is the Call's own binding. Made out of combat, on the totem bar's frame.
+local STRIP_CALLS = { [2] = "ShamanPowerStripAncestorsBtn", [3] = "ShamanPowerStripSpiritsBtn" }
+local STRIP_BINDINGS = { [2] = "SHAMANPOWER_CALL_ANCESTORS", [3] = "SHAMANPOWER_CALL_SPIRITS" }
+local function makeStripCall(self, page)
+	local b = CreateFrame("Button", STRIP_CALLS[page], self.autoButton, "SecureActionButtonTemplate")
+	b:SetSize(16, 16)
+	b:RegisterForClicks("AnyUp", "AnyDown")
+	b:SetAttribute("type1", "spell")
+	b:SetAttribute("spell1", spellName(SUMMON[page]) or SUMMON[page])
+	local icon = b:CreateTexture(nil, "ARTWORK")
+	icon:SetAllPoints(b)
+	icon:SetTexture(spellIcon(SUMMON[page]))
+	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.icon = icon
+	b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+	local key = b:CreateFontString(nil, "OVERLAY")
+	self:SetSPFont(key, "labels", 8, "OUTLINE", "Fonts\\ARIALN.TTF")
+	key:SetPoint("TOPRIGHT", b, "TOPRIGHT", 1, 0)
+	key:SetTextColor(0.9, 0.9, 0.9, 1)
+	b.keybindText = key
+	b.spPage, b.spBinding, b.spLabel = page, STRIP_BINDINGS[page], pageName(page)
+	b:SetScript("OnEnter", function(btn)
+		if not (SP.opt and SP.opt.ShowTooltips) then return end
+		GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+		GameTooltip:AddLine(pageName(page), 1, 1, 1)
+		GameTooltip:AddLine("Click: drop its four totems.", 0.8, 0.8, 0.8)
+		GameTooltip:AddLine("Right-click: pick its totems (Totem Bar > Bar).", 0.8, 0.8, 0.8)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b:HookScript("OnClick", function(_, button, down)
+		if button == "RightButton" and not down and not InCombatLockdown() and SP.OpenConfigWindow then
+			SP:OpenConfigWindow({ "buttons", "auto_button" })
+		end
+	end)
+	b:Hide()
+	return b
+end
+-- the Call squares the strip shows now: each Call after Elements you have learned (WoW: Forever), while Drop All is on
+function SP:CompactCallButtons()
+	local out = {}
+	if not (haveAPI() and self.autoButton and self:ShowsDropAllButton()) then return out end
+	for page = 2, 3 do
+		if known(SUMMON[page]) then
+			local b = _G[STRIP_CALLS[page]]
+			if not b and not InCombatLockdown() then b = makeStripCall(self, page) end
+			if b then
+				local k = self.opt and self.opt.showButtonKeybinds and self:ButtonKeybindText(spellName(SUMMON[page]), STRIP_BINDINGS[page]) or nil
+				b.keybindText:SetText(k or "")
+				b.keybindText:SetShown(k ~= nil)
+				out[#out + 1] = b
+			end
+		end
+	end
+	return out
+end
+-- every Call square made so far, shown or not (the strip hides the ones it isn't using)
+function SP:AllCompactCallButtons()
+	local out = {}
+	for page = 2, 3 do
+		local b = _G[STRIP_CALLS[page]]
+		if b then out[#out + 1] = b end
+	end
+	return out
+end
+
 function SP:BoundLoadoutSummon(index)
 	if not self:HasTotemBar() then return nil end
 	local loadout = ShamanPower_TotemLoadouts and ShamanPower_TotemLoadouts[index]

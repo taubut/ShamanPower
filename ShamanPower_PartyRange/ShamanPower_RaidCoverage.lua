@@ -40,6 +40,15 @@ function SP:RaidCoverageOn() return self:RaidCoverageEnabled() and not self:IsOf
 function SP:RaidCoverageMissingOnly() return Opts().missingOnly ~= false end
 function SP:RaidCoverageShowsCount() return Opts().showCount ~= false end
 function SP:RaidCoverageNoNames() return Opts().noNames == true end   -- Don't Show Names: the icon and its line only
+-- (3.0.9.20) Settings Button: always | hover | never. Never picked: as it always was, on screen with the
+-- background, gone without it (Hide Background); a right-click opens the settings whenever it isn't always there
+function SP:RaidCoverageSettingsButton()
+	local o = Opts()
+	return self:SettingsButtonMode(o.settingsBtn, o.hideBorder and "never" or "always")
+end
+function SP:RaidCoverageRightClickSettings()
+	return Opts().hideBorder or self:RaidCoverageSettingsButton() ~= "always"
+end
 local function IconSize() return Opts().iconSize or 36 end
 local function FontSize() return Opts().fontSize or 9 end
 local function RowH() return FontSize() + 3 end
@@ -394,7 +403,7 @@ function SP:CreateRaidCoverageFrame()
 		Opts().position = SP:SavePositionRecord(self)
 	end)
 	frame:SetScript("OnMouseUp", function(self, button)
-		if button == "RightButton" and Opts().hideBorder then SP:OpenFrameSettings("raidcoverage", self) end
+		if button == "RightButton" and SP:RaidCoverageRightClickSettings() then SP:OpenFrameSettings("raidcoverage", self) end
 	end)
 	frame:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -402,10 +411,10 @@ function SP:CreateRaidCoverageFrame()
 		GameTooltip:AddLine(" ")
 		if Opts().hideBorder then
 			GameTooltip:AddLine("ALT+drag to move", 0.7, 0.7, 0.7)
-			GameTooltip:AddLine("Right-click for settings", 0.7, 0.7, 0.7)
 		else
 			GameTooltip:AddLine("Drag to move", 0.7, 0.7, 0.7)
 		end
+		if SP:RaidCoverageRightClickSettings() then GameTooltip:AddLine("Right-click for settings", 0.7, 0.7, 0.7) end
 		GameTooltip:Show()
 	end)
 	frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -431,12 +440,11 @@ local function ApplyLook()
 		frame:SetBackdropColor(0, 0, 0, 0)
 		frame:SetBackdropBorderColor(0, 0, 0, 0)
 		frame.title:Hide()
-		frame.settingsBtn:Hide()
 	else
 		SP:ApplyPanelBackdrop(frame, nil, "mod.coverage-colors")
 		frame.title:Show()
-		frame.settingsBtn:Show()
 	end
+	SP:ApplySettingsButton(frame, frame.settingsBtn, SP:RaidCoverageSettingsButton())   -- (3.0.9.20) Settings Button
 	frame:SetAlpha(Opacity())
 	local size = IconSize()
 	for _, btn in pairs(frame.cells) do
@@ -675,7 +683,7 @@ function SP:RaidCoverageDemo(on)
 			btn.room = nil
 			btn:Hide()
 		end
-		if f.settingsBtn and not Opts().hideBorder then f.settingsBtn:Show() end
+		if f.settingsBtn then SP:ApplySettingsButton(f, f.settingsBtn, SP:RaidCoverageSettingsButton()) end   -- (3.0.9.20)
 		f.sig = nil
 		f:Hide()
 		self:UpdateRaidCoverage()

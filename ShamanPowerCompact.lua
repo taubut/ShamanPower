@@ -163,7 +163,8 @@ end
 -- top-to-bottom (a vertical bar); vertical lines sit side by side.
 function SP:IsTotemBarHorizontal()
 	if self:CompactActive() then return self:CompactVerticalLines() end
-	return self.opt.layout == "Horizontal"
+	-- (3.0.9.20) Square (2 x 2) is rows of buttons: its flyouts open up and down like a horizontal bar's
+	return self.opt.layout == "Horizontal" or self.opt.layout == "Square"
 end
 
 -- Button size (bw, bh), slot size including the icon square (sw, sh), and the
@@ -1225,6 +1226,86 @@ function SP:SetupCompactStyle()
 	end
 	self:ApplyCompactESLayout()
 	self:ApplyCompactShieldLayout()
+end
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.20, mockup A118 B "slim strip", the owner's pick; Falcon's report, bug-reports 11-22) The strip: in Compact,
+-- Drop All, Call of the Ancestors / Spirits (ShamanPowerTotemSets.lua SP:CompactCallButtons) and Totemic Call share one
+-- slim row after the separator instead of the icon styles' big squares: squares the size of the lines' icon squares,
+-- the Calls from the start and Totemic Call at the far end. Beside vertical lines it is a column, Totemic Call at the
+-- bottom. UpdateMiniTotemBar sizes the bar for one slot there and lays it out through these (out of combat).
+-- ---------------------------------------------------------------------------
+local STRIP_GAP = 4
+function SP:CompactStripSquare()
+	local co = self:CompactOpts()
+	return (co.sq ~= "off") and co.iq or math.max(12, co.T)
+end
+-- the strip's buttons in order (nil: not in Compact)
+function SP:CompactStripList(dropAllHere, totemicCall)
+	if not self:CompactActive() then return nil end
+	local list = {}
+	if dropAllHere and _G.ShamanPowerAutoDropAll then list[#list + 1] = _G.ShamanPowerAutoDropAll end
+	if self.CompactCallButtons then
+		for _, b in ipairs(self:CompactCallButtons()) do list[#list + 1] = b end
+	end
+	if totemicCall and _G.ShamanPowerAutoTotemicCall then list[#list + 1] = _G.ShamanPowerAutoTotemicCall end
+	return list
+end
+-- a button's strip look: the square's size and a 1 px black edge, as the lines' icon squares; off: its own 26 again
+local function StripLook(btn, on, q)
+	local bd = btn.spStripBd
+	if on then
+		if not bd then
+			bd = btn:CreateTexture(nil, "BACKGROUND", nil, -1)
+			bd:SetColorTexture(0, 0, 0, 0.9)
+			bd:SetPoint("TOPLEFT", btn, "TOPLEFT", -1, 1)
+			bd:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 1, -1)
+			btn.spStripBd = bd
+		end
+		bd:Show()
+		btn:SetSize(q, q)
+		btn.spStripOn = true
+	elseif btn.spStripOn then
+		if bd then bd:Hide() end
+		btn:SetSize(26, 26)   -- (the XML size the icon styles lay out)
+		btn.spStripOn = nil
+	end
+end
+-- list: the strip's buttons (nil or empty: no strip; everything that was in it goes back). x0, y0: the top-left of the
+-- strip's slot in the bar frame. isHorizontal: the bar's (vertical lines side by side: the strip is a column).
+function SP:LayoutCompactStrip(list, x0, y0, isHorizontal, slotAlong, slotCross)
+	local inStrip = {}
+	for _, b in ipairs(list or {}) do inStrip[b] = true end
+	for _, name in ipairs({ "ShamanPowerAutoDropAll", "ShamanPowerAutoTotemicCall" }) do
+		local b = _G[name]
+		if b and not inStrip[b] then StripLook(b, false) end
+	end
+	if self.AllCompactCallButtons then
+		for _, b in ipairs(self:AllCompactCallButtons()) do if not inStrip[b] then b:Hide() end end
+	end
+	if not list or #list == 0 then return end
+	local q = self:CompactStripSquare()
+	local tc = _G.ShamanPowerAutoTotemicCall
+	local n = 0
+	for i, b in ipairs(list) do
+		StripLook(b, true, q)
+		b:ClearAllPoints()
+		if b == tc and i > 1 then   -- the far end
+			if isHorizontal then
+				b:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x0 + math.floor((slotAlong - q) / 2), y0 - (slotCross - q))
+			else
+				b:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x0 + slotCross - q, y0 - math.floor((slotAlong - q) / 2))
+			end
+		else
+			if isHorizontal then
+				b:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x0 + math.floor((slotAlong - q) / 2), y0 - n * (q + STRIP_GAP))
+			else
+				b:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x0 + n * (q + STRIP_GAP), y0 - math.floor((slotAlong - q) / 2))
+			end
+			n = n + 1
+		end
+		b:Show()
+	end
 end
 
 -- Option change entry point (settings window + wizard).

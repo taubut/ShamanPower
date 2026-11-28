@@ -63,6 +63,8 @@ local SHOW_CHOICES = {
 	{ "ready", "Only When Ready" }, { "cooldown", "Only While On Cooldown" },
 	{ "always_bright", "Always" }, { "always", "Always (Dim on Cooldown)" },
 }
+-- (3.0.9.20) Only When Ready: Show Early, seconds before it's ready (a list: picking one brings in While On Cooldown at once)
+local EARLY_CHOICES = { { 0, "Off" }, { 1, "1 sec" }, { 2, "2 sec" }, { 3, "3 sec" }, { 4, "4 sec" }, { 5, "5 sec" }, { 10, "10 sec" } }
 local EFFECT_CHOICES = { { "glow", "Glow" }, { "pulse", "Pulse" }, { "both", "Glow + Pulse" }, { "none", "None" } }
 -- (3.0.9.2, A55) Maelstrom Weapon: its stacks' look, when it shows, its time left
 local STACK_LOOKS = { { "number", "Icon + Stack Number" }, { "bar", "Charge Bar" }, { "baronly", "Charge Bar Only" },
@@ -355,7 +357,7 @@ local function CopyGroupPickRows(key, group, opts)
 	return rows
 end
 
-local LOOK_KEYS = { "iconSize", "opacity", "iconShape", "hideBackground", "hideBorder", "borderColor", "showNames",
+local LOOK_KEYS = { "iconSize", "opacity", "iconShape", "hideBackground", "darkEdge", "hideBorder", "borderColor", "showNames",
 	"glowColor", "glowShape", "glowThick" }
 local READY_KEYS = { "readyEffect", "glowCombatOnly", "wsGlow" }
 local COOL_KEYS = { "dimOpacity", "desaturate", "sweepStyle", "sweepDirection", "barStyle", "barHeight", "barColor", "showCountdown",
@@ -423,6 +425,20 @@ local function AppearanceRows(key, entry)
 			}
 		end,
 	} end
+	-- (3.0.9.20, GitHub #34) the thin dark edge round the picture: off, the picture fills the icon, so icons
+	-- side by side at Spacing 0 touch
+	if not wide then t[#t + 1] = {
+		text = "Dark Edge",
+		tip = "A thin dark edge round the picture, inside the icon. Off: the picture fills the whole icon, so icons side by side at Spacing 0 touch.",
+		value = function() if Opt(key, "darkEdge") == false then return "Off", false end return "On", false end,
+		sub = function()
+			local off = Opt(key, "darkEdge") == false
+			return {
+				{ text = "On", selected = not off, pic = Pic.PLAIN, onClick = function() return Set(key, "darkEdge", true) end },
+				{ text = "Off", selected = off, pic = Pic.NONE, onClick = function() return Set(key, "darkEdge", false) end },
+			}
+		end,
+	} end
 	local bg = not Opt(key, "hideBackground") and not wide
 	if bg then
 		t[#t + 1] = {
@@ -456,6 +472,12 @@ local function AppearanceRows(key, entry)
 		t[#t + 1] = w
 	else
 		t[#t + 1] = OnOffRow(key, "Show Name", "showNames", nil, Pic.NONE)
+	end
+	-- (3.0.9.20, Rakii on Discord 11-22) Clearcasting: the seconds it has left on the icon (off to start)
+	if entry.proc then
+		local tl = OnOffRow(key, "Time Left", "procTime", nil, { kind = "number", text = "12" })
+		tl.tip = "The seconds Clearcasting has left, in the middle of the icon. In a fight on WoW: Forever the game counts them."
+		t[#t + 1] = tl
 	end
 	-- the glow's look (its moment is under When Ready): shape, color, thickness; an icon that
 	-- never picked a shape shows Appearance > Themes' Glow Shape
@@ -513,6 +535,12 @@ local function ReadyRows(key, entry, groupName)
 		local co = OnOffRow(key, "Glow Only In Combat", "glowCombatOnly", nil, Pic.Glow(key))
 		co.tip = "Out of a fight the icon shows with no glow; the glow comes in a fight."
 		t[#t + 1] = co
+	end
+	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: its Effect only while Maelstrom Weapon makes it instant
+	if entry.key == "lightningbolt" and SPCompat and SPCompat.FOREVER then
+		local mw = OnOffRow(key, "Only At 5 Maelstrom Stacks", "mwFive", nil, Pic.Glow(key))
+		mw.tip = "The Effect plays only while Maelstrom Weapon is at 5 stacks, when Lightning Bolt is instant and free. In fights too: the game shows it."
+		t[#t + 1] = mw
 	end
 	t[#t + 1] = { separator = true }
 	t[#t + 1] = CopyGroupRow(key, groupName or "When Ready", READY_KEYS)
@@ -1071,6 +1099,15 @@ local function MenuItems(key)
 			end
 			return list
 		  end }
+	-- (3.0.9.20) Only When Ready: Show Early, right under Show (a spell with a cooldown of its own)
+	local earlyOK = show == "ready" and not (entry.stacks or entry.weaponSet or entry.proc or entry.imbue or entry.shield)
+	if earlyOK then
+		local early = ChoiceRow(key, "Show Early", "showEarly", EARLY_CHOICES, 0)
+		early.words = "seconds before it's ready"
+		early.tip = "The icon comes up this many seconds before the spell is ready, with its countdown, looking as While On Cooldown sets it,"
+			.. " then lights up the moment it's ready. Off: it comes up when it's ready."
+		items[#items + 1] = early
+	end
 	-- (3.0.9.17, A116) Shield with Show: Always: the cooldown bar's charge count and charge bar on the icon
 	if entry.shield and (Opt(key, "shieldShow") or "missing") == "always" then
 		local count = OnOffRow(key, "Show Charge Count", "shieldCount", true, Pic.PLAIN)
@@ -1108,7 +1145,8 @@ local function MenuItems(key)
 	items[#items + 1] = Group("Appearance", function() return AppearanceRows(key, entry) end,
 		"size, opacity, shape, background, border, name, the glow's look")
 	-- the cooling settings only do something while it shows on cooldown
-	if not entry.weaponSet and (show == "cooldown" or show == "always" or show == "always_bright") then
+	if not entry.weaponSet and (show == "cooldown" or show == "always" or show == "always_bright"
+		or (earlyOK and (tonumber(Opt(key, "showEarly")) or 0) > 0)) then   -- (3.0.9.20) Show Early: its seconds look this way
 		items[#items + 1] = Group("While On Cooldown", function() return CoolRows(key, entry) end,
 			"how it looks while it's on cooldown")
 	end
@@ -1326,11 +1364,22 @@ local function RowMenuItems(i)
 	t[#t + 1] = Menu.Slider("Spacing", 0, 40, 1, function() return tonumber(r.spacing) or 8 end,
 		function(v) SP:ReadyRowSet(i, "spacing", v); Row:Changed(true) end,
 		function(v) return string.format("%d px", v) end, false,
-		"The gap between this row's icons. 0 puts them side by side, touching.")
+		"The gap between this row's icons. 0 puts them side by side, touching. Each icon keeps a thin dark edge round"
+			.. " its picture: turn an icon's Dark Edge off (right-click it) so the pictures meet.")
 	t[#t + 1] = Menu.Choice("Direction", { { "row", "Row" }, { "column", "Column" } },
 		function() return r.direction or "row", false end,
 		function(v) SP:ReadyRowSet(i, "direction", v); Row:Changed(true); return true end,
 		"A row runs right; a column runs down.", Pic.NONE)
+	-- (3.0.9.20, Abaddon on Discord 11-21) the end that holds still as its icons come and go
+	if SP.ReadyRowGrow then
+		local col = r.direction == "column"
+		t[#t + 1] = Menu.Choice("Anchor", col and { { "start", "Top" }, { "center", "Center" }, { "end", "Bottom" } }
+			or { { "start", "Left" }, { "center", "Center" }, { "end", "Right" } },
+			function() return SP:ReadyRowGrow(i), false end,
+			function(v) SP:ReadyRowSetGrow(i, v); Row:Changed(true); return true end,
+			"The end of the row that stays where you put it while its icons come and go. Center: the row grows both ways"
+				.. " from its middle.", Pic.NONE)
+	end
 	t[#t + 1] = { text = "Move " .. (r.name or ("Row " .. i)), tip = "Unlocks only this row's box: drag it where you want it, then press Done.",
 		onClick = function() SP:ReadyRowMove(i); return false end }
 	t[#t + 1] = SEP_ROW
@@ -1520,23 +1569,27 @@ local function FSet(key, opt, value)
 	FlashRow:Changed(true)
 	return true
 end
-local function FlashMenuItems(key)
+local function FlashMenuItems(key, entry)
 	local on = Opt(key, "flash") == true
 	local own = SP:ReadyFlashHasOwnSpot(key)
+	local proc = entry and entry.proc   -- (3.0.9.20, Kai) Clearcasting
 	local t = {}
 	t[#t + 1] = { text = "Show", label = true }
-	t[#t + 1] = { text = "Ready Flash", pic = Pic.FLASH, words = "a big flash of the icon the moment it's ready",
+	t[#t + 1] = { text = "Ready Flash", pic = Pic.FLASH, words = proc and "a big flash of the icon the moment it procs"
+		or "a big flash of the icon the moment it's ready",
 		value = function() return OnOff(on), on end,
 		sub = function() return {
 			{ text = "On", selected = on, onClick = function() return FSet(key, "flash", true) end },
 			{ text = "Off", selected = not on, onClick = function() return FSet(key, "flash", false) end },
 		} end }
-	-- when
-	t[#t + 1] = { text = "Flash Early", tip = "Flash this many seconds before the spell is ready. Use Page Setting follows Flash Early on this tab.",
-		slider = { min = 0, max = 5, step = 0.5,
-			get = function() return tonumber(SP:ReadyReminderOwnOpt(key, "flashEarly")) or 0 end,
-			set = function(v) SP:ReadyReminderSetIconOpt(key, "flashEarly", v > 0 and v or nil); FlashRow:Repaint() end,
-			format = function(v) return Secs(v, "Use Page Setting") end } }
+	-- when (a proc has no cooldown to flash ahead of)
+	if not proc then
+		t[#t + 1] = { text = "Flash Early", tip = "Flash this many seconds before the spell is ready. Use Page Setting follows Flash Early on this tab.",
+			slider = { min = 0, max = 5, step = 0.5,
+				get = function() return tonumber(SP:ReadyReminderOwnOpt(key, "flashEarly")) or 0 end,
+				set = function(v) SP:ReadyReminderSetIconOpt(key, "flashEarly", v > 0 and v or nil); FlashRow:Repaint() end,
+				format = function(v) return Secs(v, "Use Page Setting") end } }
+	end
 	t[#t + 1] = { separator = true }
 	-- how it looks (its own spot has its own size; the shared spot's size is the tab's)
 	if own then
@@ -1565,7 +1618,9 @@ end
 FlashRow = ns.IconRow.New({
 	caption = "|cff3FA9F5CLICK|r a spell to flash it when it is ready. |cff3FA9F5RIGHT-CLICK|r it for its own spot, its size there and Flash Early. |cff3FA9F5Dark|r spells aren't learned yet.",
 	hint = "Click: flash it when ready\nRight-click: its own spot and more",
-	list = function(out) for _, e in ipairs(Known(flashList)) do if not e.stacks and not e.proc then out[#out + 1] = e end end end,
+	-- (3.0.9.20, Kai on Discord 11-21: "When clearcasting procs, is there something similar to the ready flash")
+	-- Clearcasting too: it flashes the moment it procs (ShamanPower_ReadyProcs.lua)
+	list = function(out) for _, e in ipairs(Known(flashList)) do if not e.stacks then out[#out + 1] = e end end end,
 	textures = function(e, out) return SP:ReadyReminderIconTextures(e.key, out) end,
 	shown = function(e) return Opt(e.key, "flash") == true end,
 	learned = function(e) return SP.ReadyReminderKnown(e) and true or false end,
@@ -1576,7 +1631,7 @@ FlashRow = ns.IconRow.New({
 		return "It flashes on the shared spot (right-click for its own)."
 	end,
 	toggle = function(e) SP:ReadyReminderSetIconOpt(e.key, "flash", not (Opt(e.key, "flash") == true)) end,
-	menu = function(e) return FlashMenuItems(e.key) end,
+	menu = function(e) return FlashMenuItems(e.key, e) end,
 })
 ns.CustomRows.readyFlashIcons = FlashRow
 

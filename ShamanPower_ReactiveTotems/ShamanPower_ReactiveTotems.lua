@@ -49,6 +49,7 @@ SP.ReactiveTotems = {
 		totemSpellID = 8166,
 		totemElement = 3,  -- Water
 		icon = "Interface\\Icons\\Spell_Nature_PoisonCleansingTotem",
+		cureSpellID = 526, cureName = "Cure Poison", cureIcon = "Interface\\Icons\\Spell_Nature_NullifyPoison",   -- (shown until the totem is learned)
 		color = {r = 0.2, g = 0.8, b = 0.2},  -- Green
 		defaultPos = { point = "CENTER", x = 0, y = 150 },
 	},
@@ -60,12 +61,40 @@ SP.ReactiveTotems = {
 		totemSpellID = 8170,
 		totemElement = 3,  -- Water
 		icon = "Interface\\Icons\\Spell_Nature_DiseaseCleansingTotem",
+		cureSpellID = 2870, cureName = "Cure Disease", cureIcon = "Interface\\Icons\\Spell_Nature_RemoveDisease",   -- (shown until the totem is learned)
 		color = {r = 0.6, g = 0.4, b = 0.2},  -- Brown
 		defaultPos = { point = "CENTER", x = 80, y = 150 },
 	},
 }
 for _, data in pairs(SP.ReactiveTotems) do
 	data.totemName = SPCompat.SpellLabel(data.totemSpellID, data.totemName)
+	if data.cureSpellID then data.cureName = SPCompat.SpellLabel(data.cureSpellID, data.cureName) end
+	-- what the alert shows (SetShown below): its totem until the spellbook says otherwise
+	data.showSpellID, data.showName, data.showIcon = data.totemSpellID, data.totemName, data.icon
+end
+
+-- (3.0.9.20) What an alert shows: its totem, or the cure while only the cure is learned (Cure Poison
+-- before Poison Cleansing Totem, Cure Disease before Disease Cleansing Totem), so it never names a totem
+-- you don't have yet (a player at level 37 was told to drop Disease Cleansing Totem). Its icon, name and
+-- key follow it; "is the totem already down" still asks about the totem (data.totemName). Worked out
+-- again when the spellbook changes (SPELLS_CHANGED below).
+local function SetShown(data)
+	local cure = data.cureSpellID
+	if cure and not SPCompat.KnowsSpellID(data.totemSpellID) and SPCompat.KnowsSpellID(cure) then
+		data.showSpellID, data.showName, data.showIcon = cure, data.cureName, data.cureIcon
+	else
+		data.showSpellID, data.showName, data.showIcon = data.totemSpellID, data.totemName, data.icon
+	end
+end
+-- true when any alert now shows something else
+function SP:ReactiveShownUpdate()
+	local changed = false
+	for _, data in pairs(self.ReactiveTotems) do
+		local was = data.showSpellID
+		SetShown(data)
+		if was ~= data.showSpellID then changed = true end
+	end
+	return changed
 end
 
 -- Theme (Appearance > Themes, spot mod.reactive): each alert's colour table above
@@ -448,6 +477,7 @@ function SP:CreateReactiveTotemFrame(totemId)
 	local sv = ShamanPower_ReactiveTotems
 	local totemData = self.ReactiveTotems[totemId]
 	if not totemData then return nil end
+	SetShown(totemData)   -- (3.0.9.20) its totem, or the cure while only the cure is learned
 
 	local size = R(totemId, "iconSize") or 64
 	local pos = sv.positions[totemId] or totemData.defaultPos
@@ -474,7 +504,7 @@ function SP:CreateReactiveTotemFrame(totemId)
 	icon:SetPoint("TOPLEFT", 3, -3)
 	icon:SetPoint("BOTTOMRIGHT", -3, 3)
 	icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-	icon:SetTexture(totemData.icon)
+	icon:SetTexture(totemData.showIcon or totemData.icon)
 	frame.icon = icon
 
 	-- Border
@@ -533,7 +563,7 @@ function SP:CreateReactiveTotemFrame(totemId)
 	local totemText = frame:CreateFontString(nil, "OVERLAY")
 	SP:SetSPFont(totemText, "alerts", (R(totemId, "fontSize") or 14) - 2, R(totemId, "fontOutline") and "OUTLINE" or "")
 	totemText:SetPoint("TOP", debuffText, "BOTTOM", 0, -2)
-	totemText:SetText(totemData.totemName)
+	totemText:SetText(totemData.showName or totemData.totemName)
 	totemText:SetTextColor(1, 0.82, 0)
 	totemText:SetShadowColor(0, 0, 0, 1)
 	totemText:SetShadowOffset(1, -1)
@@ -735,7 +765,9 @@ end
 -- Keybind is on), which passes over ShamanPower's own SP_ macros: SP_Earth or
 -- SP_DropAll cast whichever totem comes next, never this totem for sure.
 local function ReactiveSpellKey(data)
-	local name = SPCompat.TotemCastName and SPCompat.TotemCastName(data.totemSpellID) or SPCompat.SpellName(data.totemSpellID)
+	-- (3.0.9.20) the key of what the alert shows: the cure's while only the cure is learned
+	local id = data.showSpellID or data.totemSpellID
+	local name = (id == data.totemSpellID and SPCompat.TotemCastName and SPCompat.TotemCastName(id)) or SPCompat.SpellName(id)
 	if not name then return nil end
 	local mode = SP.opt and SP.opt.keybindSource
 	local exact = SP.actionBarExactKeybinds
@@ -767,7 +799,7 @@ end
 local function WrapCaption(text, data)
 	local id = data.id
 	local size, outline = (R(id, "fontSize") or 14) - 2, R(id, "fontOutline") and "OUTLINE" or ""
-	local limit = math.max((R(id, "iconSize") or 64) * 1.5, TextWidth(data.totemName or "", size, outline))
+	local limit = math.max((R(id, "iconSize") or 64) * 1.5, TextWidth(data.showName or data.totemName or "", size, outline))
 	if TextWidth(text, size, outline) <= limit + 0.5 then return text end
 	local tokens, cur = {}, ""
 	for ch in text:gmatch(".") do
@@ -856,7 +888,7 @@ function SP:RefreshReactiveKeys()
 	local changed = false
 	for totemId, data in pairs(self.ReactiveTotems) do
 		local words
-		if on and R(totemId, "showSpellKeybind") and SPCompat.KnowsSpellID(data.totemSpellID) then
+		if on and R(totemId, "showSpellKeybind") and SPCompat.KnowsSpellID(data.showSpellID or data.totemSpellID) then
 			words = KeyWords(ReactiveSpellKey(data)) or false
 		end
 		if reactiveKeyWords[totemId] ~= words then
@@ -888,7 +920,7 @@ function SP:ReactiveKeyNow(totemId)
 	if words then return words end
 	if words == false then return "No Key Bound" end
 	local data = self.ReactiveTotems[totemId]
-	if data and not SPCompat.KnowsSpellID(data.totemSpellID) then return "Not Learned Yet" end
+	if data and not SPCompat.KnowsSpellID(data.showSpellID or data.totemSpellID) then return "Not Learned Yet" end
 	return "No Key Bound"
 end
 
@@ -906,7 +938,7 @@ function SP:ReactiveKeyStatus(sep)
 		else
 			shown = "not learned yet"
 		end
-		parts[#parts + 1] = (data and data.totemName or totemId) .. ": " .. shown
+		parts[#parts + 1] = (data and (data.showName or data.totemName) or totemId) .. ": " .. shown   -- (the cure's, while it shows)
 	end
 	return table.concat(parts, sep or "   ")
 end
@@ -981,8 +1013,21 @@ function SP:ReactiveCanAnswer(totemId)
 end
 local learnFrame = CreateFrame("Frame")
 learnFrame:RegisterEvent("SPELLS_CHANGED")
+-- (3.0.9.20) the totem just learned takes the cure's place on its alert: the drawn alerts take the
+-- new icon, name and key (the game-drawn ones are built again, after a fight if in one)
+function SP:ReactiveShownRefresh()
+	if not self:ReactiveShownUpdate() then return end
+	for totemId, frame in pairs(self.reactiveFrames or {}) do
+		local data = self.ReactiveTotems[totemId]
+		if data and frame.icon then frame.icon:SetTexture(data.showIcon) end
+		if data and frame.totemText then frame.totemText:SetText(data.showName) end
+	end
+	if self.RefreshReactiveKeys then self:RefreshReactiveKeys() end
+	if self.reactiveEngineBuilt and self.RebuildReactiveEngine then self:RebuildReactiveEngine() end
+end
 learnFrame:SetScript("OnEvent", function()
 	wipe(reactiveAnswer)
+	SP:ReactiveShownRefresh()
 	if SP.reactiveEventsSetup then SP:UpdateReactiveTotemDisplay() end   -- (an alert shown for a spell no longer known goes; one just learned can show)
 end)
 
@@ -1210,7 +1255,8 @@ local function ReactiveAppearanceKey(id)
 	return table.concat({ tostring(R(id, "iconSize") or 64), tostring(R(id, "hideBackground") and 1 or 0), tostring(R(id, "hideBorder") and 1 or 0),
 		tostring(R(id, "showGlow") ~= false and 1 or 0), tostring(R(id, "glowIntensity") or 0.8), tostring(R(id, "fontSize") or 14),
 		tostring(R(id, "fontOutline") and 1 or 0), tostring(R(id, "showDebuffName") ~= false and 1 or 0), tostring(R(id, "showTotemName") ~= false and 1 or 0),
-		tostring(R(id, "showDebuffIcon") and 1 or 0) }, "|")
+		tostring(R(id, "showDebuffIcon") and 1 or 0),
+		tostring(SP.ReactiveTotems[id] and SP.ReactiveTotems[id].showSpellID) }, "|")   -- (3.0.9.20) the totem or the cure
 end
 
 local function ReactiveShouldShow(totemId)
@@ -1352,7 +1398,7 @@ local function BuildReactiveContainer(totemId, unitIndex, host)
 		icon:SetPoint("TOPLEFT", 3, -3)
 		icon:SetPoint("BOTTOMRIGHT", -3, 3)
 		icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-		icon:SetTexture(data.icon)
+		icon:SetTexture(data.showIcon or data.icon)
 		if not hideBorder then
 			local border = CreateFrame("Frame", nil, button, "BackdropTemplate")
 			border:SetPoint("TOPLEFT", -2, 2)
@@ -1438,7 +1484,7 @@ local function BuildReactiveContainer(totemId, unitIndex, host)
 			else
 				totem:SetPoint("BOTTOM", button, "TOP", 0, 3)
 			end
-			totem:SetText(data.totemName)
+			totem:SetText(data.showName or data.totemName)
 			totem:SetTextColor(1, 0.82, 0)
 			totem:SetShadowColor(0, 0, 0, 1)
 			totem:SetShadowOffset(1, -1)

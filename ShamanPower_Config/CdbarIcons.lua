@@ -351,6 +351,8 @@ local SWEEP_CHOICES_IMBUE = { SWEEP_CHOICES[1], SWEEP_CHOICES[2], SWEEP_CHOICES[
 local DIRECTION_CHOICES = { { "top", "From The Top" }, { "bottom", "From The Bottom" } }
 local BARCOLOR_CHOICES = { { false, "By Time Left" }, { true, "Spell Color" } }
 local FLYDIR_CHOICES = { { "below", "Below" }, { "auto", "Auto" }, { "above", "Above" } }
+local CHARGE_SPOT_CHOICES = { { "bottomright", "Bottom Right" }, { "bottom", "Bottom" }, { "bottomleft", "Bottom Left" },
+	{ "topright", "Top Right" }, { "top", "Top" }, { "topleft", "Top Left" }, { "center", "Center" } }   -- (3.0.9.20)
 local READY_STYLES = { { "off", "Off" }, { "shake", "Shake" }, { "pop", "Pop" }, { "flash", "Flash" }, { "glow", "Glow" },
 	{ "shine", "Shine" }, { "dot", "Dot" } }
 local ALMOST_STYLES = { { "off", "Off" }, { "pulse", "Pulse" }, { "glow", "Glow" }, { "drain", "Shrinking Border" },
@@ -495,6 +497,10 @@ local function ChargeRows(t)
 		-- (no picture says a colored count: the count is the row above's)
 		r[#r + 1] = OnOffName(t, "Color by Charges Left", "colorCount", "Green when full, yellow at half, red when low. Off: white.",
 			PIC.none)
+		-- (3.0.9.20, a Discord ask) where the number sits on the button
+		r[#r + 1] = ChoiceName(t, "Charge Count Spot", "chargeSpot", CHARGE_SPOT_CHOICES,
+			"Where the charge count sits on the button. Bottom Right is where it has always been. With the Charge Bar on,"
+				.. " a spot along the bottom sits just above the bar.", "bottomright", PIC.none)
 	end
 	r[#r + 1] = OnOffName(t, "Charge Bar", "chargeBar",
 		"A bar along the bottom of the button, one piece per charge.", { kind = "bar", frac = 1, color = PIC.STRIP })
@@ -591,6 +597,24 @@ end
 
 local function FlyoutRows(t)
 	local r = {}
+	-- Show Flyout (3.0.9.20): off, the button only casts and never opens; Grid lays its choices out beside the
+	-- button instead of a flyout, so the switch isn't there with Grid
+	local grid = Get(t, "buttonStyle") == "grid"
+	if not grid then
+		local what = (t == SHIELD) and "shield" or "imbue"
+		local tip = "Off: the button only casts your " .. what .. " and never opens its flyout, on hover or on a click."
+		if t == IMBUE and not FOREVER then
+			tip = tip .. " The button casts only your main hand's imbue, so with the flyout off your off hand's imbue isn't on the bar."
+		end
+		r[#r + 1] = OnOff("Show Flyout", function()
+			local v, own = Get(t, "flyoutShow")
+			return v ~= false, own
+		end, function(v)
+			if v then return Set(t, "flyoutShow", nil) end   -- (On: back to everyone's default, not an own value)
+			return Set(t, "flyoutShow", false)
+		end, tip, PIC.none)
+		if Get(t, "flyoutShow") == false then return r end   -- (off: nothing else here matters)
+	end
 	local layout = SP.opt and (SP.opt.cdbarLayout or SP.opt.layout)
 	if layout == "Horizontal" then
 		r[#r + 1] = ChoiceName(t, "Direction", "flyoutDirection", FLYDIR_CHOICES,
@@ -600,7 +624,7 @@ local function FlyoutRows(t)
 		function(v) SliderSet(t, "flyoutIconSize", v) end, nil, false,
 		"How big the icons in the flyout are. 22 is the classic size. The Cooldown Bar's scale still applies on top.")
 	r[#r + 1] = Slider("Opacity", 0.1, 1, 0.05, function() return Get(t, "flyoutOpacity") or 1 end,
-		function(v) SliderSet(t, "flyoutVisibility", v) end, nil, true, "How see-through the flyout is.")
+		function(v) SliderSet(t, "flyoutOpacity", v) end, nil, true, "How see-through the flyout is.")   -- (3.0.9.20: saved as "flyoutVisibility", a name the items don't have, so it did nothing)
 	r[#r + 1] = SEP
 	if t == SHIELD then
 		r[#r + 1] = CopyLine("Copy Flyout Settings To Weapon Imbue", function() return CopyGroup(t, IMBUE, "flyout") end)
@@ -691,7 +715,7 @@ local function MenuItems(item)
 	end
 	if IsShieldOrImbue(t) then
 		r[#r + 1] = Group("Flyout", function() return FlyoutRows(t) end, nil, nil,
-			"where the flyout opens, its size and opacity")
+			"on or off, where the flyout opens, its size and opacity")
 	end
 	r[#r + 1] = SEP
 	-- what it plays at its moments

@@ -228,6 +228,14 @@ if FS then
 				get = function() return CO().hideBorder and true or false end,
 				set = function(v) CO().hideBorder = v and true or false; SP:UpdateCoverageBorder(); Notify() end,
 			},
+			-- (3.0.9.20, the owner's ask) the corner button that opens these settings
+			settingsButton = {
+				desc = "The small button in the list's corner that opens these settings. On Mouseover: only while your mouse is"
+					.. " over the list. Never: not at all. Either way, right-click the list for its settings (with Click Through"
+					.. " on, use the Party Coverage page).",
+				get = function() return SP.CoverageSettingsButton and SP:CoverageSettingsButton() or "always" end,
+				set = function(v) CO().settingsBtn = v; if SP.UpdateCoverageBorder then SP:UpdateCoverageBorder() end; Notify() end,
+			},
 			rows = function(Row)
 				Row("Slider", {
 					label = "Icon Size", desc = "Size of the totem icons.",
@@ -289,6 +297,35 @@ if FS then
 		}
 	end
 
+	-- (3.0.9.20) Raid Coverage: its corner button and its right-click opened nothing (it never had a panel here)
+	FS.specs.raidcoverage = function(frame)
+		local function RO() return SP.RaidCoverageOpts and SP:RaidCoverageOpts() or {} end
+		local function Changed() if SP.RaidCoverageChanged then SP:RaidCoverageChanged() end; Notify() end
+		return {
+			key = "raidcoverage", title = "Raid Coverage", subtitle = "who is missing a raid-wide totem",
+			element = ELEMENT,
+			opacity = {
+				min = 10, max = 100,
+				get = function() return math.floor((RO().opacity or 1) * 100 + 0.5) end,
+				set = function(v) RO().opacity = v / 100; Changed() end,
+			},
+			hideFrame = {
+				get = function() return RO().hideBorder == true end,
+				set = function(v) RO().hideBorder = v and true or nil; Changed() end,
+			},
+			settingsButton = {
+				desc = "The small button in the panel's corner that opens these settings. On Mouseover: only while your mouse is"
+					.. " over the panel. Never: not at all. Either way, right-click the panel for its settings.",
+				get = function() return SP.RaidCoverageSettingsButton and SP:RaidCoverageSettingsButton() or "always" end,
+				set = function(v) RO().settingsBtn = v; Changed() end,
+			},
+			actions = {
+				{ text = "All Raid Coverage Settings", desc = "Open the Raid Coverage page: its totems, sizes, layout and position.",
+				  func = function() FS:Hide(); if ShamanPowerConfig then ShamanPowerConfig:Open({ "fluffy", "raidcoverage_section" }) end end },
+			},
+		}
+	end
+
 	FS.specs.sprange = function(frame)
 		return {
 			key = "sprange", title = "Totem Range", subtitle = "overlay",
@@ -301,6 +338,11 @@ if FS then
 			hideFrame = {
 				get = function() return RT().hideBorder and true or false end,
 				set = function(v) RT().hideBorder = v and true or false; SP:UpdateSPRangeBorder(); Notify() end,
+			},
+			-- (3.0.9.20) the corner button that opens these settings
+			settingsButton = {
+				get = function() return SP.SPRangeSettingsButton and SP:SPRangeSettingsButton() or "always" end,
+				set = function(v) RT().settingsBtn = v; if SP.UpdateSPRangeBorder then SP:UpdateSPRangeBorder() end; Notify() end,
 			},
 			rows = function(Row)
 				Row("Slider", {

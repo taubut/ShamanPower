@@ -321,6 +321,8 @@ function SP:SetExpiringAlertOn(key, on)
 	else
 		g[switch] = false
 	end
+	-- (3.0.9.20) a shield's sound goes with its alert (ShamanPowerShieldSound.lua): set it up again
+	if group == "shields" and SP.UpdateShieldSounds then SP:UpdateShieldSounds() end
 end
 -- the shared value an alert falls back on (for the settings page)
 function SP:ExpiringAlertShared(key, name)

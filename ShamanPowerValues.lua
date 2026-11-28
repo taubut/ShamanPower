@@ -24,6 +24,10 @@ BINDING_NAME_SHAMANPOWER_EARTH_SHIELD = "Cast " .. SPCompat.SpellLabel(974, "Ear
 -- shield the line casts, and does nothing while the line is off
 BINDING_NAME_SHAMANPOWER_SHIELD_LINE = "Cast Your Shield (Compact Shield Line)"
 BINDING_NAME_SHAMANPOWER_TOTEMIC_CALL = (GetSpellInfo(36936) or "Totemic Call") .. " (Recall Totems)"
+-- (3.0.9.20) a key that does nothing by itself: a totem flyout button binds it to itself while the mouse is over it
+BINDING_NAME_SHAMANPOWER_FLYOUT_HOVER = "Drop the Flyout Totem Under the Mouse"
+-- (3.0.9.20, A120) opens or closes the Windfury Log (Windfury Proc's Fight Log, WoW: Forever only)
+BINDING_NAME_SHAMANPOWER_WINDFURY_LOG = "Open Windfury Log" .. ((SPCompat and SPCompat.FOREVER) and "" or " (not in this game)")
 
 -- Cooldown Bar keybindings
 BINDING_HEADER_SHAMANPOWER_CD = "ShamanPower Cooldown Bar"
@@ -108,7 +112,10 @@ SHAMANPOWER_DEFAULT_VALUES = {
         ShowTooltips = true,
         ShowWhenSolo = true,
         showDropAllButton = true,  -- Show the Drop All Totems button on mini bar
-        totemicCallOnTotemBar = false,  -- Show Totemic Call (recall) on totem bar instead of cooldown bar
+        -- Show Totemic Call (recall) on totem bar instead of cooldown bar. (3.0.9.20) On by default on WoW: Forever;
+        -- TBC Anniversary keeps the cooldown bar: with Earth Shield on the bar, UpdateAutoButtonSize doesn't count
+        -- Totemic Call, so the bar would come out too short
+        totemicCallOnTotemBar = (SPCompat.FOREVER == true),
         showPartyRangeDots = true,  -- Show party range indicator dots on mini totem bar
         partyBuffOff = false,       -- The whole Party Buff Tracker off (the sidebar switch): dots, counters, Coverage, Party Strip
         showCooldownBar = true,  -- Show the cooldown tracker bar below totem bar
@@ -829,6 +836,11 @@ ShamanPower.Layouts = {
         -- Vertical Left layout - same as Vertical but flyouts expand to the left
         ab = {x = 0, y = -4},
         dh = {x = 0, y = -6},
+    },
+    ["Square"] = {
+        -- (3.0.9.20, mockup A121) Square (2 x 2): the totems two by two; placed as Horizontal (rows of buttons)
+        ab = {x = 4, y = 0},
+        dh = {x = 6, y = 0},
     },
 }
 

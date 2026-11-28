@@ -6,6 +6,9 @@
 -- It plays only while Expiring Alerts is on (3.0.9.6): with that module off or not
 -- loaded, none of its sounds play. Until 3.0.6 it was Expiring Alerts' own
 -- (shields.sound / soundName): Migrate carries it over, once.
+-- (3.0.9.20) Each shield's sound plays only while that shield's alert is on in Expiring
+-- Alerts (its icon lit): a grayed-out icon is silent, as a totem's is (owner: "when an
+-- icon is GREYED OUT... turn the sound off too"). The sound setting itself is kept.
 --  * WoW: Forever: in combat the addon cannot see the shield fall (aura reads come
 --    back empty, nothing fires), so the GAME plays it: C_UnitAuras.AddAuraSound with
 --    the Removed trigger, one registration per shield rank on the list (measured
@@ -107,9 +110,25 @@ local function ExpiringAlertsOn()
 	return SP.ExpiringAlertsLoaded == true and type(ea) == "table" and ea.enabled ~= false
 end
 
+-- (3.0.9.20) this shield's alert on in Expiring Alerts (its icon lit, not grayed out).
+-- SetExpiringAlertOn sets the sound up again whenever a shield's alert is switched.
+local ALERT_KEY = { "LS", "WS" }
+local function AlertIconOn(kind)
+	if not ALERT_KEY[kind] then return false end
+	if SP.ExpiringAlertOn then return (SP:ExpiringAlertOn(ALERT_KEY[kind])) == true end
+	local ea = rawget(_G, "ShamanPowerExpiringAlertsDB")
+	local s = type(ea) == "table" and ea.shields
+	if type(s) ~= "table" then return true end
+	return s.enabled ~= false and s[kind == 1 and "lightning" or "water"] ~= false
+end
+-- this shield's sound plays: its own sound on and its alert on
+local function Sounds(kind)
+	return SP:ShieldSoundOn(kind) and AlertIconOn(kind)
+end
+
 local function Wanted()
 	local o = SP.opt
-	return IS_SHAMAN and o ~= nil and (SP:ShieldSoundOn(1) or SP:ShieldSoundOn(2)) and not SP:IsOff()
+	return IS_SHAMAN and o ~= nil and (Sounds(1) or Sounds(2)) and not SP:IsOff()
 		and ExpiringAlertsOn()
 end
 
@@ -224,7 +243,7 @@ local function EngineUpdate()
 	end
 	-- each shield its own sound (or none): the key covers both. (3.0.9.9) A shield ShamanPower
 	-- plays itself (Shield Sound Volume below 100, see HookPlays) gets no registration
-	local onL, onW = SP:ShieldSoundOn(1) and not HookPlays(1), SP:ShieldSoundOn(2) and not HookPlays(2)
+	local onL, onW = Sounds(1) and not HookPlays(1), Sounds(2) and not HookPlays(2)
 	local soundL = onL and SP:GetSoundFile(SP:ShieldSoundName(1)) or nil
 	local soundW = onW and SP:GetSoundFile(SP:ShieldSoundName(2)) or nil
 	local key = tostring(soundL) .. "|" .. tostring(soundW)
@@ -346,7 +365,7 @@ end
 -- has no registration for (never two sounds for one drop).
 local hookSerial = { 0, 0 }
 local function HookWants(kind)
-	return Wanted() and SP:ShieldSoundOn(kind) and HookPlays(kind) and not engineFor[kind]
+	return Wanted() and Sounds(kind) and HookPlays(kind) and not engineFor[kind]
 end
 function SP:ShieldSoundHook(kind, up)
 	if kind ~= 1 and kind ~= 2 then return end
@@ -364,9 +383,9 @@ local function Confirm()
 	local l, w = goneL, goneW
 	goneL, goneW = false, false
 	if not (watching and inWorld and primed and Wanted()) then return end
-	-- each shield's own setting and sound
-	if l and instL == nil and SP:ShieldSoundOn(1) then Play(1)
-	elseif w and instW == nil and SP:ShieldSoundOn(2) then Play(2) end
+	-- each shield's own setting and sound (and its alert on)
+	if l and instL == nil and Sounds(1) then Play(1)
+	elseif w and instW == nil and Sounds(2) then Play(2) end
 end
 
 -- 1 Lightning, 2 Water, 0 another aura, -1 cannot tell (secret)
@@ -469,7 +488,8 @@ function SP:ShieldSoundReport()
 	local o = self.opt or {}
 	self:Print(("Shield drop sound: on=%s wanted=%s off=%s combat=%s played by=%s"):format(
 		tostring(o.shieldDropSound == true) .. " LS=" .. tostring(self:ShieldSoundOn(1)) .. " WS=" .. tostring(self:ShieldSoundOn(2))
-			.. " ES=" .. tostring(self:ShieldSoundOn(3)), tostring(Wanted()), tostring(self:IsOff()),
+			.. " ES=" .. tostring(self:ShieldSoundOn(3)) .. " alertLS=" .. tostring(AlertIconOn(1))
+			.. " alertWS=" .. tostring(AlertIconOn(2)), tostring(Wanted()), tostring(self:IsOff()),
 		tostring(InCombatLockdown()), ENGINE and "the game" or "ShamanPower"))
 	local sound = self:GetSoundFile(self:ShieldDropSoundName())
 	self:Print(("  sound=%s (%s) name=%s volume=%s"):format(tostring(sound), type(sound),

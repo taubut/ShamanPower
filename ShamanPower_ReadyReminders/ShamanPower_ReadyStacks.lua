@@ -106,7 +106,8 @@ local function signature(e)
 		code(r, g, b), code(r5, g5, b5), code(gr, gg, gb), tostring(IconOpt(e, "readyEffect") or "glow"), glowShape(e),
 		tostring(IconOpt(e, "glowThick")), tostring(IconOpt(e, "iconShape")), tostring(IconOpt(e, "hideBackground")),
 		tostring(IconOpt(e, "hideBorder")), tostring(bc and (bc.r or bc[1])) .. tostring(bc and (bc.g or bc[2])) .. tostring(bc and (bc.b or bc[3])),
-		tostring(SP.IconShapeOf and SP:IconShapeOf("ready")), tostring(iconFile(e)), tostring(IconOpt(e, "stackBarHeight")) }, "|")
+		tostring(SP.IconShapeOf and SP:IconShapeOf("ready")), tostring(iconFile(e)), tostring(IconOpt(e, "stackBarHeight")),
+		tostring(IconOpt(e, "darkEdge")) }, "|")   -- (3.0.9.20 Dark Edge)
 end
 
 -- ---------------------------------------------------------------------------
@@ -161,9 +162,10 @@ local function plate(host, e, s, gray, alpha)
 	local P = API.Buff.NewParts(host)
 	local hideBg = IconOpt(e, "hideBackground") and true or false
 	local ed = (s >= 24) and 2 or 1
+	local pin = (IconOpt(e, "darkEdge") == false) and 0 or ed   -- (3.0.9.20) Dark Edge off: the picture to the edge
 	P.bg:SetColorTexture(0, 0, 0, 0.6); P.bg:SetShown(not hideBg)
 	P.icon:ClearAllPoints()
-	P.icon:SetPoint("TOPLEFT", P.art, "TOPLEFT", ed, -ed); P.icon:SetPoint("BOTTOMRIGHT", P.art, "BOTTOMRIGHT", -ed, ed)
+	P.icon:SetPoint("TOPLEFT", P.art, "TOPLEFT", pin, -pin); P.icon:SetPoint("BOTTOMRIGHT", P.art, "BOTTOMRIGHT", -pin, pin)
 	P.icon:SetTexture(iconFile(e)); P.icon:Show()
 	if gray then P.icon:SetDesaturated(true); P.icon:SetVertexColor(0.55, 0.55, 0.55) end
 	local own = IconOpt(e, "iconShape")
@@ -173,7 +175,7 @@ local function plate(host, e, s, gray, alpha)
 	P.text:Hide()
 	SP:SPFontGameOwned(P.time)   -- (on the game's button: a font refresh waits out fights)
 	if alpha then P.art:SetAlpha(alpha) end
-	P.inset = ed
+	P.inset = pin   -- (the picture's inset: the fill bar matches it)
 	return P
 end
 -- a frame of our own over the stage, `level` above it
@@ -1090,3 +1092,97 @@ end
 -- the reminder is off screen (switched off, Only In Combat out of combat, the module off):
 -- nothing to read
 function S.Idle() watchOn(false); S.UpdateSound() end
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.20, Miklo on Discord 11-21: "I only want the yellow glow to appear when Lightning Bolt is instantly castable
+-- due to the proc") Lightning Bolt's Only At 5 Maelstrom Stacks (its When Ready menu, off to start). On WoW: Forever
+-- Maelstrom Weapon speeds only Lightning Bolt: at 5 stacks it is instant and free. With this on, Lightning Bolt's
+-- Effect (glow, pulse) plays only then. The game draws it, in a fight too, and nothing hidden is read: an
+-- AuraContainer slot on the buff whose button carries a bar the game shows only from 5 stacks (SetApplicationBar, as
+-- the At 5 Stacks parts above), the Effect made on that bar (ShamanPower_ReadyProcs.lua P.Effect). Built out of
+-- combat. The reminder's own glow and pulse step aside (ShamanPower_ReadyReminders.lua playEffects); this one shows
+-- while they would play (a frame of ours above the game's parts: its alpha, never a Show on the game's).
+-- ---------------------------------------------------------------------------
+local Bolt = {}
+S.Bolt = Bolt
+local BOLT_BUFF = { [408505] = true }
+function Bolt.On(e)
+	return e ~= nil and e.key == "lightningbolt" and SPCompat ~= nil and SPCompat.FOREVER == true and IconOpt(e, "mwFive") == true
+end
+local function boltSig(e)
+	local gc = IconOpt(e, "glowColor")
+	return table.concat({ tostring(IconOpt(e, "iconSize")), tostring(IconOpt(e, "readyEffect")),
+		tostring(IconOpt(e, "glowShape") or (SP.opt and SP.opt.glowShape)), tostring(IconOpt(e, "glowThick")),
+		tostring(gc and (gc.r or gc[1])) .. tostring(gc and (gc.g or gc[2])) .. tostring(gc and (gc.b or gc[3])),
+		tostring(IconOpt(e, "darkEdge")), tostring(IconOpt(e, "iconShape")), tostring(SP.IconShapeOf and SP:IconShapeOf("ready")) }, "|")
+end
+local function boltDrop(B)
+	if not B then return end
+	if B.c then pcall(B.c.SetEnabled, B.c, false); pcall(B.c.SetUnit, B.c, "none"); B.c:Hide() end
+	if B.holder then B.holder:Hide() end
+end
+-- the game's part for this icon: made, or made again when its look changed; dropped when switched off (out of combat)
+function Bolt.Ensure(f)
+	local e = f and f.entry
+	if not e then return end
+	local want = Bolt.On(e) and API.Buff.Engine() and SP.ReadyProcs ~= nil and SP.ReadyProcs.Effect ~= nil
+	local B = f.spBolt
+	if not want then
+		if B and not InCombatLockdown() then boltDrop(B); f.spBolt = nil end
+		return
+	end
+	local sig = boltSig(e)
+	if B and B.sig == sig then return end
+	if InCombatLockdown() or (SP.GameAuraButtonsLocked and SP:GameAuraButtonsLocked()) then return end
+	boltDrop(B)
+	B = { sig = sig }
+	f.spBolt = B
+	local holder = CreateFrame("Frame", nil, f)
+	holder:SetAllPoints(f); holder:EnableMouse(false)
+	holder:SetFrameLevel(f:GetFrameLevel() + 3)
+	holder:SetAlpha(f.spBoltShown and 1 or 0)
+	B.holder = holder
+	local ok, c = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
+	if not (ok and c and type(c.AddAuraSlot) == "function") then B.failed = true return end
+	c:ClearAllPoints(); c:SetSize(1, 1); c:SetPoint("CENTER", f, "CENTER", 0, 0)
+	c:SetFrameLevel(holder:GetFrameLevel() + 1)
+	if c.SetEditModePreviewEnabled then pcall(c.SetEditModePreviewEnabled, c, false) end
+	local s = IconOpt(e, "iconSize") or math.floor(f:GetWidth() + 0.5)
+	local ed = (s >= 24) and 2 or 1
+	local pin = (IconOpt(e, "darkEdge") == false) and 0 or ed
+	local file = (f.icon and f.icon:GetTexture()) or (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(403)) or 136048
+	local made = false
+	local okSlot = pcall(c.AddAuraSlot, c, "bolt5", "HELPFUL|PLAYER", {
+		candidateFilters = { includeSpellIDs = BOLT_BUFF },
+		initializeFrame = function(button)
+			button:ClearAllPoints()
+			button:SetAllPoints(f)
+			if button.SetMouseClickEnabled then pcall(button.SetMouseClickEnabled, button, false) end
+			if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, false) end
+			-- 5 stacks or more: a bar the game shows only from 5 (its value never drawn, no script on it)
+			local bar = CreateFrame("StatusBar", nil, button)
+			bar:SetAllPoints(f)
+			bar:SetMinMaxValues(5, 5); bar:SetValue(5)
+			bar:EnableMouse(false)
+			SP.ReadyProcs.Effect(bar, e, s, pin, file, bar:GetFrameLevel())
+			pcall(button.SetApplicationBar, button, bar, { minApplications = 5, maxApplications = 5 })
+			B.bar = bar   -- (the tests and /spdiag: is it there; never read for a count)
+			made = true
+		end,
+	})
+	if not (okSlot and made) then
+		pcall(c.SetEnabled, c, false); c:Hide()
+		B.failed = true
+		return
+	end
+	pcall(c.SetUnit, c, "player")
+	pcall(c.SetEnabled, c, true)
+	if c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
+	B.c = c
+end
+-- the reminder would play its Effect now (on), or not
+function Bolt.Shown(f, on)
+	f.spBoltShown = on and true or nil
+	local B = f.spBolt
+	if B and B.holder then B.holder:SetAlpha(on and 1 or 0) end
+end

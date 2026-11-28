@@ -69,6 +69,14 @@ local function Spec(key, popOutFrame)
 			get = function() return Settings(key).hideFrame end,
 			set = function(v) if Settings(key).hideFrame ~= v then SP:TogglePopOutFrame(key); Notify() end end,
 		},
+		-- (3.0.9.20) the corner button that opens these settings, this pop-out's own
+		settingsButton = {
+			desc = "The small button in the corner that opens these settings. On Mouseover: only while your mouse is over this"
+				.. " pop-out. Never: not at all. Either way, right-click the frame around its icon, or use Pop-Out Trackers in"
+				.. " ShamanPower's settings.",
+			get = function() return SP:PopOutSettingsButton(key) end,
+			set = function(v) SP:SetPopOutSettingsButton(key, v); Notify() end,
+		},
 		actions = {
 			{ text = "Return to Bar", desc = "Put this tracker back on its bar.",
 			  func = function() FS:Hide(); SP:ReturnPopOutToBar(key); Notify() end },
