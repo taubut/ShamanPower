@@ -1347,10 +1347,12 @@ function SP:RunOutCooldown(btn, cooling, left)
 	local busy = false
 	if onlyRunningOut(btn) then
 		local want
-		if state == "almost" or unknown then
+		-- While on Cooldown: up from the cast on, not only in its last seconds (never kept up once ready)
+		local whole = self:CdItemOpt(t, "runOutWhole")
+		if state == "almost" or unknown or (whole and state == "cooling") then
 			want = true
 		elseif state == "ready" then
-			if self:CdItemOpt(t, "runOutReady") == "keep" then
+			if not whole and self:CdItemOpt(t, "runOutReady") == "keep" then
 				want = true
 			else
 				local at = btn._roReadyAt

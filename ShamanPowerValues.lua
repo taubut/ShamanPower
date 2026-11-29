@@ -209,6 +209,8 @@ SHAMANPOWER_DEFAULT_VALUES = {
         -- Show Items Only When Running Out (Cooldown Bar > Display): off to start
         cdbarRunOutOnly = false,
         cdbarRunOutReady = "hide",          -- a cooldown that is ready: "hide" (after its flash) / "keep" (until used)
+        cdbarRunOutWhole = false,           -- While on Cooldown: up for the whole cooldown, not only its last seconds
+        cdbarRunOutKeepSpots = false,       -- Hidden Icons Keep Their Place: the bar never closes up around them
         -- Running Out (Cooldown Bar > Effects): the shield / imbue (Earth Shield) button that runs out plays a look
         cdbarCueRunning = false,
         cdbarCueRunningStyle = "red",       -- red (Turns red) / pulse / glow / drain / underbar

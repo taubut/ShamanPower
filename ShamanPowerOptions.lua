@@ -13368,8 +13368,8 @@ do
 	local CDBAR_ICONS_SEARCH = "Items: Lightning Shield, Water Shield, Totemic Call, Totemic Recall, Reincarnation, Ankh,"
 		.. " Nature's Swiftness, Mana Tide Totem, Bloodlust, Heroism, Weapon Imbue, Shamanistic Rage, Elemental Mastery,"
 		.. " Lightning Mastery, Rage of the Farseer, Totemic Projection. Click an item to show or hide it on the bar, right-click it for its"
-		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, Only When Almost Ready,"
-		.. " Then Hide Again, Until Used; Running Out At, Almost Ready At (seconds). Where: Cooldown Bar or Totem Bar."
+		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, While on Cooldown, Only When"
+		.. " Almost Ready, Then Hide Again, Until Used; Running Out At, Almost Ready At (seconds). Where: Cooldown Bar or Totem Bar."
 		.. " Look: Button Style (Same As The Totem Bar), Sweep (Radial, Vertical - Grays Out, Vertical - Fills Back In or"
 		.. " None), Sweep Direction, Progress Bar, Progress Bar Color (Spell Color), Time Left On The Icon, Ankh Count."
 		.. " Charges: Charge Count, Color The Count, Charge Bar. Effects: Cooldown Ready, Cooldown Almost Ready, Shield"
@@ -13397,6 +13397,19 @@ do
 			disabled = function() return not SP.opt.showCooldownBar end,
 			get = function() return SP.opt.cooldownBarPadding or 2 end,
 			set = function(_, v) SP.opt.cooldownBarPadding = v; SP:UpdateCooldownBar() end },
+		-- an icon Show has out of sight keeps its spot (UpdateCooldownBarLayout); in a fight the
+		-- bar can't be laid out, so a change waits for its end (ShamanPowerCues.lua)
+		cdbar_keep_spots = { type = "toggle", width = "full", name = "Hidden Icons Keep Their Place",
+			desc = "An icon that is out of sight (right-click an item, then Show) leaves its spot empty, so every icon always"
+				.. " comes up in the same place. Off: the bar closes up around the icons in sight.",
+			disabled = function() return not SP.opt.showCooldownBar end,
+			get = function() return SP.opt.cdbarRunOutKeepSpots and true or false end,
+			set = function(_, v)
+				SP.opt.cdbarRunOutKeepSpots = v and true or false
+				if InCombatLockdown() then SP._roLayoutLater = true return end
+				SP:UpdateCooldownBarLayout()
+				SP:UpdateCooldownBar()
+			end },
 		-- 3.0.9: Click Through The Cooldown Bar, as the Totem Bar's (ShamanPowerClickThrough.lua)
 		cdbar_click_through = {
 			type = "select", width = 1.5,
@@ -13465,7 +13478,7 @@ do
 		{ header = "items_header", name = "Items", keys = { "cdbarIcons" } },
 		{ keys = { "show_cooldown_bar" } },   -- under the pictures (every icon page, 2026-10-17)
 		{ header = "bar_header", name = "Bar", keys = { "cdbarLayout", "icon_shape", "icon_dark", "cooldownBarScale", "cooldownBarOpacity",
-			"cooldownBarPadding", "hide_cooldown_bar_frame", "cooldownBarFullOpacityWhenActive", "frame_edge", "icon_borders_square" } },
+			"cooldownBarPadding", "hide_cooldown_bar_frame", "cooldownBarFullOpacityWhenActive", "cdbar_keep_spots", "frame_edge", "icon_borders_square" } },
 		{ header = "clicks_header", name = "Clicks", keys = { "cdbar_click_through" } },
 		{ header = "progress_header", name = "Progress Bars and Time", keys = { "cdbar_show_progress_bars", "cdbar_progress_position", "cdbar_progress_height",
 			"cdbar_gradient_direction", "cdbar_duration_text", "cdbar_duration_text_size", "cdbar_countdown_colors", "cdbar_timer_colors", "cdbar_numbers_note", "cdbar_numbers_button" },
