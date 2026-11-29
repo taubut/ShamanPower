@@ -10,7 +10,8 @@
 -- cooldownType: 1 Shield, 2 Totemic Call / Recall, 3 Reincarnation, 4 Nature's Swiftness,
 -- 5 Mana Tide, 6 Bloodlust / Heroism, 7 Weapon Imbue, 8 Shamanistic Rage, 9 Elemental
 -- Mastery (Lightning Mastery on Forever), 10 Rage of the Farseer, 11 Totemic Call (Forever's
--- Totemic Projection until the November 2 notes). "cooldowns" = 2-6, 8-11.
+-- Totemic Projection until the November 2 notes), 13 Riptide (3.0.9.21, WoW: Forever; 12 is
+-- Earth Shield's slot, below). "cooldowns" = 2-6, 8-11, 13.
 --
 -- NAME             VALUE                                     SHARED KEY (today)                       ITEMS
 -- [show]
@@ -66,11 +67,14 @@ local SP = ShamanPower
 if not SP then return end
 
 local SHIELD, IMBUE = 1, 7
-local ALL = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true }
-local CDS = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true }
+local ALL = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true }
+local CDS = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true }
 local SI = { [SHIELD] = true, [IMBUE] = true }
-local CDS_IMBUE = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true }
+local CDS_IMBUE = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true }
 local EARTH = 12   -- Earth Shield's own slot (see the top)
+-- every Cooldown Bar item, for "all" (Earth Shield's slot is not one)
+local BAR_ITEMS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 }
+SP.CDBAR_ITEM_TYPES = BAR_ITEMS
 local SI_ES = { [SHIELD] = true, [IMBUE] = true, [EARTH] = true }
 
 local GROUPS = {
@@ -331,7 +335,7 @@ end
 function SP:PasteCdItem(snap, to, group)
 	if type(snap) ~= "table" or type(snap.own) ~= "table" then return end
 	if to == "all" then
-		for t = 1, 11 do pasteOne(self, snap, t, group) end
+		for _, t in ipairs(BAR_ITEMS) do pasteOne(self, snap, t, group) end
 		self:CdItemChanged(nil)
 		return
 	end
@@ -341,7 +345,7 @@ end
 
 function SP:CopyCdItem(from, to, group)
 	if to == "all" then
-		for t = 1, 11 do copyOne(self, from, t, group) end
+		for _, t in ipairs(BAR_ITEMS) do copyOne(self, from, t, group) end
 		self:CdItemChanged(nil)
 		return
 	end

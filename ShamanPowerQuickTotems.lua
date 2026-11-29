@@ -59,7 +59,7 @@ function SP:QuickTotemsStyleOK()
 	if self.CompactActive and self:CompactActive() then return false end
 	if self.GridActive and self:GridActive() then return false end
 	if self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar() then return false end
-	if self.DroppedActive and self:DroppedActive() then return false end
+	if self.DroppedHidesBar and self:DroppedHidesBar() then return false end   -- (3.0.9.21: a second bar takes them)
 	if self.RowsActive and self:RowsActive() then return false end
 	return true
 end

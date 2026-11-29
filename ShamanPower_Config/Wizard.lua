@@ -251,6 +251,7 @@ function SP.Wizard.ApplySpecPicks(role)
 	end
 	-- Cooldown bar: spec talents only where they exist (the bar also hides unknown spells).
 	SP.opt.cdbarShowNS = resto; SP.opt.cdbarShowManaTide = resto
+	SP.opt.cdbarShowRiptide = resto   -- WoW: Forever (3.0.9.21)
 	SP.opt.cdbarShowShamanisticRage = enh
 	SP.opt.cdbarShowRageOfTheFarseer = enh   -- WoW: Forever Enhancement capstone
 	SP.opt.cdbarShowElementalMastery = ele
@@ -3740,6 +3741,7 @@ function SP.Wizard.BuildCooldownBarStep(card, inner, y)
 		-- WoW: Forever only; the chips exist only where the client has the spell
 		{ id = 425336, name = "Farseer", long = "Rage of the Farseer", cdType = 10, opt = "cdbarShowRageOfTheFarseer", cd = 16, ready = 4, color = {0.8, 0.1, 0.1}, roles = { enhancement = true }, only = function() return GetSpellInfo(425336) ~= nil end },
 		{ id = 437009, name = "Totemic Call", long = SPCompat.SpellLabel(437009, "Totemic Call"), cdType = 11, opt = "cdbarShowTotemicProjection", cd = 12, ready = 5, color = {0.6, 0.4, 0.2}, only = function() return GetSpellInfo(437009) ~= nil end },
+		{ id = 408521, name = "Riptide", cdType = 13, opt = "cdbarShowRiptide", cd = 6, ready = 3, color = {0.2, 0.8, 0.8}, roles = { restoration = true }, only = function() return GetSpellInfo(408521) ~= nil end },
 		{ id = 8232,  name = "Imbues", long = "Weapon Imbues",  cdType = 7, opt = "cdbarShowImbues",           cd = 0,  ready = 0,  imbue = true, color = {0.6, 0.8, 1.0} },
 	}
 	-- spell exists in this client's data (asked of the client for every chip: WoW: Forever has no

@@ -347,6 +347,8 @@ SP.SHARE_FEATURES = {
 	{ key = "pulseClockSweep",    label = "Pulse bar: On Icon (Clock Sweep)",   get = function() return (O().pulseBarPosition or "on_icon") == "on_icon" and on(O().pulseOnIconSweep) end },
 	{ key = "timeLeftIconEdge",   label = "Time left: On Icon (Top or Bottom)", get = function() local v = O().durationTextLocation; return v == "icon_top" or v == "icon_bottom" end },
 	{ key = "timeInsideBarCenter", label = "Time text: Inside Bar (Center)",    get = function() return O().durationTextLocation == "inside_center" or O().pulseTimeDisplay == "inside_center" end },
+	-- 3.0.9.21: Dropped Totems with Enable a Second Totem Bar
+	{ key = "droppedSecondBar",   label = "Dropped Totems: second totem bar",   get = function() return on(O().droppedTotems) and on(O().droppedSecondBar) end },
 }
 
 -- ---------------------------------------------------------------------------

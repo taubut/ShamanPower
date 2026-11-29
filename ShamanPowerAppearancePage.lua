@@ -103,14 +103,14 @@ do
 		if SP.opt.hideTotemBarFrame then return true end
 		if SP.GridActive and SP:GridActive() then return true end
 		if SP.UsingBlizzardTotemBar and SP:UsingBlizzardTotemBar() then return true end
-		if SP.DroppedActive and SP:DroppedActive() then return true end
+		if SP.DroppedHidesBar and SP:DroppedHidesBar() then return true end
 		return false
 	end
 	local function panelNote()
 		if SP.opt.hideTotemBarFrame then return "|cffffa040Hide Background and Border is on, so the panel's texture and colors are not shown.|r" end
 		if SP.GridActive and SP:GridActive() then return "|cffffa040The Grid style has no panel, so these are not shown while it is on.|r" end
 		if SP.UsingBlizzardTotemBar and SP:UsingBlizzardTotemBar() then return "|cffffa040Blizzard's Totem Bar is on. It has no ShamanPower panel, so these are not shown.|r" end
-		if SP.DroppedActive and SP:DroppedActive() then return "|cffffa040Dropped Totems has no panel, so these are not shown while it is on.|r" end
+		if SP.DroppedHidesBar and SP:DroppedHidesBar() then return "|cffffa040Dropped Totems has no panel, so these are not shown while it is on.|r" end
 		return ""
 	end
 	local grayed = function() return not isShaman or noPanel() end

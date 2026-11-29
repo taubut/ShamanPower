@@ -46,6 +46,7 @@ do
 	BINDING_NAME_SHAMANPOWER_CD_ELEMENTAL_MASTERY = SPCompat.SpellLabel(16166, "Elemental Mastery")
 	BINDING_NAME_SHAMANPOWER_CD_RAGE_OF_THE_FARSEER = SPCompat.SpellLabel(425336, "Rage of the Farseer") .. off
 	BINDING_NAME_SHAMANPOWER_CD_TOTEMIC_PROJECTION = SPCompat.SpellLabel(437009, "Totemic Call") .. off
+	BINDING_NAME_SHAMANPOWER_CD_RIPTIDE = SPCompat.SpellLabel(408521, "Riptide") .. off   -- (3.0.9.21)
 end
 
 -- Flyout keybindings (open a flyout from the keyboard, in or out of combat)
@@ -230,7 +231,8 @@ SHAMANPOWER_DEFAULT_VALUES = {
         totemBarShowAir = true,    -- Show Air totem button on mini bar
         totemBarShowEarthShield = true,  -- Show Earth Shield button on mini bar
         enableESFlyout = false,  -- Enable Earth Shield flyout menu (disabled by default for performance)
-        cooldownBarOrder = {1, 2, 3, 4, 5, 6, 7, 8},  -- Order of cooldown bar items (ShamanPower.CooldownTypeLabels): 1=Shield, 2=Recall, 3=Ankh, 4=NS, 5=ManaTide, 6=BL/Hero, 7=Imbues, 8=ShamanisticRage; 9-11 (Elemental / Lightning Mastery, Rage of the Farseer, Totemic Call) follow unless the order places them (GetCooldownBarOrder)
+        cooldownBarOrder = {1, 2, 3, 4, 5, 6, 7, 8},  -- Order of cooldown bar items (ShamanPower.CooldownTypeLabels): 1=Shield, 2=Recall, 3=Ankh, 4=NS, 5=ManaTide, 6=BL/Hero, 7=Imbues, 8=ShamanisticRage; 9-11 and 13 (Elemental / Lightning Mastery, Rage of the Farseer, Totemic Call, Riptide) follow unless the order places them (GetCooldownBarOrder)
+        cdbarShowRiptide = false,  -- (3.0.9.21) Riptide on the Cooldown Bar (WoW: Forever): off until it is turned on
         -- Pop-out tracker settings
         -- Keys: "totem_earth", "totem_fire", "totem_water", "totem_air" (element with flyout)
         --       "single_1_3" (element 1, totem index 3 = Tremor Totem)
@@ -252,6 +254,11 @@ SHAMANPOWER_DEFAULT_VALUES = {
         -- Compact style: element-colored lines instead of icons (see ShamanPowerCompact.lua)
         compactStyle = false,
         droppedTotems = false,  -- Dropped Totems: the bar is only the totems that are down (ShamanPowerDropped.lua)
+        -- (3.0.9.21) Enable a Second Totem Bar: with Dropped Totems, the bar in another style too (droppedSecondStyle),
+        -- the dropped totems on their own spot (display.droppedPosition); Show Alerts On: "dropped" | "bar" | "both"
+        droppedSecondBar = false,
+        droppedSecondStyle = "normal",
+        droppedAlertsOn = "both",
         -- Quick Totems (3.0.9.14, ShamanPowerQuickTotems.lua): up to two small buttons at each element button's corners,
         -- each dropping a totem picked in its right-click menu on Totem Bar > Bar (quickTotemPicks: { earth = { idx, idx } })
         quickTotems = false,

@@ -105,6 +105,7 @@ local SPELLS = {
 	[16166] = { SPCompat.FOREVER and "LM" or "EM", "brand" },   -- Elemental Mastery (TBC) / Lightning Mastery (WoW: Forever)
 	[425336] = { "RF", "brand" },          -- Rage of the Farseer (WoW: Forever)
 	[437009] = { "TC", "brand" },          -- Totemic Call (WoW: Forever; Totemic Projection until the November 2 notes)
+	[408521] = { "RT", "element", 3 },     -- Riptide (WoW: Forever, Water)
 	[425874] = { "DT", "element", 1 },     -- Decoy Totem (WoW: Forever, Earth)
 }
 -- items and plain icon files some displays use: { letters, kind, arg }

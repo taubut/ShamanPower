@@ -73,10 +73,45 @@ function SP:TotemBarStyleList()
 	return list
 end
 
+-- (3.0.9.21, the owner from a player's ask: Dropped Totems in the middle of the screen and the Normal bar above
+-- the action bars) Enable a Second Totem Bar: with Dropped Totems picked, the bar shows too, in a style of the
+-- player's (droppedSecondStyle). The bar's flags are that style's, so everything that reads them sees it;
+-- droppedTotems stays on beside them, and the dropped totems sit on a spot of their own (ShamanPowerDropped.lua).
+function SP:SecondBarWanted(o)
+	o = o or self.opt
+	return (o and o.droppedTotems == true and o.droppedSecondBar == true) and true or false
+end
+
+-- The second bar's style (nil: no second bar): read from the bar's flags, Dropped Totems aside
+function SP:SecondTotemBarStyle(o)
+	o = o or self.opt
+	if not self:SecondBarWanted(o) then return nil end
+	for _, key in ipairs(PRECEDENCE) do
+		local st = byKey[key]
+		if key ~= "dropped" and st and (not st.only or st.only()) and st.is(o) then return key end
+	end
+	return "normal"
+end
+
+-- The style the bar's own buttons follow: the second bar's with one, else the picked style
+function SP:BarStyleKey(o)
+	return self:SecondTotemBarStyle(o) or self:GetTotemBarStyle(o)
+end
+
+-- The styles the second bar can be: every one but Dropped Totems
+function SP:SecondTotemBarStyleList()
+	local list = {}
+	for _, st in ipairs(self:TotemBarStyleList()) do
+		if st.key ~= "dropped" then list[#list + 1] = st end
+	end
+	return list
+end
+
 -- Which style o (default: the live options) is showing.
 function SP:GetTotemBarStyle(o)
 	o = o or self.opt
 	if not o then return "normal" end
+	if self:SecondBarWanted(o) then return "dropped" end   -- (the bar under it in its second style)
 	for _, key in ipairs(PRECEDENCE) do
 		local st = byKey[key]
 		if st and (not st.only or st.only()) and st.is(o) then return key end
@@ -105,20 +140,29 @@ function SP:SetTotemBarStyle(key)
 		return false
 	end
 	local o = self.opt
+	-- (3.0.9.21) Dropped Totems with Enable a Second Totem Bar: the bar takes the second bar's style
+	-- (barKey), and Dropped Totems goes on beside it
+	local barKey = key
+	if key == "dropped" and o.droppedSecondBar == true then
+		local second = o.droppedSecondStyle
+		if second == "dropped" or not self:TotemBarStyle(second) then second = "normal"; o.droppedSecondStyle = second end
+		barKey = second
+	end
+	local barSt = self:TotemBarStyle(barKey) or st
 	-- Leave the current style through its own setter first, while the new flags
 	-- are still off: Grid tears its rows down, Blizzard's bar gives the custom
 	-- bar back, Compact restores the icon bar. Doing this after the new flags
 	-- landed would run those teardowns with the next style already "on"
 	-- (ApplyCompactStyle's layout pass is hooked by the Blizzard-bar code).
-	if o.gridStyle and key ~= "grid" and self.SetGridStyle then self:SetGridStyle(false) end
+	if o.gridStyle and barKey ~= "grid" and self.SetGridStyle then self:SetGridStyle(false) end
 	-- Grid lays every totem out in its own rows: Totem Rows lets go of the flyouts' buttons
 	-- first (it comes back by itself when Grid is left, if its switch is still on)
-	if key == "grid" and self.RowsLetGo then self:RowsLetGo() end
-	if o.useBlizzardTotemBar and key ~= "blizzard" then
+	if barKey == "grid" and self.RowsLetGo then self:RowsLetGo() end
+	if o.useBlizzardTotemBar and barKey ~= "blizzard" then
 		o.useBlizzardTotemBar = nil
 		if self.RefreshBlizzardTotemBar then self:RefreshBlizzardTotemBar() end
 	end
-	if o.compactStyle and key ~= "compact" then
+	if o.compactStyle and barKey ~= "compact" then
 		o.compactStyle = false
 		if self.ApplyCompactStyle then self:ApplyCompactStyle() end
 	end
@@ -126,10 +170,11 @@ function SP:SetTotemBarStyle(key)
 		o.droppedTotems = nil
 		if self.ApplyDroppedTotems then self:ApplyDroppedTotems() end   -- the Normal bar's parts back, Drop All as it was
 	end
-	st.apply(o)
-	if key == "grid" then
+	barSt.apply(o)
+	if key == "dropped" then o.droppedTotems = true end   -- (a second bar's flags clear it: on again beside them)
+	if barKey == "grid" then
 		if self.SetGridStyle then self:SetGridStyle(true) end   -- builds the rows and refreshes the bar itself
-	elseif key == "blizzard" then
+	elseif barKey == "blizzard" then
 		if self.SetTotemBarUnlocked and o.display and o.display.moverUnlocked then self:SetTotemBarUnlocked(false) end
 		if self.RefreshBlizzardTotemBar then self:RefreshBlizzardTotemBar() end   -- what the Mode & Twisting toggle does
 	else
@@ -137,8 +182,10 @@ function SP:SetTotemBarStyle(key)
 		if self.UpdateLayout then self:UpdateLayout() end
 		if self.UpdateMiniTotemBar then self:UpdateMiniTotemBar() end
 		if self.UpdateActiveTotemOverlays then self:UpdateActiveTotemOverlays() end
-		if key == "dropped" and self.ApplyDroppedTotems then self:ApplyDroppedTotems() end
-		if self.UpdateTotemBarFrame then self:UpdateTotemBarFrame() end   -- (Dropped Totems has no frame)
+	end
+	if key == "dropped" and self.ApplyDroppedTotems then self:ApplyDroppedTotems() end
+	if barKey ~= "grid" and barKey ~= "blizzard" and self.UpdateTotemBarFrame then
+		self:UpdateTotemBarFrame()   -- (Dropped Totems alone has no frame)
 	end
 	if self.FollowStyleSpot then self:FollowStyleSpot() end   -- each style keeps its own spot
 	if self.RefreshConfig then self:RefreshConfig() end
@@ -146,5 +193,27 @@ function SP:SetTotemBarStyle(key)
 	if reg then reg:NotifyChange("ShamanPower") end
 	local cfg = rawget(_G, "ShamanPowerConfig")
 	if cfg and cfg.PreviewChanged then cfg:PreviewChanged() end
+	return true
+end
+
+-- (3.0.9.21) Enable a Second Totem Bar on or off, and its style. Kept with Dropped Totems off too, so picking
+-- Dropped Totems again brings the second bar back as it was. Out of combat only, as a style change.
+local function NotInFight()
+	if InCombatLockdown() then
+		print("|cff0070ddShamanPower:|r Cannot change the totem bar style during combat")
+		return false
+	end
+	return true
+end
+function SP:SetSecondTotemBar(on)
+	if not (self.opt and NotInFight()) then return false end
+	self.opt.droppedSecondBar = on and true or false
+	if self.opt.droppedTotems == true then return self:SetTotemBarStyle("dropped") end
+	return true
+end
+function SP:SetSecondTotemBarStyle(key)
+	if key == "dropped" or not (self.opt and self:TotemBarStyle(key)) or not NotInFight() then return false end
+	self.opt.droppedSecondStyle = key
+	if self:SecondBarWanted() then return self:SetTotemBarStyle("dropped") end
 	return true
 end

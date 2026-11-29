@@ -414,13 +414,32 @@ SP.CueFx = {
 -- ---------------------------------------------------------------------------
 -- The button a totem's cue plays on: the element's own button. The Compact,
 -- Grid and Blizzard's-bar styles draw their totems elsewhere: no cues there.
+local barHost   -- (below)
+-- (3.0.9.21) Dropped Totems with a second bar: Show Alerts On picks the pictures, the bar or both
+local function alertsOn()
+	return SP.DroppedAlertsOn and SP:DroppedAlertsOn() or "dropped"
+end
 local function totemHost(element)
 	-- Dropped Totems (ShamanPowerDropped.lua): the element's picture while its totem is down
 	if SP.DroppedActive and SP:DroppedActive() then
-		local pic = SP:DroppedHost(element)
-		if pic then return pic, pic.icon end
-		return nil
+		local where = alertsOn()
+		if where ~= "bar" then
+			local pic = SP:DroppedHost(element)
+			if pic then return pic, pic.icon end
+			if where == "dropped" then return nil end
+		end
+		return barHost(element)   -- (the second bar's button: Show Alerts On says so, or Both with no picture up)
 	end
+	return barHost(element)
+end
+-- Show Alerts On: Both: the second place, the bar's button beside the picture (first: where it already plays)
+local function totemHost2(element, first)
+	if not (first and SP.DroppedActive and SP:DroppedActive() and alertsOn() == "both") then return nil end
+	local h, icon = barHost(element)
+	if h and h ~= first then return h, icon end
+	return nil
+end
+barHost = function(element)
 	-- Totem Rows with the main bar hidden: the row's totem that is down
 	local rowBtn = SP.RowsCarryButton and SP:RowsCarryButton(element)
 	if rowBtn then
@@ -437,8 +456,11 @@ end
 
 local expiringHost = {}   -- [element] = the button its expiring loop plays on
 local markHost = {}       -- [element] = the button its red X went on (a row's or a dropped picture too)
+local expiringHost2, markHost2 = {}, {}   -- (3.0.9.21) Show Alerts On: Both: the second bar's button too
 
 local function stopExpiring(element)
+	local h2 = expiringHost2[element]
+	if h2 then expiringHost2[element] = nil; loopOff(h2) end
 	local host = expiringHost[element]
 	if not host then return end
 	expiringHost[element] = nil
@@ -447,11 +469,17 @@ end
 
 local function startExpiring(element, style, secs, look)
 	local host = totemHost(element)
-	if expiringHost[element] ~= host then stopExpiring(element) end
+	local host2 = totemHost2(element, host)
+	if expiringHost[element] ~= host or expiringHost2[element] ~= host2 then stopExpiring(element) end
 	if not host then return end
 	host.spExpSecs = secs   -- (3.0.9.2: the totem's own seconds, for the looks that drain with the time)
 	loopOn(host, style, TINT.expiring, look)
 	expiringHost[element] = host
+	if host2 then
+		host2.spExpSecs = secs
+		loopOn(host2, style, TINT.expiring, look)
+		expiringHost2[element] = host2
+	end
 end
 
 local function clearMark(element)
@@ -464,6 +492,11 @@ local function clearMark(element)
 	local other = markHost[element]
 	if other then
 		markHost[element] = nil
+		if other ~= btn then clearHostMark(other) end
+	end
+	other = markHost2[element]   -- (3.0.9.21: Both)
+	if other then
+		markHost2[element] = nil
 		if other ~= btn then clearHostMark(other) end
 	end
 end
@@ -545,25 +578,36 @@ function SP:TotemEndCue(element, why, name)
 		-- Totem Destroyed (the animation) and Red X Until Recast are two switches (3.0.9.1): either alone
 		local host, icon = totemHost(element)
 		if not host then return end
-		if o.totemCueDestroyed then playCue(host, o.totemCueDestroyedStyle or "shake", "destroyed", icon, look) end
+		local host2, icon2 = totemHost2(element, host)   -- (3.0.9.21: Show Alerts On: Both)
+		if o.totemCueDestroyed then
+			playCue(host, o.totemCueDestroyedStyle or "shake", "destroyed", icon, look)
+			if host2 then playCue(host2, o.totemCueDestroyedStyle or "shake", "destroyed", icon2, look) end
+		end
 		-- Keep the Red X: until the recast; on the Dropped Totems style (its picture goes with the totem) until
 		-- the fight ends instead, and out of a fight there is nothing to wait for: the usual 5 seconds
-		local stays = o.totemCueDestroyedMarkStays and true or false
-		local dropped = SP.DroppedActive and SP:DroppedActive()
-		if dropped and stays and not InCombatLockdown() then stays = false end
-		if o.totemCueDestroyedMark == true then
-			showMark(host, look, stays)
-			markHost[element] = host   -- (cleared with the recast, wherever it was drawn)
+		local asked = o.totemCueDestroyedMarkStays and true or false
+		local pic = SP.DroppedHost and SP:DroppedHost(element)
+		local function staysOn(h)
+			if asked and h == pic and not InCombatLockdown() then return false end
+			return asked
 		end
-		-- Dropped Totems: the picture stays up while the cue plays (the red X: its 4.5 s, or until the fight ends)
-		if SP.DroppedKeep then
-			SP:DroppedKeep(element, (o.totemCueDestroyedMark == true and (stays and "combat" or 4.5)) or 2)
+		if o.totemCueDestroyedMark == true then
+			showMark(host, look, staysOn(host))
+			markHost[element] = host   -- (cleared with the recast, wherever it was drawn)
+			if host2 then showMark(host2, look, staysOn(host2)); markHost2[element] = host2 end
+		end
+		-- Dropped Totems: the picture stays up while the cue plays (the red X: its 4.5 s, or until the fight ends);
+		-- not when Show Alerts On leaves the pictures out
+		if SP.DroppedKeep and alertsOn() ~= "bar" then
+			SP:DroppedKeep(element, (o.totemCueDestroyedMark == true and (staysOn(pic or host) and "combat" or 4.5)) or 2)
 		end
 	elseif why == "expired" and o.totemCueExpired then
 		local host, icon = totemHost(element)
 		if not host then return end
+		local host2, icon2 = totemHost2(element, host)
 		playCue(host, o.totemCueExpiredStyle or "pop", "expired", icon, look)
-		if SP.DroppedKeep then SP:DroppedKeep(element, 2) end   -- Dropped Totems: the picture stays up for the cue
+		if host2 then playCue(host2, o.totemCueExpiredStyle or "pop", "expired", icon2, look) end
+		if SP.DroppedKeep and alertsOn() ~= "bar" then SP:DroppedKeep(element, 2) end   -- Dropped Totems: the picture stays up for the cue
 	end
 end
 
@@ -1568,13 +1612,19 @@ function SP:TestTotemCues()
 		local spell = idx and idx > 0 and self.GetTotemSpell and self:GetTotemSpell(e, idx) or nil
 		return self:TotemCueOpt(spell, k)
 	end
-	local host, icon = totemHost(1)
-	if host then
+	-- (3.0.9.21) Show Alerts On: Both: on the second bar's button too
+	local function each(e, fn)
+		local host, icon = totemHost(e)
+		if not host then return end
+		fn(host, icon)
+		local host2, icon2 = totemHost2(e, host)
+		if host2 then fn(host2, icon2) end
+	end
+	each(1, function(host, icon)
 		if T(1, "totemCueDestroyed") then playCue(host, T(1, "totemCueDestroyedStyle") or "shake", "destroyed", icon) end
 		if T(1, "totemCueDestroyedMark") == true then showMark(host, nil, T(1, "totemCueDestroyedMarkStays")) end
-	end
-	host, icon = totemHost(2)
-	if host then playCue(host, T(2, "totemCueExpiredStyle") or "pop", "expired", icon) end
+	end)
+	each(2, function(host, icon) playCue(host, T(2, "totemCueExpiredStyle") or "pop", "expired", icon) end)
 	if totemHost(3) then
 		startExpiring(3, T(3, "totemCueExpiringStyle") or "pulse", T(3, "totemCueExpiringSecs") or 5)
 		C_Timer.After(3, function() stopExpiring(3) end)
@@ -1592,14 +1642,26 @@ function SP:TestTotemCuesFor(spell, element)
 	local function T(k) return self:TotemCueOpt(spell, k) end
 	local look = cueLook(spell)
 	local any = false
+	local host2, icon2 = totemHost2(element, host)   -- (3.0.9.21: Show Alerts On: Both)
 	if T("totemCueDestroyed") or T("totemCueDestroyedMark") == true then
 		any = true
-		if T("totemCueDestroyed") then playCue(host, cueStyle(spell, "destroyed", "totemCueDestroyedStyle", "shake"), "destroyed", icon, look) end
-		if T("totemCueDestroyedMark") == true then showMark(host, look, false) end
+		local style = cueStyle(spell, "destroyed", "totemCueDestroyedStyle", "shake")
+		if T("totemCueDestroyed") then
+			playCue(host, style, "destroyed", icon, look)
+			if host2 then playCue(host2, style, "destroyed", icon2, look) end
+		end
+		if T("totemCueDestroyedMark") == true then
+			showMark(host, look, false)
+			if host2 then showMark(host2, look, false) end
+		end
 	end
 	if T("totemCueExpired") then
 		any = true
-		C_Timer.After(1.4, function() playCue(host, cueStyle(spell, "expired", "totemCueExpiredStyle", "pop"), "expired", icon, look) end)
+		C_Timer.After(1.4, function()
+			local style = cueStyle(spell, "expired", "totemCueExpiredStyle", "pop")
+			playCue(host, style, "expired", icon, look)
+			if host2 then playCue(host2, style, "expired", icon2, look) end
+		end)
 	end
 	if T("totemCueExpiring") then
 		any = true
@@ -1722,10 +1784,12 @@ function SP:CueMarksRefresh()
 		end
 	end
 	for element = 1, 4 do
-		local host = totemHost(element)
-		local c = host and host.spCue
-		if c and (o.totemCueDestroyedMark ~= true or (not o.totemCueDestroyedMarkStays and c.markHoldStay and c.markHoldStay:GetDuration() > 100)) then
-			clearHostMark(host)
+		local first = totemHost(element)
+		for _, host in ipairs({ first, (totemHost2(element, first)) }) do   -- (3.0.9.21: Both)
+			local c = host and host.spCue
+			if c and (o.totemCueDestroyedMark ~= true or (not o.totemCueDestroyedMarkStays and c.markHoldStay and c.markHoldStay:GetDuration() > 100)) then
+				clearHostMark(host)
+			end
 		end
 	end
 end

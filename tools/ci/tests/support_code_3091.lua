@@ -78,7 +78,7 @@ local function bitOf(key)
 	return nil
 end
 checkEq("the setup code counts every feature", bytes[8], #SP.SHARE_FEATURES)
-checkEq("146 features (126 through 3.0.8, 17 through 3.0.9.4, 3 in 3.0.9.5)", #SP.SHARE_FEATURES, 146)
+checkEq("147 features (126 through 3.0.8, 17 through 3.0.9.4, 3 in 3.0.9.5, 1 in 3.0.9.21)", #SP.SHARE_FEATURES, 147)
 for _, key in ipairs({ "iconScreens", "keysWhenOff", "loadoutsRememberOrder", "raidCoverage", "countdownColors",
 	"totemBarClickThrough", "dropAllStartOver" }) do
 	checkEq("setup code: " .. key .. " on", bitOf(key), true)

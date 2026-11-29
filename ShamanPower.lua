@@ -1286,7 +1286,7 @@ function ShamanPower:OnEnable()
 			self:CreateEarthShieldMacro()
 		else
 			local idx = GetMacroIndexByName("AC EarthShield")
-			if idx and idx > 0 and not InCombatLockdown() then DeleteMacro(idx) end
+			if idx and idx > 0 and not InCombatLockdown() and not self:MacrosWindowOpen() then DeleteMacro(idx) end
 		end
 	end
 	self:BindKeys()
@@ -1350,10 +1350,9 @@ function ShamanPower:OnCombatEnd()
 		self.pendingLoadoutBarUpdate = false
 		self:UpdateLoadoutBar()
 	end
-	-- A macro refresh asked for during the fight (UpdateSPMacros refuses in combat)
-	if self.macroUpdatePending then
-		self.macroUpdatePending = false
-		self:UpdateSPMacros()
+	-- A macro refresh asked for during the fight (UpdateSPMacros refuses in combat), and (3.0.9.21) a removal
+	if self.macroUpdatePending or self.macroRemovePending or self.esMacroPending then
+		self:RunPendingMacroWork()
 	end
 	-- (3.0.9.17) a totem rank picked (or a profile switched) during the fight
 	if self.totemCastsPending then self:RefreshTotemCasts() end
@@ -1367,6 +1366,13 @@ end
 
 -- Create a macro for Earth Shield that users can keybind
 function ShamanPower:CreateEarthShieldMacro()
+	-- (3.0.9.21) none on a character that removed ShamanPower's macros; none while the Macros window is open
+	if self:MacrosOff() or InCombatLockdown() then return end
+	if self:MacrosWindowOpen() then
+		self.esMacroPending = true
+		self:WaitForMacrosWindow()
+		return
+	end
 	local macroName = "AC EarthShield"
 	local macroBody = self:EarthShieldMacroBody()
 	-- Use ? icon so #showtooltip shows the correct spell icon dynamically
@@ -6306,7 +6312,8 @@ local BAR_GAP, RESET_TAB_H = 4, 15
 -- Grid display.stylePositions[style]. Read from the chosen style, not from
 -- what is built yet, so a /reload in Grid lands on Grid's spot.
 function ShamanPower:BarStyleSpotKey()
-	local key = self.GetTotemBarStyle and self:GetTotemBarStyle() or "normal"
+	-- (3.0.9.21) with a second bar: that style's spot (the dropped totems have their own, ShamanPowerDropped.lua)
+	local key = (self.BarStyleKey and self:BarStyleKey()) or (self.GetTotemBarStyle and self:GetTotemBarStyle()) or "normal"
 	if key == "blizzard" or key == "dropped" then return "normal" end   -- (Dropped Totems sits where the Normal bar is)
 	return key
 end
@@ -7276,6 +7283,7 @@ local CooldownTypeNames = {
 	[9] = SPCompat.SpellLabel(16166, "Elemental Mastery"),
 	[10] = SPCompat.SpellLabel(425336, "Rage of the Farseer"),
 	[11] = SPCompat.SpellLabel(437009, "Totemic Call"),
+	[13] = SPCompat.SpellLabel(408521, "Riptide"),   -- (12 is Earth Shield's settings slot, ShamanPowerCdItems.lua)
 }
 
 -- Pop out a cooldown bar item
@@ -7933,7 +7941,7 @@ function ShamanPower:TotemBarSquare()
 	local o = self.opt
 	if not (o and o.layout == "Square") then return false end
 	if (self.CompactActive and self:CompactActive()) or (self.GridActive and self:GridActive())
-		or (self.DroppedActive and self:DroppedActive()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
+		or (self.DroppedHidesBar and self:DroppedHidesBar()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
 		return false
 	end
 	return true
@@ -10562,8 +10570,11 @@ ShamanPower.CooldownTypeLabels = {
 	[6] = SPCompat.SpellLabel(2825, "Bloodlust") .. "/" .. SPCompat.SpellLabel(32182, "Heroism"),
 	[7] = "Weapon Imbue", [8] = SPCompat.SpellLabel(30823, "Shamanistic Rage"), [9] = SPCompat.SpellLabel(16166, "Elemental Mastery"),
 	[10] = SPCompat.SpellLabel(425336, "Rage of the Farseer"), [11] = SPCompat.SpellLabel(437009, "Totemic Call"),
+	[13] = SPCompat.SpellLabel(408521, "Riptide"),
 }
-ShamanPower.COOLDOWN_TYPE_COUNT = 11
+-- (3.0.9.21) 13 = Riptide (WoW: Forever). 12 is Earth Shield's settings slot (ShamanPowerCdItems.lua), never a
+-- bar item: no TrackedCooldowns entry, so CooldownTypeExists(12) is false and the order skips it
+ShamanPower.COOLDOWN_TYPE_COUNT = 13
 
 function ShamanPower:CooldownTypeExists(cooldownType)
 	if cooldownType == 1 or cooldownType == 7 then return true end   -- a shield and an imbue exist everywhere
@@ -11171,6 +11182,10 @@ ShamanPower.TrackedCooldowns = {
 	-- WoW: Forever only (the spells do not exist on other clients, so the buttons never appear there)
 	{425336, "Rage of the Farseer", "cooldown", "cdbarShowRageOfTheFarseer", 10},  -- Enhancement capstone, 3 min
 	{437009, "Totemic Call", "cooldown", "cdbarShowTotemicProjection", 11},  -- level 22, 30 s (Totemic Projection, 1 min, until the November 2 notes)
+	-- (3.0.9.21, the owner: "we missed adding Riptide to the cooldown bar") Restoration; any rank counts
+	-- (SPCompat.KnowsSpellID), the button casts it by name (the highest rank). Off until it is turned on
+	-- (cdbarShowRiptide = false in the defaults: an update adds nothing to anyone's bar)
+	{408521, "Riptide", "cooldown", "cdbarShowRiptide", 13},
 }
 
 -- Spell colors for progress bars (used when cdbarSpellColors is enabled)
@@ -11189,6 +11204,7 @@ ShamanPower.SpellBarColors = {
 	[16166] = {0.9, 0.6, 0.1},   -- Elemental Mastery - golden
 	[425336] = {0.8, 0.1, 0.1},  -- Rage of the Farseer (Forever) - red, the Bloodlust slot
 	[437009] = {0.6, 0.4, 0.2},  -- Totemic Call (Forever, was Totemic Projection) - earthy brown
+	[408521] = {0.2, 0.8, 0.8},  -- Riptide (Forever) - teal
 }
 
 -- Weapon imbue colors (by imbue type index)
@@ -14714,7 +14730,8 @@ ShamanPower.CDBAR_STYLE = {
 function ShamanPower:CooldownBarStyle(t)
 	local s = self.opt and self:CdItemOpt(t, "buttonStyle")
 	if s and s ~= "mirror" and self.CDBAR_STYLE[s] then return s end
-	return (self.GetTotemBarStyle and self:GetTotemBarStyle()) or "normal"
+	-- (3.0.9.21) Same as the Totem Bar follows the second bar's style when there is one
+	return (self.BarStyleKey and self:BarStyleKey()) or (self.GetTotemBarStyle and self:GetTotemBarStyle()) or "normal"
 end
 
 function ShamanPower:CooldownBarStyleFlags(t)
@@ -16142,7 +16159,8 @@ function ShamanPower:UpdateTotemBarBridge()
 	end
 	-- Dropped Totems: the pictures hang off the bar frame and show themselves; the Normal bar's
 	-- buttons and extras stay down. Totem Rows with Show the Bar off: the rows stand in, the bar stays down.
-	local dropped = self.DroppedActive and self:DroppedActive() or false
+	-- (3.0.9.21: with a second bar, the bar's buttons are that bar's and show)
+	local dropped = self.DroppedHidesBar and self:DroppedHidesBar() or false
 	local rowsOnly = self.RowsHideBar and self:RowsHideBar() or false
 	piece("bar", self.autoButton, not rowsOnly)
 	for element = 1, 4 do
@@ -16391,7 +16409,7 @@ function ShamanPower:TotemBarExtrasLead()
 	local o = self.opt
 	if not (o and o.dropAllFirst) then return 0 end
 	if (self.CompactActive and self:CompactActive()) or (self.GridActive and self:GridActive())
-		or (self.DroppedActive and self:DroppedActive()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
+		or (self.DroppedHidesBar and self:DroppedHidesBar()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
 		return 0
 	end
 	if not (self:ShowsDropAllButton() and not self:IsDropAllPoppedOut()) then return 0 end
@@ -20870,9 +20888,9 @@ function ShamanPower:ApplySkin()
 	end
 	-- Only apply backdrop to totem bar if not hidden
 	-- Grid lays the totems out in its own rows and Blizzard's bar replaces ours:
-	-- the old bar's frame would be an empty box on screen (and Dropped Totems is its pictures alone)
+	-- the old bar's frame would be an empty box on screen (and Dropped Totems alone is its pictures alone)
 	local noBarFrame = (self.GridActive and self:GridActive()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar())
-		or (self.DroppedActive and self:DroppedActive())
+		or (self.DroppedHidesBar and self:DroppedHidesBar())
 	if self.opt.hideTotemBarFrame or noBarFrame then
 		ShamanPowerAuto:SetBackdrop(nil)
 	else
@@ -20896,7 +20914,7 @@ function ShamanPower:UpdateTotemBarFrame()
 	if not ShamanPowerAuto then return end
 
 	local noBarFrame = (self.GridActive and self:GridActive()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar())
-		or (self.DroppedActive and self:DroppedActive())
+		or (self.DroppedHidesBar and self:DroppedHidesBar())
 	if self.opt.hideTotemBarFrame or noBarFrame then
 		-- Hide the frame - set backdrop to nil (Grid / Blizzard's bar / Dropped Totems: there is no bar of ours to frame)
 		ShamanPowerAuto:SetBackdrop(nil)
@@ -21345,6 +21363,7 @@ ShamanPower.CooldownBarKeybinds = {
 	["SHAMANPOWER_CD_ELEMENTAL_MASTERY"] = 9,
 	["SHAMANPOWER_CD_RAGE_OF_THE_FARSEER"] = 10,
 	["SHAMANPOWER_CD_TOTEMIC_PROJECTION"] = 11,
+	["SHAMANPOWER_CD_RIPTIDE"] = 13,   -- (3.0.9.21, WoW: Forever)
 }
 
 -- Find a cooldown button by its cooldownType
@@ -21557,6 +21576,75 @@ ShamanPower.MacroNames = {
 	TotemicCall = "SP_Recall",
 }
 
+-- (3.0.9.21, bronka on Discord 11-26: "Every time I log in, the addon creates SP_ macros" and "it's erasing the macros
+-- that I'm setting up") Two parts:
+-- 1) WoW's Macros window remembers the macro being edited by its place in the list and saves into that place when it
+--    switches or closes. A macro made while it is open shifts the list, so the player's text landed on another macro.
+--    ShamanPower never makes, changes or deletes a macro while that window is open: the work waits until it closes
+--    (after WoW has saved the player's edit), as it waits for a fight to end.
+-- 2) Remove ShamanPower Macros (Totem Bar > Macros): deletes ShamanPower's macros on this character and stops making
+--    them (db.char.noMacros); Create or Update Macros (or /spmacros) turns them back on.
+ShamanPower.MacroAllNames = { "SP_Earth", "SP_Fire", "SP_Water", "SP_Air", "SP_DropAll", "SP_Recall", "AC EarthShield" }
+
+function ShamanPower:MacrosOff()
+	return (self.db and self.db.char and self.db.char.noMacros == true) and true or false
+end
+
+function ShamanPower:MacrosWindowOpen()
+	local mf = rawget(_G, "MacroFrame")
+	return (mf and mf.IsShown and mf:IsShown()) and true or false
+end
+
+-- the macro work that waited for the Macros window to close (or a fight to end)
+function ShamanPower:RunPendingMacroWork()
+	if InCombatLockdown() or self:MacrosWindowOpen() then return end
+	if self.macroRemovePending then
+		self.macroRemovePending = nil
+		self:RemoveSPMacros()
+	end
+	if self.macroUpdatePending then
+		self.macroUpdatePending = false
+		self:UpdateSPMacros()
+	end
+	if self.esMacroPending then
+		self.esMacroPending = nil
+		self:CreateEarthShieldMacro()
+	end
+end
+
+-- macro work asked for while the Macros window is open runs once it closes (hooked once; the window's own OnHide,
+-- which saves the player's edit, runs first)
+function ShamanPower:WaitForMacrosWindow()
+	local mf = rawget(_G, "MacroFrame")
+	if not mf or mf.spMacroWait then return end
+	mf.spMacroWait = true
+	mf:HookScript("OnHide", function()
+		C_Timer.After(0.2, function() ShamanPower:RunPendingMacroWork() end)
+	end)
+end
+
+-- Remove ShamanPower Macros: every ShamanPower macro on this character goes, and none is made again until Create or
+-- Update Macros. Returns how many went, or nil when it has to wait (a fight, or the Macros window open).
+function ShamanPower:RemoveSPMacros()
+	self.db.char.noMacros = true
+	self.macroUpdatePending, self.esMacroPending = false, nil
+	if InCombatLockdown() or self:MacrosWindowOpen() then
+		self.macroRemovePending = true
+		self:WaitForMacrosWindow()
+		return nil
+	end
+	local n = 0
+	for _, name in ipairs(self.MacroAllNames) do
+		for _ = 1, 2 do   -- (a name can be in both lists: the account's and the character's)
+			local i = GetMacroIndexByName(name)
+			if not (i and i > 0) then break end
+			DeleteMacro(i)
+			n = n + 1
+		end
+	end
+	return n
+end
+
 -- WoW: Forever, once per profile: until the 10-15 patch (build 70425) Elemental Mastery
 -- did not exist there, and the setup tour wrote cdbarShowElementalMastery = false for
 -- everyone. Nobody could have chosen that (the row was hidden), so a saved "off" goes
@@ -21582,7 +21670,7 @@ function ShamanPower:MigrateMacroIcons()
 
 	-- Also update Earth Shield macro if it exists
 	local esIndex = GetMacroIndexByName("AC EarthShield")
-	if esIndex and esIndex > 0 then
+	if esIndex and esIndex > 0 and not self:MacrosOff() and not self:MacrosWindowOpen() then
 		EditMacro(esIndex, "AC EarthShield", "INV_Misc_QuestionMark", self:EarthShieldMacroBody())
 	end
 
@@ -21618,7 +21706,7 @@ end
 -- (the character and the account macro lists are both full, so nothing was made);
 -- nil in combat, where nothing is touched.
 function ShamanPower:CreateOrUpdateMacro(name, icon, body)
-	if InCombatLockdown() then return nil end
+	if InCombatLockdown() or self:MacrosOff() or self:MacrosWindowOpen() then return nil end   -- (3.0.9.21: see MacroAllNames)
 
 	local index = GetMacroIndexByName(name)
 	if index > 0 then
@@ -21663,9 +21751,19 @@ end
 
 -- Update all ShamanPower macros based on current assignments
 function ShamanPower:UpdateSPMacros()
+	-- (3.0.9.21) none on a character that removed them; none while WoW's Macros window is open (it runs on close)
+	if self:MacrosOff() then
+		self.macroUpdatePending = false
+		return nil
+	end
 	if InCombatLockdown() then
 		self.macroUpdatePending = true
 		return
+	end
+	if self:MacrosWindowOpen() then
+		self.macroUpdatePending = true
+		self:WaitForMacrosWindow()
+		return nil
 	end
 
 	local playerName = self.player
@@ -21764,6 +21862,13 @@ SLASH_SPMACROS1 = "/spmacros"
 SlashCmdList["SPMACROS"] = function()
 	if InCombatLockdown() then
 		print("ShamanPower: Cannot update macros in combat")
+		return
+	end
+	-- (3.0.9.21) asking for them turns ShamanPower's macros back on (Remove ShamanPower Macros turned them off)
+	if ShamanPower.db and ShamanPower.db.char then ShamanPower.db.char.noMacros = nil end
+	if ShamanPower:MacrosWindowOpen() then
+		ShamanPower:UpdateSPMacros()   -- (waits for the window)
+		print("ShamanPower: Macros will be made when you close the Macros window.")
 		return
 	end
 	-- say so when the macro lists are full: before, this claimed success either way
@@ -22133,6 +22238,8 @@ function ShamanPower:GetSpellNameForButton(buttonType, element)
 		return GetSpellInfo(425336)  -- Rage of the Farseer (WoW: Forever)
 	elseif buttonType == "projection" then
 		return GetSpellInfo(437009)  -- Totemic Call (WoW: Forever)
+	elseif buttonType == "riptide" then
+		return GetSpellInfo(408521)  -- Riptide (WoW: Forever)
 	elseif buttonType == "bloodlust" then
 		-- Check faction for Bloodlust vs Heroism
 		local faction = UnitFactionGroup("player")
@@ -22238,6 +22345,7 @@ ShamanPower.CooldownTypeToButtonType = {
 	[9] = "elementalmastery",
 	[10] = "farseer",
 	[11] = "projection",
+	[13] = "riptide",
 }
 
 -- Update keybind text on all buttons (totem bar + cooldown bar)

@@ -616,6 +616,10 @@
     {
       "key": "timeInsideBarCenter",
       "label": "Time text: Inside Bar (Center)"
+    },
+    {
+      "key": "droppedSecondBar",
+      "label": "Dropped Totems: second totem bar"
     }
   ]
 }

@@ -2468,11 +2468,52 @@ ShamanPower.options = {
 									print("ShamanPower: Cannot update macros in combat")
 									return
 								end
+								-- (3.0.9.21) this turns ShamanPower's macros back on (Remove ShamanPower Macros turned them off)
+								ShamanPower.db.char.noMacros = nil
+								LibStub("AceConfigRegistry-3.0"):NotifyChange("ShamanPower")
+								if ShamanPower:MacrosWindowOpen() then
+									ShamanPower:UpdateSPMacros()   -- (waits for the window)
+									print("ShamanPower: Macros will be made when you close the Macros window.")
+									return
+								end
 								-- say so when the macro lists are full: before, this claimed success either way
 								if not ShamanPower:ReportMacroResult(ShamanPower:UpdateSPMacros(), "click Create/Update Macros again") then return end
 								print("ShamanPower: Macros created! Check your macro panel (Esc -> Macros)")
 							end
-						}
+						},
+						-- (3.0.9.21, bronka on Discord: "how to get the addon to stop creating SP_ macros?") this character only
+						macros_off_note = {
+							order = 0.5,
+							type = "description",
+							name = "|cffffd200ShamanPower makes no macros on this character.|r Create or Update Macros turns them back on.",
+							hidden = function() return not ShamanPower:MacrosOff() end,
+						},
+						remove_macros = {
+							order = 2,
+							type = "execute",
+							name = "Remove ShamanPower Macros",
+							desc = "Deletes ShamanPower's macros on this character, and ShamanPower stops making them. Create or Update Macros brings them back.",
+							width = 1.3,
+							func = function()
+								ShamanPower:ShowSPDialog({
+									key = "removeSPMacros",
+									title = "Remove ShamanPower Macros?",
+									text = "Deletes ShamanPower's macros on this character and stops making them. Create or Update Macros brings them back.",
+									buttons = {
+										{ text = "Remove", onClick = function()
+											local n = ShamanPower:RemoveSPMacros()
+											if n == nil then
+												print("|cff0070ddShamanPower:|r ShamanPower's macros are removed when you close the Macros window (or the fight ends).")
+											else
+												print("|cff0070ddShamanPower:|r Removed " .. n .. " ShamanPower macro" .. (n == 1 and "" or "s") .. ". ShamanPower won't make them again on this character.")
+											end
+											LibStub("AceConfigRegistry-3.0"):NotifyChange("ShamanPower")
+										end },
+										{ text = "Cancel" },
+									},
+								})
+							end,
+						},
 					}
 				},
 				loadouts_section = {
@@ -9260,6 +9301,22 @@ ShamanPower.options = {
 								ShamanPower:RecreateCooldownBar()   -- waits for the end of combat by itself
 							end
 						},
+						-- (3.0.9.21) off until turned on (cdbarShowRiptide = false in the defaults)
+						cdbar_show_riptide = {
+							order = 10.3,
+							type = "toggle",
+							name = SPCompat.SpellLabel(408521, "Riptide"),
+							desc = "Show the Riptide cooldown on the cooldown bar (Restoration, WoW: Forever)",
+							width = "full",
+							hidden = function() return not ShamanPower.opt.showCooldownBar or not SPCompat.SpellExists(408521) end,
+							get = function(info)
+								return ShamanPower.opt.cdbarShowRiptide ~= false
+							end,
+							set = function(info, val)
+								ShamanPower.opt.cdbarShowRiptide = val
+								ShamanPower:RecreateCooldownBar()   -- waits for the end of combat by itself
+							end
+						},
 					}
 				},
 				cdbar_order_section = {
@@ -10756,9 +10813,10 @@ end
 -- three newer buttons could not be placed at all.
 do
 	local section = ShamanPower.options.args.fluffy and ShamanPower.options.args.fluffy.args.cdbar_order_section
-	local ordinals = { "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th" }
+	local ordinals = { "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th" }
 	if section and section.args then
-		for i = 1, 11 do   -- ShamanPower.COOLDOWN_TYPE_COUNT; this file may load before it is defined
+		-- (as many as the bar's items: types 1-11 and 13, Riptide; 12 is never a bar item)
+		for i = 1, 12 do   -- ShamanPower.COOLDOWN_TYPE_COUNT; this file may load before it is defined
 			section.args["cooldown_bar_order_" .. i] = {
 				order = i,
 				type = "select",
@@ -11030,6 +11088,53 @@ do
 		end,
 		get = function() return SP:GetTotemBarStyle() end,
 		set = function(_, value) SP:SetTotemBarStyle(value) end,
+	}
+	-- (3.0.9.21) right under it, with Dropped Totems picked: Enable a Second Totem Bar (the owner's wording), the
+	-- second bar's style and Show Alerts On (ShamanPowerStyles.lua, ShamanPowerDropped.lua). The same three rows
+	-- sit under the picker on Totem Bar > Style.
+	local function droppedPicked() return SP.GetTotemBarStyle and SP:GetTotemBarStyle() == "dropped" or false end
+	local function secondOn() return SP.SecondBarWanted and SP:SecondBarWanted() or false end
+	main.second_bar = {
+		order = 1.501, type = "toggle", name = "Enable a Second Totem Bar", width = "full",
+		desc = "Show another totem bar style too.",
+		hidden = function() return not isShaman or not droppedPicked() end,
+		disabled = function() return InCombatLockdown() end,
+		get = function() return SP.opt.droppedSecondBar == true end,
+		set = function(_, value) SP:SetSecondTotemBar(value) end,
+	}
+	main.second_bar_style = {
+		order = 1.502, type = "select", name = "Second Bar Style", width = 1.5,
+		desc = "The second bar's style.",
+		hidden = function() return not isShaman or not secondOn() end,
+		disabled = function() return InCombatLockdown() end,
+		values = function()
+			local v = {}
+			for _, st in ipairs(SP:SecondTotemBarStyleList()) do v[st.key] = st.label end
+			return v
+		end,
+		sorting = function()
+			local order = {}
+			for _, st in ipairs(SP:SecondTotemBarStyleList()) do order[#order + 1] = st.key end
+			return order
+		end,
+		get = function() return SP:SecondTotemBarStyle() or SP.opt.droppedSecondStyle or "normal" end,
+		set = function(_, value) SP:SetSecondTotemBarStyle(value) end,
+	}
+	main.second_alerts = {
+		order = 1.503, type = "select", name = "Show Alerts On", width = 1.5,
+		desc = "Where the Effects tab's alerts play.",
+		-- (Compact, Grid and Blizzard's Totem Bar play none: they stay on the dropped totems then)
+		hidden = function() return not isShaman or not secondOn() or not (SP.SecondBarShowsAlerts and SP:SecondBarShowsAlerts()) end,
+		values = { dropped = "Dropped Totems", bar = "Second Bar", both = "Both" },
+		sorting = { "dropped", "bar", "both" },
+		get = function()
+			local v = SP.opt.droppedAlertsOn
+			return (v == "dropped" or v == "bar") and v or "both"
+		end,
+		set = function(_, value)
+			SP.opt.droppedAlertsOn = value
+			if SP.CueMarksRefresh then SP:CueMarksRefresh() end
+		end,
 	}
 	-- right under it (3.0.8): the settings pages' look. On: every icon page (Cooldown Bar,
 	-- Shield Charges, Totem Bar ...) draws its items as plain rows built from the same menus
@@ -12507,7 +12612,7 @@ do
 			set = function(_, v) SP.opt.totemCueDestroyedMark = v and true or false; if SP.CueMarksRefresh then SP:CueMarksRefresh() end end },
 		totemCueDestroyedMarkStays = { order = 1.35, type = "toggle", width = "full", name = "Keep the Red X Until Recast",
 			desc = function()
-				if SP.DroppedActive and SP:DroppedActive() then
+				if SP.DroppedActive and SP:DroppedActive() and not (SP.DroppedAlertsOn and SP:DroppedAlertsOn() ~= "dropped") then
 					return "The X stays on the totem until the fight ends, then for a few seconds more (or until you drop that element again), instead of fading after 5 seconds. Out of a fight it fades after 5 seconds. Off: an X held now fades."
 				end
 				return "The X stays on the button until you drop that element again, instead of fading after 5 seconds. Off: an X held now fades."
@@ -12794,7 +12899,9 @@ do
 				if previous(info) then return true end
 			elseif previous then return true end
 			local style = SP.GetTotemBarStyle and SP:GetTotemBarStyle() or "normal"
-			return not allowed[style]
+			-- (3.0.9.21) with a second bar: its style's options show too
+			local second = SP.SecondTotemBarStyle and SP:SecondTotemBarStyle()
+			return not (allowed[style] or (second and allowed[second]))
 		end
 	end
 	-- A style's own on/off switch is the style picker above: Dynamic, Compact, Grid and
@@ -12826,10 +12933,21 @@ do
 	pick.order = 0.1
 	mode.args.style_pick = pick
 	if SP.OptionHoverStyle then SP.OptionHoverStyle[pick] = "select" end
+	-- (3.0.9.21) Enable a Second Totem Bar, its style and Show Alerts On, under the picker here too
+	for i, key in ipairs({ "second_bar", "second_bar_style", "second_alerts" }) do
+		local src = SP.options.args.settings.args.settings_show.args[key]
+		if src then
+			local t = {}
+			for k, v in pairs(src) do t[k] = v end
+			t.order = 0.1 + i / 100
+			mode.args["style_" .. key] = t
+		end
+	end
 	mode.args.style_note = {
 		order = 0.2, type = "description", width = "full",
 		name = function()
 			local key = SP.GetTotemBarStyle and SP:GetTotemBarStyle() or "normal"
+			key = (SP.SecondTotemBarStyle and SP:SecondTotemBarStyle()) or key   -- (3.0.9.21: the second bar's options)
 			local style = SP.TotemBarStyle and SP:TotemBarStyle(key)
 			if key == "dropped" then
 				return "Dropped Totems shows only the totems you have down, centered, so there is nothing to click: Drop All, the"
@@ -12852,6 +12970,8 @@ do
 					if type(previous) == "function" then
 						if previous(info) then return true end
 					elseif previous then return true end
+					-- (3.0.9.21: with a second bar, its clicks, flyouts and Twisting are back)
+					if SP.SecondBarWanted and SP:SecondBarWanted() then return false end
 					return SP.GetTotemBarStyle and SP:GetTotemBarStyle() == "dropped" or false
 				end
 			end
@@ -13367,7 +13487,7 @@ do
 	-- every word its right-click menu draws, so a search for a setting that moved into a menu lands here
 	local CDBAR_ICONS_SEARCH = "Items: Lightning Shield, Water Shield, Totemic Call, Totemic Recall, Reincarnation, Ankh,"
 		.. " Nature's Swiftness, Mana Tide Totem, Bloodlust, Heroism, Weapon Imbue, Shamanistic Rage, Elemental Mastery,"
-		.. " Lightning Mastery, Rage of the Farseer, Totemic Projection. Click an item to show or hide it on the bar, right-click it for its"
+		.. " Lightning Mastery, Rage of the Farseer, Totemic Projection, Riptide. Click an item to show or hide it on the bar, right-click it for its"
 		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, Only When Almost Ready,"
 		.. " Then Hide Again, Until Used; Running Out At, Almost Ready At (seconds). Where: Cooldown Bar or Totem Bar."
 		.. " Look: Button Style (Same As The Totem Bar), Sweep (Radial, Vertical - Grays Out, Vertical - Fills Back In or"

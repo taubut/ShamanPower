@@ -68,6 +68,7 @@ local SHOW_OPTION = {
 	[1] = "cdbar_show_shields", [2] = "cdbar_show_recall", [3] = "cdbar_show_reincarnation", [4] = "cdbar_show_ns",
 	[5] = "cdbar_show_manatide", [6] = "cdbar_show_bloodlust", [7] = "cdbar_show_imbues", [8] = "cdbar_show_shamanistic_rage",
 	[9] = "cdbar_show_elemental_mastery", [10] = "cdbar_show_rage_of_the_farseer", [11] = "cdbar_show_totemic_projection",
+	[13] = "cdbar_show_riptide",   -- (3.0.9.21; 12 is Earth Shield's settings slot, never an item here)
 }
 -- the keys an item can have (Bindings.xml): its button, and the shield's and imbue's flyout
 local BINDINGS = {
@@ -76,6 +77,7 @@ local BINDINGS = {
 	[6] = { "SHAMANPOWER_CD_BLOODLUST" }, [7] = { "SHAMANPOWER_CD_IMBUE", "SHAMANPOWER_FLYOUT_IMBUE" },
 	[8] = { "SHAMANPOWER_CD_SHAMANISTIC_RAGE" }, [9] = { "SHAMANPOWER_CD_ELEMENTAL_MASTERY" },
 	[10] = { "SHAMANPOWER_CD_RAGE_OF_THE_FARSEER" }, [11] = { "SHAMANPOWER_CD_TOTEMIC_PROJECTION" },
+	[13] = { "SHAMANPOWER_CD_RIPTIDE" },
 }
 
 local function Option(group, key)
@@ -131,8 +133,8 @@ local function Setup()
 	NAMES[6] = label(2825, "Bloodlust") .. " / " .. label(32182, "Heroism")
 	SPELLS[6] = (faction == "Alliance") and 32182 or 2825
 	ICONS[6] = { SpellTexture(SPELLS[6]) }
-	for t = 2, 11 do
-		if t ~= 6 and t ~= 7 then
+	for t = 2, 13 do
+		if t ~= 6 and t ~= 7 and t ~= 12 then   -- (12: Earth Shield's settings slot, not an item)
 			local ids = SpellsOf(t)
 			SPELLS[t] = ids[1]
 			NAMES[t] = (SP.CooldownTypeLabels and SP.CooldownTypeLabels[t]) or ("Item " .. t)
@@ -914,7 +916,7 @@ local RESET_SHARED = { "cdbarRunOutOnly", "cdbarRunOutReady", "cdbarRunOutSecs",
 	"cdbarShieldRightClickOther", "totemicCallOnTotemBar", "cooldownBarOrder" }
 local RESET_SHOWN = { "cdbarShowShields", "cdbarShowRecall", "cdbarShowReincarnation", "cdbarShowNS", "cdbarShowManaTide",
 	"cdbarShowBloodlust", "cdbarShowImbues", "cdbarShowShamanisticRage", "cdbarShowElementalMastery",
-	"cdbarShowRageOfTheFarseer", "cdbarShowTotemicProjection" }
+	"cdbarShowRageOfTheFarseer", "cdbarShowTotemicProjection", "cdbarShowRiptide" }
 local EARTH_SHIELD, EARTH_NAMES = 12, { "runOutSecs", "cueRunning", "cueRunningStyle" }
 function SP.CooldownBarResetPage(sp)
 	if InCombatLockdown() or not sp.opt then return end
@@ -928,7 +930,7 @@ function SP.CooldownBarResetPage(sp)
 	-- each item's own looks a theme holds (Appearance > Themes) stay: the theme stays as it is
 	local looks = sp.CdItemThemeLooks or {}
 	if sp.CdItemHasOwn and sp.ResetCdItem then
-		for t = 1, 11 do
+		for _, t in ipairs(sp.CDBAR_ITEM_TYPES or { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 }) do
 			if sp:CdItemHasOwn(t) then
 				local keep
 				for _, look in ipairs(looks) do
@@ -941,7 +943,12 @@ function SP.CooldownBarResetPage(sp)
 		end
 	end
 	for _, k in ipairs(RESET_SHARED) do o[k] = nil end
-	for _, k in ipairs(RESET_SHOWN) do o[k] = nil end   -- (every item on the bar)
+	-- every item back to its start: on the bar, except one that starts off (Riptide, 3.0.9.21: its default is
+	-- false, and a nil here would read as on, since the profile's defaults are copied in only at login)
+	local defs = sp.db and sp.db.defaults and sp.db.defaults.profile or {}
+	for _, k in ipairs(RESET_SHOWN) do
+		if defs[k] == false then o[k] = false else o[k] = nil end
+	end
 	sp:RecreateCooldownBar()
 	for _, fn in ipairs({ "UpdateMiniTotemBar", "ApplyShieldButtonClicks", "ApplyCooldownFlyoutButtonSize",
 		"UpdateCooldownFlyoutOpacity", "ApplyCueSettings" }) do

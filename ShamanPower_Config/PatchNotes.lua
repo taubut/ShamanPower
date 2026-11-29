@@ -9,6 +9,29 @@ local _, ns = ...
 -- line at the bottom of the version's Patch Notes (never on the card).
 ns.PATCH_NOTES = {
 	{
+		v = "3.0.9.21",
+		date = "2026-11-29",
+		headline = "A second totem bar with Dropped Totems, Riptide on the Cooldown Bar and a macro fix",
+		new = {
+			{ h = "Second Totem Bar", icon = "Interface\\Icons\\Spell_Nature_StrengthOfEarthTotem02",
+			  b = "With Dropped Totems, Enable a Second Totem Bar shows another totem bar style too. Show Alerts On picks where the alerts play.",
+			  path = "Settings > Bars > Totem Bar > Style", open = { "settings", "settings_totemMode" },
+			  card = true, s = "Dropped Totems plus a second totem bar." },
+			{ h = "Riptide on the Cooldown Bar", icon = 252995, client = "forever",
+			  b = "Riptide's cooldown on the Cooldown Bar, with its own key and settings. Click it in Items to turn it on.",
+			  path = "Settings > Bars > Cooldown Bar", open = { "fluffy", "cdbar_page" },
+			  card = true, cardClient = "forever", s = "Riptide on the Cooldown Bar." },
+			{ h = "Remove ShamanPower Macros", icon = "Interface\\Icons\\INV_Misc_Note_01",
+			  b = "Deletes ShamanPower's macros on this character and stops making them. Create or Update Macros brings them back.",
+			  path = "Settings > Bars > Totem Bar > Macros", open = { "buttons", "macros_section" },
+			  card = true, s = "Remove ShamanPower's macros for good." },
+		},
+		fixes = {
+			"Macros: with WoW's Macros window open, a macro you were editing could be saved onto another one or lost. ShamanPower waits until you close the window now.",
+		},
+		thanks = "Thanks to bronka for the report.",
+	},
+	{
 		v = "3.0.9.20",
 		date = "2026-11-28",
 		headline = "A Mana Bar, a Windfury Log and a square totem bar",

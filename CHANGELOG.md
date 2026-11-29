@@ -1,5 +1,18 @@
 # ShamanPower Changelog
 
+## v3.0.9.21 (2026-11-29)
+
+### New
+- **Enable a Second Totem Bar** (Totem Bar > Style and General > Main, with Dropped Totems picked): another totem bar shows beside Dropped Totems, the Normal bar above your action bars for example. Pick its style in Second Bar Style (any style but Dropped Totems); it works as that style does on its own, with its clicks, flyouts, Drop All and keys. The dropped totems sit just above the bar until you move them: Unlock UI gives them a box of their own. Show Alerts On picks where the Effects tab's looks play: on the dropped totems, on the second bar or on both. Sounds still play once. With Compact (lines), Grid (every totem) or Blizzard's Totem Bar as the second bar, the alerts stay on the dropped totems. Turn it off, or pick another style, and Dropped Totems is back as it was.
+- **Riptide on the Cooldown Bar (WoW: Forever):** Riptide's cooldown can sit on the Cooldown Bar now, like Lightning Mastery and Rage of the Farseer: click it on the bar to cast it, give it a key (Key Bindings > ShamanPower > Riptide, or Keybind Mode), and set it up in its right-click menu like the other cooldowns. It's off until you turn it on: click Riptide in Bars > Cooldown Bar > Items.
+- **Remove ShamanPower Macros** (Totem Bar > Macros): deletes ShamanPower's macros on this character (SP_Earth, SP_Fire, SP_Water, SP_Air, SP_DropAll, SP_Recall and AC EarthShield), and ShamanPower stops making them there. Create or Update Macros brings them back.
+
+### Fixes
+- **Macros:** ShamanPower could make or update its macros while WoW's Macros window was open, and the macro you were editing could be saved onto another one or lost. It never touches your macros while that window is open now; it waits until you close it.
+
+### Thanks
+- Thanks to bronka for the report.
+
 ## v3.0.9.20 (2026-11-28)
 
 ### After updating

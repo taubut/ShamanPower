@@ -41,6 +41,34 @@ function SP:DroppedActive()
 	return self.opt and self.opt.droppedTotems == true and not self:IsOff() or false
 end
 
+-- (3.0.9.21) Enable a Second Totem Bar (ShamanPowerStyles.lua): the bar shows too, in its second style, and the
+-- pictures sit on a spot of their own (display.droppedPosition; none yet: just above the bar), with a box of
+-- their own in Unlock UI. They stay the bar frame's children, so they hide, fade and scale with the bar; with
+-- Blizzard's Totem Bar as the second bar (ours is hidden then) they hang off ShamanPowerFrame instead.
+function SP:DroppedSecondBar()
+	return self:DroppedActive() and self.SecondBarWanted ~= nil and self:SecondBarWanted() or false
+end
+
+-- Dropped Totems alone: the bar's buttons and extras are out of sight
+function SP:DroppedHidesBar()
+	return self:DroppedActive() and not self:DroppedSecondBar()
+end
+
+-- Show Alerts On (with a second bar): where the Effects tab's looks play, "dropped", "bar" or "both". A second
+-- bar style with no looks of its own (Compact, Grid, Blizzard's bar) leaves them on the dropped totems. Visual
+-- only: no sound is played by these looks (ShamanPowerCues.lua), so two places never play a sound twice.
+local BAR_CUES = { normal = true, totemtimers = true, dynamic = true, single = true }
+function SP:SecondBarShowsAlerts()
+	local key = self.SecondTotemBarStyle and self:SecondTotemBarStyle()
+	return key ~= nil and BAR_CUES[key] == true
+end
+function SP:DroppedAlertsOn()
+	if not (self:DroppedSecondBar() and self:SecondBarShowsAlerts()) then return "dropped" end
+	local v = self.opt.droppedAlertsOn
+	if v == "dropped" or v == "bar" then return v end
+	return "both"
+end
+
 -- ShamanPowerCues.lua: the frame an element's expiring look plays on while this style is on
 function SP:DroppedHost(element)
 	if not self:DroppedActive() then return nil end
@@ -89,6 +117,91 @@ local function Container()
 	container:EnableMouse(false)
 	container:Hide()
 	return container
+end
+
+-- (3.0.9.21) the pictures' spot. Alone: the bar's center, as always. With a second bar: their own saved spot
+-- (UIParent units, against the nearest of UIParent's points), or with none yet just above the bar.
+local GAP_ABOVE = 40   -- clear of a dropped totem shown above its slot and of the bar's Unlock box
+local BLIZZARD_SPOT = { anchor = "CENTER", x = 0, y = -130 }   -- above Blizzard's bar, where ours is hidden
+local ANCHORS = { "CENTER", "TOP", "BOTTOM", "LEFT", "RIGHT", "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }
+local function AnchorAt(name, w, h)
+	local x = name:find("LEFT") and 0 or (name:find("RIGHT") and w or w / 2)
+	local y = name:find("TOP") and h or (name:find("BOTTOM") and 0 or h / 2)
+	return x, y
+end
+local function BlizzardSecond() return SP.UsingBlizzardTotemBar and SP:UsingBlizzardTotemBar() or false end
+local function ScaleK(c) return UIParent:GetEffectiveScale() / c:GetEffectiveScale() end   -- UIParent units -> c's
+local function PlaceAt(c, rec)
+	local k = ScaleK(c)
+	c:ClearAllPoints()
+	c:SetPoint("CENTER", UIParent, rec.anchor, (rec.x or 0) * k, (rec.y or 0) * k)
+end
+local placedSig
+local function Place(c)
+	local second = SP:DroppedSecondBar()
+	local parent = (second and BlizzardSecond()) and _G.ShamanPowerFrame or SP.autoButton
+	if parent and c:GetParent() ~= parent then c:SetParent(parent); placedSig = nil end
+	c:SetClampedToScreen(second)
+	local d = SP.opt.display
+	local rec = second and d and d.droppedPosition
+	local sig = (second and "own" or "bar") .. (BlizzardSecond() and "b" or "") .. ":" .. (c:GetEffectiveScale() or 1)
+		.. ":" .. (rec and (tostring(rec.anchor) .. (rec.x or 0) .. "," .. (rec.y or 0)) or "-")
+	if sig == placedSig then return end
+	placedSig = sig
+	if not second then
+		c:ClearAllPoints()
+		c:SetPoint("CENTER", SP.autoButton, "CENTER", 0, 0)
+	elseif rec and rec.anchor then
+		PlaceAt(c, rec)
+	elseif BlizzardSecond() then
+		PlaceAt(c, BLIZZARD_SPOT)
+	else
+		c:ClearAllPoints()
+		c:SetPoint("BOTTOM", SP.autoButton, "TOP", 0, GAP_ABOVE)
+	end
+end
+
+-- the pictures' spot as Unlock UI left it (its box moved them along), worked out from the point they hang on
+-- (straight after a SetPoint the game can still report the old spot when asked for the frame's own)
+local function SpotNow(c)
+	local point, rel, relPoint, x, y = c:GetPoint(1)
+	if not (point and rel and rel.GetLeft and rel:GetLeft()) then return nil end
+	local res = rel:GetEffectiveScale()
+	local rl, rr, rb, rt = rel:GetLeft() * res, rel:GetRight() * res, rel:GetBottom() * res, rel:GetTop() * res
+	local rx = relPoint:find("LEFT") and rl or (relPoint:find("RIGHT") and rr or (rl + rr) / 2)
+	local ry = relPoint:find("TOP") and rt or (relPoint:find("BOTTOM") and rb or (rb + rt) / 2)
+	local ces = c:GetEffectiveScale()
+	local w, h = c:GetWidth() * ces, c:GetHeight() * ces
+	local px = point:find("LEFT") and w / 2 or (point:find("RIGHT") and -w / 2 or 0)
+	local py = point:find("TOP") and -h / 2 or (point:find("BOTTOM") and h / 2 or 0)
+	local ues = UIParent:GetEffectiveScale()
+	local cx, cy = (rx + (x or 0) * ces + px) / ues, (ry + (y or 0) * ces + py) / ues
+	local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+	local best, bestD, bx, by
+	for _, a in ipairs(ANCHORS) do
+		local ax, ay = AnchorAt(a, W, H)
+		local dd = (cx - ax) ^ 2 + (cy - ay) ^ 2
+		if not bestD or dd < bestD then best, bestD, bx, by = a, dd, ax, ay end
+	end
+	return { anchor = best, x = cx - bx, y = cy - by }
+end
+
+function SP:SaveDroppedPosition()
+	local c = container
+	local d = self.opt and self.opt.display
+	if not (c and d and self:DroppedSecondBar()) then return end
+	local rec = SpotNow(c)
+	if not rec then return end
+	d.droppedPosition = rec
+	placedSig = nil
+	Place(c)
+end
+
+function SP:ResetDroppedPosition()
+	local d = self.opt and self.opt.display
+	if d then d.droppedPosition = nil end
+	placedSig = nil
+	if container then Place(container) end
 end
 
 local function Pic(element)
@@ -294,7 +407,8 @@ local function Pass()
 	local now = GetTime()
 	local changed = false
 	local any = false
-	local cues = SP.TotemCuesWanted and SP:TotemCuesWanted()   -- an end cue is on: a totem that went lingers
+	-- an end cue is on (and plays here: Show Alerts On): a totem that went lingers
+	local cues = SP.TotemCuesWanted and SP:TotemCuesWanted() and SP:DroppedAlertsOn() ~= "bar"
 	for e = 1, 4 do
 		local p = Pic(e)
 		if not p then return end
@@ -374,34 +488,54 @@ local function ExtrasBack(self)
 	return true
 end
 
+-- the bar frame takes the mouse again (Dropped Totems alone turned it off)
+local function MouseBack(self)
+	if self.autoButton and self.autoButton.spDroppedMouse then
+		self.autoButton.spDroppedMouse = nil
+		-- (3.0.9.20) back only if Click Through The Totem Bar doesn't keep it off
+		self.autoButton:EnableMouse(not self.ClickThroughMouse or self:ClickThroughMouse("tb"))
+	end
+end
+
 -- the style on or off: the Normal bar's parts out of sight or back, the pictures up or down.
--- Out of a fight only; asked in one, the fight's end runs it
+-- Out of a fight only; asked in one, the fight's end runs it.
+-- (3.0.9.21) With a second bar the bar keeps all its parts (Drop All and Totemic Call as they were) and the
+-- pictures go on their own spot; Keybind Mode leaves them up then (the bar's own buttons carry the keys).
 function SP:ApplyDroppedTotems()
 	if InCombatLockdown() then self._droppedApplyLater = true return end
 	local on = self:DroppedActive()
+	local second = on and self:DroppedSecondBar()
 	local c = on and Container()
-	if on and c and not (self.KeybindModeActive and self:KeybindModeActive()) then
-		local relaid = ExtrasOff(self)
-		for e = 1, 4 do
-			local b = self.totemButtons and self.totemButtons[e]
-			if b and not (self.IsElementPoppedOut and self:IsElementPoppedOut(e)) then b:Hide() end
-			Pic(e)
+	if on and c and (second or not (self.KeybindModeActive and self:KeybindModeActive())) then
+		local relaid
+		if second then
+			relaid = ExtrasBack(self)
+			MouseBack(self)
+			for e = 1, 4 do Pic(e) end
+		else
+			relaid = ExtrasOff(self)
+			for e = 1, 4 do
+				local b = self.totemButtons and self.totemButtons[e]
+				if b and not (self.IsElementPoppedOut and self:IsElementPoppedOut(e)) then b:Hide() end
+				Pic(e)
+			end
+			for _, name in ipairs({ "ShamanPowerAutoDropAll", "ShamanPowerAutoTotemicCall", "ShamanPowerTotemicCallBtn", "ShamanPowerEarthShieldBtn", "ShamanPowerCompactShieldBtn" }) do
+				local f = _G[name]
+				-- (3.0.9.20) a popped-out Drop All is its pop-out's, as a popped-out element is (above)
+				local popped = name == "ShamanPowerAutoDropAll" and self.IsDropAllPoppedOut and self:IsDropAllPoppedOut()
+				if f and not popped then f:Hide() end
+			end
+			local sep = _G.ShamanPowerAutoSeparator
+			if sep then sep:Hide() end
+			sep = _G.ShamanPowerAutoSeparator2   -- (3.0.9.14: Drop All dragged to the start, Totemic Call at the end)
+			if sep then sep:Hide() end
+			if self.HideActiveTotemOverlaysForCompact then self:HideActiveTotemOverlaysForCompact() end
+			if self.autoButton and not self.autoButton.spDroppedMouse then
+				self.autoButton.spDroppedMouse = true
+				self.autoButton:EnableMouse(false)   -- (nothing to click; Unlock UI drags by its own box)
+			end
 		end
-		for _, name in ipairs({ "ShamanPowerAutoDropAll", "ShamanPowerAutoTotemicCall", "ShamanPowerTotemicCallBtn", "ShamanPowerEarthShieldBtn", "ShamanPowerCompactShieldBtn" }) do
-			local f = _G[name]
-			-- (3.0.9.20) a popped-out Drop All is its pop-out's, as a popped-out element is (above)
-			local popped = name == "ShamanPowerAutoDropAll" and self.IsDropAllPoppedOut and self:IsDropAllPoppedOut()
-			if f and not popped then f:Hide() end
-		end
-		local sep = _G.ShamanPowerAutoSeparator
-		if sep then sep:Hide() end
-		sep = _G.ShamanPowerAutoSeparator2   -- (3.0.9.14: Drop All dragged to the start, Totemic Call at the end)
-		if sep then sep:Hide() end
-		if self.HideActiveTotemOverlaysForCompact then self:HideActiveTotemOverlaysForCompact() end
-		if self.autoButton and not self.autoButton.spDroppedMouse then
-			self.autoButton.spDroppedMouse = true
-			self.autoButton:EnableMouse(false)   -- (nothing to click; Unlock UI drags by its own box)
-		end
+		Place(c)
 		if not self.updateSystem.subsystems.dropped then
 			self:RegisterUpdateSubsystem("dropped", 0.05, Pass)
 		end
@@ -409,10 +543,19 @@ function SP:ApplyDroppedTotems()
 		shownSig = nil
 		idle = 0
 		for e = 1, 4 do local p = pics[e]; if p then p.spDurSig = nil end end
-		c:Show()
+		-- Blizzard's bar as the second bar: ours is hidden, so the pictures (on ShamanPowerFrame) show while
+		-- the totem bar is in use (switched on, Use When Solo / Use in Party)
+		local show = true
+		if second and BlizzardSecond() then
+			show = self.TotemBarEnabled and self:TotemBarEnabled() and self.TotemBarInUse and self:TotemBarInUse() and true or false
+		end
+		c:SetShown(show)
 		Pass()
 		Layout()
-		if relaid then self:UpdateMiniTotemBar() end   -- the frame as the four slots alone (its center: the totems')
+		if relaid then   -- the frame as the four slots alone (its center: the totems'), or with its parts back
+			self:UpdateMiniTotemBar()
+			if second and self.UpdateDropAllButton then self:UpdateDropAllButton() end
+		end
 	else
 		if container then container:Hide() end
 		for e = 1, 4 do
@@ -421,11 +564,7 @@ function SP:ApplyDroppedTotems()
 		end
 		shownSig = nil
 		self:DisableUpdateSubsystem("dropped")
-		if self.autoButton and self.autoButton.spDroppedMouse then
-			self.autoButton.spDroppedMouse = nil
-			-- (3.0.9.20) back only if Click Through The Totem Bar doesn't keep it off
-			self.autoButton:EnableMouse(not self.ClickThroughMouse or self:ClickThroughMouse("tb"))
-		end
+		MouseBack(self)
 		if not on and ExtrasBack(self) then
 			self:UpdateMiniTotemBar()
 			if self.UpdateDropAllButton then self:UpdateDropAllButton() end
@@ -481,4 +620,28 @@ if type(SP.ThemePaintDurationBars) == "function" then
 		local p = pics[element]
 		if p and p:IsShown() then Dress(p) end
 	end)
+end
+
+-- (3.0.9.21) Unlock UI: with a second bar the dropped totems get a box of their own (the bar's box is the
+-- second bar's). Its demo lays the four faint slots out as Unlock UI starts and takes them down when it ends.
+function SP:DroppedUnlockDemo()
+	if not (self:DroppedSecondBar() and container) then return end
+	shownSig = nil
+	Layout()
+end
+if SP.RegisterPreview and SP.PreviewRegistry and not SP.PreviewRegistry.droppedtotems then
+	SP:RegisterPreview("droppedtotems", { frame = "ShamanPowerDroppedTotems", demo = "SP:DroppedUnlockDemo" })
+end
+if SP.UnlockModules then
+	table.insert(SP.UnlockModules, {
+		key = "droppedtotems", label = "Dropped Totems",
+		enabled = function() return SP:DroppedSecondBar() end,
+		frames = function()
+			local c = SP:DroppedSecondBar() and container
+			if not (c and c:IsShown()) then return {} end
+			return { c }
+		end,
+		save = function() SP:SaveDroppedPosition() end,
+		reset = function() SP:ResetDroppedPosition() end,
+	})
 end
