@@ -11136,6 +11136,24 @@ do
 			if SP.CueMarksRefresh then SP:CueMarksRefresh() end
 		end,
 	}
+	-- (3.0.9.21, the owner's wording) Show Duration Bars On / Show Timer Text On / Show Pulse On: the same picks as
+	-- Show Alerts On, shown with it. Each bar's painter reads them on its next pass (SP:DroppedShowsOn).
+	local function showOnPick(order, name, desc, key)
+		return {
+			order = order, type = "select", name = name, width = 1.5, desc = desc,
+			hidden = main.second_alerts.hidden,
+			values = { dropped = "Dropped Totems", bar = "Second Bar", both = "Both" },
+			sorting = { "dropped", "bar", "both" },
+			get = function()
+				local v = SP.opt[key]
+				return (v == "dropped" or v == "bar") and v or "both"
+			end,
+			set = function(_, value) SP.opt[key] = value end,
+		}
+	end
+	main.second_duration = showOnPick(1.504, "Show Duration Bars On", "Where the duration bars show.", "droppedDurationOn")
+	main.second_timer = showOnPick(1.505, "Show Timer Text On", "Where the time left text shows.", "droppedTimerOn")
+	main.second_pulse = showOnPick(1.506, "Show Pulse On", "Where the pulse bar, its time and the pulse flash show.", "droppedPulseOn")
 	-- right under it (3.0.8): the settings pages' look. On: every icon page (Cooldown Bar,
 	-- Shield Charges, Totem Bar ...) draws its items as plain rows built from the same menus
 	-- (ShamanPower_Config/ListLook.lua). Off to start for everyone. The row is lit, with a
@@ -12933,8 +12951,8 @@ do
 	pick.order = 0.1
 	mode.args.style_pick = pick
 	if SP.OptionHoverStyle then SP.OptionHoverStyle[pick] = "select" end
-	-- (3.0.9.21) Enable a Second Totem Bar, its style and Show Alerts On, under the picker here too
-	for i, key in ipairs({ "second_bar", "second_bar_style", "second_alerts" }) do
+	-- (3.0.9.21) Enable a Second Totem Bar, its style, Show Alerts On and the other Show ... On picks, under the picker here too
+	for i, key in ipairs({ "second_bar", "second_bar_style", "second_alerts", "second_duration", "second_timer", "second_pulse" }) do
 		local src = SP.options.args.settings.args.settings_show.args[key]
 		if src then
 			local t = {}

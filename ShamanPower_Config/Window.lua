@@ -3802,7 +3802,7 @@ do
 	if main then
 		-- (A36) the everyday switches first, the help card short, the two codes named by purpose
 		sp.OrderSettingsBands(main, {
-			{ header = "sp_header", name = "ShamanPower", keys = { "globally", "totemBarStyle", "second_bar", "second_bar_style", "second_alerts", "hide_blizzard_totem_bar", "hide_player_totems", "windfuryOnly" } },
+			{ header = "sp_header", name = "ShamanPower", keys = { "globally", "totemBarStyle", "second_bar", "second_bar_style", "second_alerts", "second_duration", "second_timer", "second_pulse", "hide_blizzard_totem_bar", "hide_player_totems", "windfuryOnly" } },
 			{ header = "shows_header", name = "When the Totem Bar Shows", keys = { "showparty", "showsingle" } },
 			{ header = "actions_header", name = "Quick Actions", keys = { "master_unlock", "keybind_mode", "open_assignments" }, names = {
 				master_unlock = "Unlock UI", keybind_mode = "Keybind Mode", open_assignments = "Open Totem Assignments",

@@ -259,6 +259,10 @@ SHAMANPOWER_DEFAULT_VALUES = {
         droppedSecondBar = false,
         droppedSecondStyle = "normal",
         droppedAlertsOn = "both",
+        -- Show Duration Bars On / Show Timer Text On / Show Pulse On, the same three picks as Show Alerts On
+        droppedDurationOn = "both",
+        droppedTimerOn = "both",
+        droppedPulseOn = "both",
         -- Quick Totems (3.0.9.14, ShamanPowerQuickTotems.lua): up to two small buttons at each element button's corners,
         -- each dropping a totem picked in its right-click menu on Totem Bar > Bar (quickTotemPicks: { earth = { idx, idx } })
         quickTotems = false,

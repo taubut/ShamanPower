@@ -125,12 +125,13 @@ do
 
 	-- (3.0.9.20, the owner: "why would this be appearance? all other totem bar layout options are here in totem bar >
 	-- style") the totem bar's Layout (Horizontal, Vertical, Vertical Left, Square (2 x 2)) sits on Totem Bar > Style,
-	-- right under the style picker; links to its old spots land there
+	-- right under the style picker; links to its old spots land there. (3.0.9.21, the owner: "move that layout UNDER
+	-- the 3 options for showing things") 0.17: after the second bar's picks (0.11 to 0.16), never between them
 	local mode = SP.options.args.settings.args.settings_totemMode
 	if a.layout and mode then
 		SP.MoveSettingsOptions({ "fluffy", "totembar_appearance" }, { "settings", "settings_totemMode" }, { "layout" })
 		local lay = mode.args.layout
-		lay.order, lay.name, lay.width = 0.15, "Layout", "full"
+		lay.order, lay.name, lay.width = 0.17, "Layout", "full"
 		SP.SettingsPathAliases["fluffy/layout_section/layout"] = { "settings", "settings_totemMode", "layout" }
 	end
 	a.tb_size_desc = desc("Choose the bar's overall size and the space between buttons.")

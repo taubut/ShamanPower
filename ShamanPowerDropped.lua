@@ -69,6 +69,20 @@ function SP:DroppedAlertsOn()
 	return "both"
 end
 
+-- Show Duration Bars On / Show Timer Text On / Show Pulse On (the owner's ask, 11-29: one bar can leave
+-- them out): the same three picks as Show Alerts On, for the same second bar styles. Both bars already
+-- draw the same things from the same settings; each painter just skips its part when the pick leaves it
+-- out. "pulse" is the pulse bar, its time and the pulse flash. Anything else: "both", drawn as always.
+local SHOW_ON = { duration = "droppedDurationOn", timer = "droppedTimerOn", pulse = "droppedPulseOn" }
+function SP:DroppedShowsOn(what)
+	if not (self:DroppedSecondBar() and self:SecondBarShowsAlerts()) then return "both" end
+	local v = self.opt[SHOW_ON[what]]
+	if v == "dropped" or v == "bar" then return v end
+	return "both"
+end
+function SP:DroppedTotemsShow(what) return self:DroppedShowsOn(what) ~= "bar" end
+function SP:SecondBarShows(what) return self:DroppedShowsOn(what) ~= "dropped" end
+
 -- ShamanPowerCues.lua: the frame an element's expiring look plays on while this style is on
 function SP:DroppedHost(element)
 	if not self:DroppedActive() then return nil end
@@ -327,7 +341,7 @@ local function PaintDuration(p, start, duration, now)
 	local pct = remaining / duration
 	if pct <= 0 or pct > 1 then HideDuration(p) return end
 	local pos, size = o.durationBarPosition or "bottom", o.durationBarHeight or 3
-	if pos == "none" then
+	if pos == "none" or not SP:DroppedTotemsShow("duration") then   -- (Show Duration Bars On)
 		b.bg:Hide(); b.bar:Hide()
 	else
 		PlaceDuration(p)
@@ -338,7 +352,7 @@ local function PaintDuration(p, start, duration, now)
 		end
 		if not b.bg:IsShown() then b.bg:Show(); b.bar:Show() end
 	end
-	local key = TEXT_OF[o.durationTextLocation or "none"]
+	local key = SP:DroppedTotemsShow("timer") and TEXT_OF[o.durationTextLocation or "none"] or nil   -- (Show Timer Text On)
 	local loc = o.durationTextLocation or "none"
 	if key ~= p.spTextKey or loc ~= p.spTextLoc then
 		for _, k in ipairs(TEXTS) do b[k]:Hide() end
@@ -428,7 +442,7 @@ local function Pass()
 			end
 			PaintDuration(p, start, duration, now)
 			local data, pstart = SP:GetActivePulsingTotem(e)
-			if data and pstart and not isSecret(pstart) and SP.opt.pulseBarPosition ~= "none" then
+			if data and pstart and not isSecret(pstart) and SP.opt.pulseBarPosition ~= "none" and SP:DroppedTotemsShow("pulse") then   -- (Show Pulse On)
 				local pulse = p.pulse
 				local barOff
 				barOff, pulse._noFlash = SP:PulsePartsOff(data)

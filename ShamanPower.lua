@@ -3819,6 +3819,13 @@ function ShamanPower:UpdatePulseGlow(element, totemData, startTime)
 		return
 	end
 
+	-- (3.0.9.21) as the second bar beside Dropped Totems: Show Pulse On can leave it out (bar, time and flash)
+	if self.SecondBarShows and not self:SecondBarShows("pulse") then
+		self:PulseVisualStop(glow)
+		if activeOverlay then self:PulseVisualStop(activeOverlay) end
+		return
+	end
+
 	if totemData and startTime then
 		-- One of the two shows the pulse (the active-totem overlay when it is up,
 		-- otherwise the button); the other is kept off. The engine animates the
@@ -4512,6 +4519,11 @@ function ShamanPower:UpdateTotemProgressBars()
 	local textSize = self.opt.durationTextSize or 8
 	local barDisabled = (barPosition == "none")
 	local isVertical = (barPosition == "left" or barPosition == "right" or barPosition == "top_vert" or barPosition == "bottom_vert")
+	-- (3.0.9.21) as the second bar beside Dropped Totems: Show Duration Bars On / Show Timer Text On can leave them out
+	if self.SecondBarShows then
+		if not self:SecondBarShows("duration") then barDisabled = true end
+		if not self:SecondBarShows("timer") then textLocation = "none" end
+	end
 
 	-- Compact style draws duration itself: keep the icon-style bars hidden
 	if self:CompactActive() then

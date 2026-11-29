@@ -14,7 +14,7 @@ ns.PATCH_NOTES = {
 		headline = "A second totem bar with Dropped Totems, Riptide on the Cooldown Bar and a macro fix",
 		new = {
 			{ h = "Second Totem Bar", icon = "Interface\\Icons\\Spell_Nature_StrengthOfEarthTotem02",
-			  b = "With Dropped Totems, Enable a Second Totem Bar shows another totem bar style too. Show Alerts On picks where the alerts play.",
+			  b = "With Dropped Totems, Enable a Second Totem Bar shows another totem bar style too. Show Alerts On, Show Duration Bars On, Show Timer Text On and Show Pulse On pick which bar shows each.",
 			  path = "Settings > Bars > Totem Bar > Style", open = { "settings", "settings_totemMode" },
 			  card = true, s = "Dropped Totems plus a second totem bar." },
 			{ h = "Riptide on the Cooldown Bar", icon = 252995, client = "forever",
@@ -29,7 +29,7 @@ ns.PATCH_NOTES = {
 		fixes = {
 			"Macros: with WoW's Macros window open, a macro you were editing could be saved onto another one or lost. ShamanPower waits until you close the window now.",
 		},
-		thanks = "Thanks to bronka for the report.",
+		thanks = "Thanks to Vaelosh for the second totem bar idea and bronka for the report.",
 	},
 	{
 		v = "3.0.9.20",

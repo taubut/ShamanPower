@@ -896,6 +896,9 @@ end
 function SP:UpdateRowsCarry()
 	if not (applied and carrying) then return end
 	local now = GetTime()
+	-- (3.0.9.21) as the second bar beside Dropped Totems: Show Duration Bars On / Show Timer Text On can leave them out
+	local barOn = not self.SecondBarShows or self:SecondBarShows("duration")
+	local timeOn = not self.SecondBarShows or self:SecondBarShows("timer")
 	for element = 1, 4 do
 		local r = rows[element]
 		local c = r and r.shown and r.carry
@@ -922,10 +925,10 @@ function SP:UpdateRowsCarry()
 			if b then
 				local remaining = start + duration - now
 				local length = math.max(1, c.size * math.min(1, remaining / duration))
-				local showBar = c.position ~= "none"
+				local showBar = barOn and c.position ~= "none"
 				c.bar:SetSize(c.vertical and c.thickness or length, c.vertical and length or c.thickness)
 				c.bg:SetShown(showBar); c.bar:SetShown(showBar)
-				local secs = c.location ~= "none" and math.floor(remaining) or nil
+				local secs = timeOn and c.location ~= "none" and math.floor(remaining) or nil
 				if secs ~= c.secs then
 					c.secs = secs
 					if secs then c.text:SetText(SP.FormatDuration(secs)); c.text:Show() else c.text:Hide() end
