@@ -16,6 +16,7 @@
 -- [show]
 --   runOutOnly     boolean                                   cdbarRunOutOnly (false)                   all
 --   runOutReady    "hide" | "keep"                           cdbarRunOutReady ("hide")                 cooldowns
+--   runOutWhole    boolean (up for the whole cooldown)       cdbarRunOutWhole (false)                  cooldowns but 2
 --   runOutSecs     seconds                                   cdbarRunOutSecs (60)                      1, 7
 --   almostSecs     seconds (0 allowed)                       cdbarAlmostSecs (5)                       cooldowns
 -- [look]  (theme-able looks)
@@ -69,12 +70,14 @@ local SHIELD, IMBUE = 1, 7
 local ALL = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true }
 local CDS = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true }
 local SI = { [SHIELD] = true, [IMBUE] = true }
+-- (While on Cooldown: not Totemic Recall, 2, which comes up by the totems you have down)
+local CDS_WHOLE = { [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true }
 local CDS_IMBUE = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true }
 local EARTH = 12   -- Earth Shield's own slot (see the top)
 local SI_ES = { [SHIELD] = true, [IMBUE] = true, [EARTH] = true }
 
 local GROUPS = {
-	show    = { "runOutOnly", "runOutReady", "runOutSecs", "almostSecs" },
+	show    = { "runOutOnly", "runOutReady", "runOutWhole", "runOutSecs", "almostSecs" },
 	look    = { "buttonStyle", "sweep", "sweepDirection", "progressBar", "progressColor", "timeOnIcon", "ankhCount" },
 	charges = { "chargeCount", "colorCount", "chargeSpot", "chargeBar" },
 	effects = { "cueReady", "cueReadyStyle", "cueAlmost", "cueAlmostStyle", "cueGone", "cueGoneStyle", "cueMark", "cueMarkStays",
@@ -87,7 +90,7 @@ local GROUP_ORDER = { "show", "look", "charges", "effects", "flyout", "clicks", 
 
 -- which items a name means something on
 local APPLIES = {
-	runOutOnly = ALL, runOutReady = CDS, runOutSecs = SI_ES, almostSecs = CDS,
+	runOutOnly = ALL, runOutReady = CDS, runOutWhole = CDS_WHOLE, runOutSecs = SI_ES, almostSecs = CDS,
 	buttonStyle = SI, sweep = ALL, sweepDirection = ALL, progressBar = ALL, progressColor = ALL,
 	timeOnIcon = CDS_IMBUE, ankhCount = { [3] = true },
 	chargeCount = { [SHIELD] = true }, colorCount = { [SHIELD] = true }, chargeBar = { [SHIELD] = true },
@@ -118,6 +121,7 @@ local function truthy(v) return v and true or false end
 local FALLBACK = {
 	runOutOnly  = function(o) return truthy(o.cdbarRunOutOnly) end,
 	runOutReady = function(o) return (o.cdbarRunOutReady == "keep") and "keep" or "hide" end,
+	runOutWhole = function(o) return truthy(o.cdbarRunOutWhole) end,
 	runOutSecs  = function(o) return o.cdbarRunOutSecs or 60 end,
 	almostSecs  = function(o) local s = o.cdbarAlmostSecs if s == nil then s = 5 end return s end,
 	buttonStyle = function(o)

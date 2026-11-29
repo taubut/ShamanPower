@@ -677,24 +677,38 @@ local function MenuItems(item)
 			.. (t == SHIELD and " A shield also counts as running out on its last charge." or ""))
 		r[#r].words = "the seconds that count as running out"
 	else
-		r[#r + 1] = Choice("Show", { { "always", "Always", nil, { kind = "sweep", frac = 0.7, text = "2m" } },
+		local shows = { { "always", "Always", nil, { kind = "sweep", frac = 0.7, text = "2m" } },
 			{ "hide", "When Almost Ready, Then Hide Once Ready", nil, { kind = "sweep", frac = 0.1, text = "3" } },
-			{ "keep", "When Almost Ready, Keep Until Used", nil, PIC.plain } }, function()
+			{ "keep", "When Almost Ready, Keep Until Used", nil, PIC.plain } }
+		local showTip = "Out of sight until its last seconds (Almost Ready At). Then Hide Again: gone again once it is ready."
+			.. " Until Used: up until you use it."
+		-- (not Totemic Recall: it comes up by the totems you have down)
+		local wholeToo = t ~= RECALL
+		if wholeToo then
+			table.insert(shows, 2, { "whole", "While on Cooldown, Then Hide Once Ready", nil, { kind = "sweep", frac = 0.6, text = "45" } })
+			showTip = "While on Cooldown: out of sight while it is ready, up from the moment you use it until it is ready again;"
+				.. " its Cooldown Ready effect (Effects) plays before it goes. When Almost Ready: " .. showTip
+		end
+		r[#r + 1] = Choice("Show", shows, function()
 			local on, own1 = Get(t, "runOutOnly")
 			if not on then return "always", own1 end
+			if wholeToo then
+				local whole, own3 = Get(t, "runOutWhole")
+				if whole then return "whole", own1 or own3 end
+			end
 			local ready, own2 = Get(t, "runOutReady")
 			return (ready == "keep") and "keep" or "hide", own1 or own2
 		end, function(v)
 			if v == "always" then
 				Data.Set(t, "runOutOnly", false)
 			else
-				Data.Set(t, "runOutReady", v)
+				Data.Set(t, "runOutWhole", v == "whole")
+				Data.Set(t, "runOutReady", (v == "keep") and "keep" or "hide")
 				Data.Set(t, "runOutOnly", true)
 			end
 			MenuRow():Changed(true)
 			return true
-		end, "Out of sight until its last seconds (Almost Ready At). Then Hide Again: gone again once it is ready."
-			.. " Until Used: up until you use it.")
+		end, showTip)
 		r[#r].words = "when the button is on the bar"
 		r[#r + 1] = Slider("Almost Ready (Seconds Left)", 0, 30, 1, function()
 			local s = Get(t, "almostSecs")
@@ -905,7 +919,7 @@ end
 -- Color Shield Charges by Count). Earth Shield (TBC Anniversary) shares the Running Out settings today but is not on
 -- this page: it keeps the values it has (as its own).
 -- ---------------------------------------------------------------------------
-local RESET_SHARED = { "cdbarRunOutOnly", "cdbarRunOutReady", "cdbarRunOutSecs", "cdbarAlmostSecs", "cdbarOwnStyle",
+local RESET_SHARED = { "cdbarRunOutOnly", "cdbarRunOutReady", "cdbarRunOutWhole", "cdbarRunOutKeepSpots", "cdbarRunOutSecs", "cdbarAlmostSecs", "cdbarOwnStyle",
 	"cdbarStyle", "cdbarShowColorSweep", "cdbarSweepStyle", "cdbarShowProgressBars", "cdbarShowCDText", "showAnkhCount",
 	"cdbarShowShieldCount", "cdbarShieldChargeBar", "cdbarCueReady", "cdbarCueReadyStyle", "cdbarCueAlmost",
 	"cdbarCueAlmostStyle", "cdbarCueShield", "cdbarCueShieldStyle", "cdbarCueShieldMark", "cdbarCueImbue",

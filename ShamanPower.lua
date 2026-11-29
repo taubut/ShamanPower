@@ -12072,12 +12072,14 @@ function ShamanPower:UpdateCooldownBarLayout()
 	-- Items Only When Running Out has out of sight (btn._roHidden, ShamanPowerCues.lua) takes
 	-- no space: the bar lays out and centers what is in sight, and parks those past its end in
 	-- their order, so one that comes into sight in a fight (where nothing can move) has a spot
-	-- there; the fight's end lays the bar out again (3.0.9, a user's ask: a gap mid-bar)
+	-- there; the fight's end lays the bar out again (3.0.9, a user's ask: a gap mid-bar).
+	-- Hidden Icons Keep Their Place: every item holds its own spot, in sight or not
+	local keepSpots = self.opt.cdbarRunOutKeepSpots
 	local visibleButtons, parkedButtons = {}, {}
 	for _, btn in ipairs(self.cooldownButtons) do
 		local isPoppedOut = self:IsCooldownPoppedOut(btn.cooldownType)
 		if not btn.isHiddenInOptions and not isPoppedOut then
-			table.insert(btn._roHidden and parkedButtons or visibleButtons, btn)
+			table.insert((btn._roHidden and not keepSpots) and parkedButtons or visibleButtons, btn)
 		end
 	end
 	local numButtons = #visibleButtons
@@ -12093,6 +12095,16 @@ function ShamanPower:UpdateCooldownBarLayout()
 			if btn.progressBar and btn.progressBar:IsShown() then
 				anyBarVisible = true
 				break
+			end
+		end
+		-- Hidden Icons Keep Their Place: the room stays while any item can show a bar, so
+		-- the spots don't move as bars come and go
+		if keepSpots and not anyBarVisible and self.opt.cdbarShowProgressBars ~= false then
+			for _, btn in ipairs(visibleButtons) do
+				if self:CdItemOpt(btn.cooldownType, "progressBar") then
+					anyBarVisible = true
+					break
+				end
 			end
 		end
 		showBars = anyBarVisible
