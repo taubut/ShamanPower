@@ -571,9 +571,49 @@ end
 -- Toggle Addon Nameplate Visibility
 -- ============================================================================
 
+-- (3.0.9.22) WoW: Forever with WoW's own nameplates: the plate under a totem's icon goes to opacity 0 instead of
+-- Hide / Show. Hiding or showing WoW's frame from here runs Blizzard's own OnHide / OnShow as ShamanPower's code,
+-- and what they keep on that frame is then "tainted by ShamanPower"; WoW reuses the frame for later nameplates,
+-- where its health colour update errored (a support code 12-02: CompactUnitFrame.lua:698 2359 times in a flight,
+-- TargetUnit() and FocusUnit() blocked). Opacity runs none of Blizzard's code. Blizzard sets the frame's opacity
+-- again in CompactUnitFrame_UpdateCenterStatusIcon (its range fade, also on every new unit), so it goes back to 0
+-- right after that while the plate still carries one of our icons (hooksecurefunc: Blizzard's call stays its own).
+local fadedPlates = {}   -- WoW's UnitFrame -> the nameplate holding it, while we keep it at opacity 0
+local fadeHooked = false
+
+local function FadeOnly(frame)
+    return SPCompat.FOREVER and SP.detectedNameplateAddon == "Blizzard" and type(frame.SetAlpha) == "function"
+end
+
+local function HookFade()
+    if fadeHooked or type(CompactUnitFrame_UpdateCenterStatusIcon) ~= "function" then return end
+    fadeHooked = true
+    hooksecurefunc("CompactUnitFrame_UpdateCenterStatusIcon", function(frame)
+        local nameplate = fadedPlates[frame]
+        if nameplate and nameplate.UnitFrame == frame and SP.activeTotemPlates[frame.unit] == nameplate then
+            frame:SetAlpha(0)
+        end
+    end)
+end
+
 function SP:ToggleNameplateAddon(nameplate, show)
     local frame = self:GetNameplateAddonFrame(nameplate)
     if not frame then return end
+
+    if FadeOnly(frame) then
+        if show then
+            -- only a plate we faded goes back (WoW's own frame is never touched otherwise)
+            if fadedPlates[frame] then
+                fadedPlates[frame] = nil
+                frame:SetAlpha(1)
+            end
+        else
+            HookFade()
+            fadedPlates[frame] = nameplate
+            frame:SetAlpha(0)
+        end
+        return
+    end
 
     if show then
         if frame.UpdateAllElements then
@@ -1198,6 +1238,31 @@ function SP:TurnOnFriendlyNameplates()
     for _, name in ipairs(NAMEPLATE_NEEDS.friendly) do
         if ReadNameplateCVar(name) ~= nil then pcall(set, name, "1") end
     end
+    return true
+end
+
+-- (3.0.9.22, Lixins on Discord 11-27: other players' pets got health-bar nameplates once Totem Plates was on) WoW:
+-- Forever counts totems as minions, so the Minions option friendly totem plates need also brings up the pets and
+-- guardians. The game keeps an option for each under it (in the client, 12-04; its Options page shows only Minions):
+-- pets and guardians off, totems on. They are WoW's options, not a profile's: read from WoW each time, set only on a
+-- click, out of combat (as Turn On Friendly Nameplates).
+local MINION_PARTS = { pets = "nameplateShowFriendlyPlayerPets", guardians = "nameplateShowFriendlyPlayerGuardians",
+    totems = "nameplateShowFriendlyPlayerTotems" }
+function SP:TotemPlatesOnlyTotemsAvailable()
+    return ReadNameplateCVar(MINION_PARTS.pets) ~= nil and ReadNameplateCVar(MINION_PARTS.guardians) ~= nil
+        and ReadNameplateCVar(MINION_PARTS.totems) ~= nil
+end
+function SP:TotemPlatesOnlyTotems()
+    return ReadNameplateCVar(MINION_PARTS.pets) == "0" and ReadNameplateCVar(MINION_PARTS.guardians) == "0"
+end
+-- false: not now (a fight) or not on this client
+function SP:SetTotemPlatesOnlyTotems(on)
+    if InCombatLockdown() or not self:TotemPlatesOnlyTotemsAvailable() then return false end
+    local set = SetCVar or (C_CVar and C_CVar.SetCVar)
+    if not set then return false end
+    pcall(set, MINION_PARTS.pets, on and "0" or "1")
+    pcall(set, MINION_PARTS.guardians, on and "0" or "1")
+    if on then pcall(set, MINION_PARTS.totems, "1") end
     return true
 end
 

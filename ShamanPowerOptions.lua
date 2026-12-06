@@ -642,6 +642,7 @@ end
 local function BindingWord(action)
 	local key = GetBindingKey and GetBindingKey(action)
 	if type(key) ~= "string" or key == "" then return nil end
+	if key:find("META-", 1, true) then return (key:gsub("META%-", "SUPER-")) end   -- (3.0.9.22, the owner: SUPER)
 	return (GetBindingText and GetBindingText(key)) or key
 end
 local function TotemPlatesNameplateNote()
@@ -1780,6 +1781,19 @@ ShamanPower.options = {
 								local o = ShamanPower.opt
 								if type(o.townModules) ~= "table" then o.townModules = {} end
 								if v then o.townModules.pb = nil else o.townModules.pb = false end
+								ShamanPower:TownRefresh(true)
+							end,
+						},
+						-- (3.0.9.22) the Mana Bar (ShamanPowerManaBar.lua) followed the rule from the start but had no line to turn it off
+						townMod_mb = {
+							order = 4.9, type = "toggle", name = "Mana Bar", width = 1.0,
+							hidden = function() return not ShamanPower.UpdateManaBar end,   -- (a shaman's: its file loads only for one)
+							disabled = function() return ShamanPower.opt.hideInTown ~= true end,
+							get = function() local m = ShamanPower.opt.townModules; return not (type(m) == "table" and m.mb == false) end,
+							set = function(_, v)
+								local o = ShamanPower.opt
+								if type(o.townModules) ~= "table" then o.townModules = {} end
+								if v then o.townModules.mb = nil else o.townModules.mb = false end
 								ShamanPower:TownRefresh(true)
 							end,
 						},
@@ -9874,6 +9888,25 @@ ShamanPower.options = {
 								ShamanPower.opt.totemPlates.showFriendly = val
 							end
 						},
+						-- (3.0.9.22, Lixins on Discord 11-27; WoW: Forever) WoW's own pet and guardian nameplates off, totems'
+						-- on (ShamanPower_TotemPlates.lua SetTotemPlatesOnlyTotems): read from WoW, never saved in a profile
+						totemplates_only_totems = {
+							order = 3.1,
+							name = "Hide Minion Nameplates",   -- (the owner 12-05: "since thats what wow calls it")
+							desc = "WoW: Forever counts totems as minions, so WoW's Minions nameplate option that friendly totem plates need also shows other players' pets and guardians. This turns WoW's own nameplates for pets and guardians off and keeps totems' on. It's WoW's option, so it stays until you turn this off. Only out of combat.",
+							type = "toggle",
+							width = "full",
+							hidden = function()
+								return not (SPCompat.FOREVER and ShamanPower.TotemPlatesOnlyTotemsAvailable and ShamanPower:TotemPlatesOnlyTotemsAvailable())
+							end,
+							disabled = function() return InCombatLockdown() end,
+							get = function() return ShamanPower:TotemPlatesOnlyTotems() end,
+							set = function(_, val)
+								if not ShamanPower:SetTotemPlatesOnlyTotems(val) then
+									print("|cff0070ddShamanPower|r: |cffE64A4ACan't change WoW's nameplate options during a fight.|r Click it again once the fight is over.")
+								end
+							end
+						},
 						-- 3.0.9.1 (A54): the Totems row (ShamanPower_Config TrackerIcons.lua draws it), Look and Where
 						totemplates_totems_header = { order = 3.4, type = "header", name = "Totems" },
 						totemplates_totems_desc = { order = 3.41, type = "description", width = "full",
@@ -12306,6 +12339,34 @@ do
 	group("flyout_appearance", "Flyouts", 1.3)
 	group("appearance_resets", "Shared Resets", 1.4)
 	move("layout_section", "totembar_appearance", { "layout", "activeOverlayDirection" })
+	-- (3.0.9.22, mockup A122; Turtle on Discord 11-29, the owner 12-04) Call Bars, WoW: Forever: a bar for each Call
+	-- ticked, the totem bar being the first (ShamanPowerCallBars.lua). Placeholder names until the owner picks.
+	-- (the owner 12-05: "ITS OWN SECTION ABOVE TOTEM ROWS") its own section on Totem Bar > Style, right above Totem
+	-- Rows (4.79)
+	if SPCompat.FOREVER and isShaman then
+		local ta = {}
+		SP.options.args.settings.args.settings_totemMode.args.callBarsOptions = {
+			order = 4.78, type = "group", inline = true, name = "Show Extra Totem Bars", args = ta,   -- (the owner's name, 12-06)
+		}
+		-- (the owner 12-05: "show call of elements bar" "show call of ancestors bar" and "show call of spirits bar" as 3
+		-- separate toggles ... leaving elements on by default so they always have the main bar showing") a switch per Call
+		local NAMES = { "Show Call of Elements Bar", "Show Call of Ancestors Bar", "Show Call of Spirits Bar" }
+		local DESCS = {
+			"The totem bar on Call of the Elements. Turn it off with another Call on and the totem bar goes on that Call.",
+			"Call of the Ancestors' own bar: its four totems (set on Totem Bar > Bar) and its own Drop All. Move it in"
+				.. " Unlock UI. No bar until you learn the Call. For the Normal and TotemTimers styles.",
+			"Call of the Spirits' own bar: its four totems (set on Totem Bar > Bar) and its own Drop All. Move it in"
+				.. " Unlock UI. No bar until you learn the Call. For the Normal and TotemTimers styles.",
+		}
+		for page = 1, 3 do
+			ta["call_bars_" .. page] = {
+				order = page, type = "toggle", width = "full", name = NAMES[page], desc = DESCS[page],
+				disabled = function() return InCombatLockdown() end,
+				get = function() return SP.CallBarTicked and SP:CallBarTicked(page) or false end,
+				set = function(_, v) SP:SetCallBarTicked(page, v) end,
+			}
+		end
+	end
 	move("scale_section", "totembar_appearance", { "buffscale" })
 	move("opacity_section", "totembar_appearance", { "totemBarOpacity", "totemBarFullOpacityWhenActive", "totemBarFadeNoTotem", "totemBarFadeNoTotemOpacity" })
 	move("padding_section", "totembar_appearance", { "totemBarPadding" })
@@ -13288,16 +13349,23 @@ do
 		if v == nil then return fallback end
 		return v
 	end
-	-- Move only while the debuffs show in a spot you place, Move Purge only while Purge shows on the screen
-	local function DebuffsInSpot() return Page("showOn", "spot") == "spot" end
+	-- Move only while a debuff shows in the spot you place (its own Position, in its right-click menu:
+	-- 3.0.9.22), Move Purge only while Purge shows on the screen
+	local PLATE_DEBUFFS = { "fs", "frs", "ss" }
+	local function DebuffsAt(where)
+		for _, key in ipairs(PLATE_DEBUFFS) do
+			if (Call("TT_Get", key, "showOn") or "screen") == where then return true end
+		end
+		return false
+	end
+	local function DebuffsInSpot() return DebuffsAt("screen") end
 	local function PurgeOnScreen() return (Call("TT_Get", "purge", "showOn") or "screen") == "screen" end
-	-- your debuffs can show on a nameplate: your target's (Show Your Debuffs), or every enemy's
+	-- your debuffs can show on a nameplate: your target's (a debuff's Position), or every enemy's
 	-- (a debuff's Every Nameplate, or a rule that turns Every Nameplate on). The Nameplates
 	-- section shows only then: its rows place those icons and hide WoW's own (Purge on a
 	-- nameplate always sits right of the health bar, and WoW shows no icon of its own for it)
-	local PLATE_DEBUFFS = { "fs", "frs", "ss" }
 	local function PlatesUsed()
-		if Page("showOn", "spot") == "plate" then return true end
+		if DebuffsAt("plate") then return true end
 		for _, key in ipairs(PLATE_DEBUFFS) do
 			if Call("TT_Get", key, "everyPlate") then return true end
 		end
@@ -13356,16 +13424,7 @@ do
 			name = "Turn one of these on or off by itself in a place or against a boss: in a raid, a dungeon,"
 				.. " Battlegrounds, Arenas or the open world, fighting any boss, one boss, anyone or a target you name." },
 		positionHeader = { type = "header", name = "Position" },
-		showOn = { type = "select", name = "Where Your Debuffs Show", width = 1.4, hidden = NotLoaded,
-			desc = "Where Flame Shock, Frost Shock and Stormstrike show while they are on your target: a spot you place"
-				.. " on your screen (Move Your Debuffs), on your target's nameplate, or under the target frame. Purge"
-				.. " has its own Position in its right-click menu. While your debuffs show on nameplates (this choice,"
-				.. " or a spell's Show On Every Enemy's Nameplate), a Nameplates section below has Spot On The"
-				.. " Nameplate, Up / Down, Left / Right and Hide WoW's Own Icons.",
-			values = { spot = "Anywhere on Screen", plate = "On your target's nameplate", frame = "Under the target frame" },
-			sorting = { "spot", "plate", "frame" },
-			get = function() return Page("showOn", "spot") end,
-			set = function(_, v) Call("TT_SetPage", "showOn", v) end },
+		-- (3.0.9.22: Where Your Debuffs Show is each debuff's own Position now, in its right-click menu)
 		arrange = { type = "select", name = "Arrange As", width = 1.0, hidden = NotLoaded,
 			desc = "Your debuffs side by side in a row, or one above the other in a column.",
 			values = { row = "Row", column = "Column" }, sorting = { "row", "column" },
@@ -13447,7 +13506,7 @@ do
 		{ header = "iconsHeader", name = "Spells", keys = { "ttIcons" } },
 		{ header = "rulesHeader", name = "Rules", keys = { "ttRules" } },
 		{ keys = { "enabled" } },   -- under the pictures (every icon page, 2026-10-17)
-		{ header = "positionHeader", name = "Position", keys = { "move", "movePurge", "showOn", "arrange", "spacing", "reset" },
+		{ header = "positionHeader", name = "Position", keys = { "move", "movePurge", "arrange", "spacing", "reset" },
 			names = { move = "Move the Debuffs", movePurge = "Move the Purge Reminder", arrange = "Layout", reset = "Reset Target Tracker Positions" } },
 		{ header = "platesHeader", name = "Nameplates", keys = { "plateSpot", "hideGame", "plateY", "plateX" } },
 	})
@@ -13551,6 +13610,15 @@ do
 				SP:ApplyClickThrough()
 			end,
 		},
+		-- (3.0.9.22, splash on Discord 11-29) a clickable icon lights up under the mouse, as the totem bar's buttons do
+		cdbar_mouseover_highlight = {
+			type = "toggle", width = "full",
+			name = "Highlight On Mouseover",
+			desc = "An icon you can click lights up while your mouse is on it, the same faint white the totem bar's buttons"
+				.. " show. Reincarnation can't be cast with a click, so it never lights up.",
+			get = function() return SP.opt.cdbarMouseoverHighlight == true end,
+			set = function(_, v) SP.opt.cdbarMouseoverHighlight = v and true or nil; SP:ApplyCdbarHighlight() end,
+		},
 	}
 	local function take(src, keys) for _, k in ipairs(keys) do if src[k] then args[k] = src[k] end end end
 	take(app, { "cdbarLayout", "icon_shape", "icon_dark", "cooldownBarScale", "cooldownBarOpacity", "cooldownBarPadding",
@@ -13604,7 +13672,7 @@ do
 		{ keys = { "show_cooldown_bar" } },   -- under the pictures (every icon page, 2026-10-17)
 		{ header = "bar_header", name = "Bar", keys = { "cdbarLayout", "icon_shape", "icon_dark", "cooldownBarScale", "cooldownBarOpacity",
 			"cooldownBarPadding", "hide_cooldown_bar_frame", "cooldownBarFullOpacityWhenActive", "frame_edge", "icon_borders_square" } },
-		{ header = "clicks_header", name = "Clicks", keys = { "cdbar_click_through" } },
+		{ header = "clicks_header", name = "Clicks", keys = { "cdbar_click_through", "cdbar_mouseover_highlight" } },
 		{ header = "progress_header", name = "Progress Bars and Time", keys = { "cdbar_show_progress_bars", "cdbar_progress_position", "cdbar_progress_height",
 			"cdbar_gradient_direction", "cdbar_duration_text", "cdbar_duration_text_size", "cdbar_countdown_colors", "cdbar_timer_colors", "cdbar_numbers_note", "cdbar_numbers_button" },
 			names = { cdbar_duration_text = "Time Text Position", cdbar_duration_text_size = "Time Text Size" } },

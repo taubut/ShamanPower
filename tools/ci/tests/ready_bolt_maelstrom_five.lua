@@ -68,6 +68,31 @@ pass()
 check("off again: the game part gone", f.spBolt == nil)
 check("off again: its own glow back", f.glowShown == true)
 
+-- (3.0.9.22) Only Show At 5 Maelstrom Stacks: the icon itself only at 5 (its copy on the game's 5-stack bar)
+check("Hide Until 5: off to start", SP:ReadyReminderIconOpt("lightningbolt", "mwHide") ~= true and f.icon:IsShown())
+check("Hide Until 5: in the When Ready menu", wr and wr.sub and sub(wr.sub(), "Only Show At 5 Maelstrom Stacks") ~= nil)
+SP:ReadyReminderSetIconOpt("lightningbolt", "mwHide", true)
+pass()
+local H = f.spBolt
+check("Hide Until 5: its own icon steps aside", not f.icon:IsShown() and not f.border:IsShown())
+check("Hide Until 5: the game's part is built", H ~= nil and H.bar ~= nil and H.hides == true)
+if H and H.bar then
+	check("Hide Until 5: the copy is always drawn (its Effect apart)", H.holder:GetAlpha() == 1)
+	__sim.auraApplications(4)
+	check("Hide Until 5: 4 stacks, nothing", not H.bar:IsShown())
+	__sim.auraApplications(5)
+	check("Hide Until 5: 5 stacks, the icon", H.bar:IsShown())
+	__sim.auraApplications(0)
+	SP:ReadyReminderSetIconOpt("lightningbolt", "readyEffect", "none")
+	pass()
+	check("Hide Until 5 with Effect None: the icon still drawn", f.spBolt and f.spBolt.holder:GetAlpha() == 1)
+	SP:ReadyReminderSetIconOpt("lightningbolt", "readyEffect", "glow")
+	pass()
+end
+SP:ReadyReminderSetIconOpt("lightningbolt", "mwHide", nil)
+pass()
+check("Hide Until 5 off: its icon back", f.icon:IsShown() and f.spBolt == nil)
+
 SPCompat.KnowsSpellID = keepKnown
 SP:ReadyReminderResetIcon("lightningbolt")
 SP:ReadyReminderSetSpell("lightningbolt", false)

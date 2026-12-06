@@ -478,6 +478,16 @@ local function AppearanceRows(key, entry)
 		local tl = OnOffRow(key, "Time Left", "procTime", nil, { kind = "number", text = "12" })
 		tl.tip = "The seconds Clearcasting has left, in the middle of the icon. In a fight on WoW: Forever the game counts them."
 		t[#t + 1] = tl
+		-- (3.0.9.22, uran0 on Discord 12-02: "I would like a timer bar") its time left as a bar (off to start), the
+		-- same Progress Bar a spell has While On Cooldown
+		local pb = ChoiceRow(key, "Progress Bar", "barStyle", Pic.With(BAR_CHOICES, { none = Pic.PLAIN,
+			below = { kind = "bar", frac = 0.6, color = Pic.Color(key, "barColor", 0.3, 0.8, 1.0) }, above = Pic.NONE }), "none")
+		pb.tip = "The time Clearcasting has left, as a bar draining below or above the icon. In a fight on WoW: Forever the game drains it."
+		t[#t + 1] = pb
+		if (Opt(key, "barStyle") or "none") ~= "none" then
+			t[#t + 1] = SliderRow(key, "Bar Height", "barHeight", 2, 12, 1, 4)
+			t[#t + 1] = ColorRow(key, entry, "Bar Color", "barColor", 0.3, 0.8, 1.0, Pic.BAR)
+		end
 	end
 	-- the glow's look (its moment is under When Ready): shape, color, thickness; an icon that
 	-- never picked a shape shows Appearance > Themes' Glow Shape
@@ -541,6 +551,10 @@ local function ReadyRows(key, entry, groupName)
 		local mw = OnOffRow(key, "Only At 5 Maelstrom Stacks", "mwFive", nil, Pic.Glow(key))
 		mw.tip = "The Effect plays only while Maelstrom Weapon is at 5 stacks, when Lightning Bolt is instant and free. In fights too: the game shows it."
 		t[#t + 1] = mw
+		-- (3.0.9.22) the icon itself only then (the owner's name, 12-06)
+		local mh = OnOffRow(key, "Only Show At 5 Maelstrom Stacks", "mwHide", nil, Pic.PLAIN)
+		mh.tip = "The icon shows only while Maelstrom Weapon is at 5 stacks, when Lightning Bolt is instant and free. In fights too: the game shows it."
+		t[#t + 1] = mh
 	end
 	t[#t + 1] = { separator = true }
 	t[#t + 1] = CopyGroupRow(key, groupName or "When Ready", READY_KEYS)
@@ -872,7 +886,10 @@ end
 -- up (the talent, the set bonus or the spell itself missing), a plain line says why first.
 local BUFF_LOOK_CHOICES = { { "off", "Off" }, { "corner", "In the Corner" }, { "own", "Separate Icon" },
 	{ "edge", "Border Around Icon" }, { "swap", "Replace Spell Icon" } }
-local BUFF_LOOK_SHORT = { off = "Off", corner = "Corner", own = "Own Icon", edge = "Edge", swap = "Replaces" }
+local BUFF_LOOK_SHORT = { off = "Off", corner = "Corner", own = "Own Icon", edge = "Edge", swap = "Replaces", wings = "Wings" }
+-- (3.0.9.22, Lixins on Discord 11-29) a buff that can show as Maelstrom Weapon's wings, whole (Improved Stormstrike)
+local BUFF_WINGS = { "wings", "Wings" }
+local function OwnLike(look) return look == "own" or look == "wings" end
 local BUFF_CORNER_CHOICES = { { "tr", "Top Right" }, { "tl", "Top Left" }, { "br", "Bottom Right" }, { "bl", "Bottom Left" } }
 local BUFF_SIDE_CHOICES = { { "above", "Above" }, { "below", "Below" }, { "left", "Left" }, { "right", "Right" },
 	{ "spot", "Separate Position" } }
@@ -922,19 +939,26 @@ local function BuffRows(key, entry)
 	end
 	local look = Opt(key, "buffLook") or "off"
 	-- the pictures: the buff's own icon in the corner or in this icon's place, the edge in its color
-	-- (As Its Own Icon sits beside this icon: no picture kind draws that)
+	-- (As Its Own Icon sits beside this icon: no picture kind draws that; nor Wings)
 	local buffIcon = Pic.Spell(entry.buff and entry.buff.ids and entry.buff.ids[1]) or 136243
 	local looks = { off = Pic.PLAIN, corner = { kind = "corner", icon = buffIcon }, own = Pic.NONE,
 		edge = { kind = "edge", color = Pic.Color(key, "buffEdgeColor", 0, 0, 1) },
-		swap = { kind = "swap", icon = buffIcon } }
+		swap = { kind = "swap", icon = buffIcon }, wings = Pic.NONE }
+	-- (3.0.9.22) Wings, for a buff that has it
+	local lookChoices = BUFF_LOOK_CHOICES
+	if info.wings then
+		lookChoices = {}
+		for i, c in ipairs(BUFF_LOOK_CHOICES) do lookChoices[i] = c end
+		lookChoices[#lookChoices + 1] = BUFF_WINGS
+	end
 	local never = SP:ReadyReminderShowOf(key) == "flash"
 	local side = Opt(key, "buffSide") or "above"
 	local grid = ShamanPower_ReadyReminders and ShamanPower_ReadyReminders.arrange == "grid"
-	if never and (look == "corner" or look == "edge" or look == "swap" or (look == "own" and side ~= "spot")) then
+	if never and (look == "corner" or look == "edge" or look == "swap" or (OwnLike(look) and side ~= "spot")) then
 		t[#t + 1] = { text = "Show: Never keeps this icon off your screen:", disabled = true }
 		t[#t + 1] = { text = "the buff shows only in a Separate Position.", disabled = true }
 		t[#t + 1] = { separator = true }
-	elseif grid and look == "own" and side ~= "spot" then
+	elseif grid and OwnLike(look) and side ~= "spot" then
 		t[#t + 1] = { text = "There is no room beside icons in Grid.", disabled = true }
 		t[#t + 1] = { text = "Use a separate position for the buff icon.", disabled = true }
 		t[#t + 1] = { separator = true }
@@ -943,16 +967,16 @@ local function BuffRows(key, entry)
 		text = "Buff Display", tip = BUFF_TIPS.show,
 		value = function()
 			local cur = Opt(key, "buffLook") or "off"
-			return LabelOf(BUFF_LOOK_CHOICES, cur), cur ~= "off"
+			return LabelOf(lookChoices, cur), cur ~= "off"
 		end,
 		sub = function()
 			local cur = Opt(key, "buffLook") or "off"
 			local items = {}
-			for _, c in ipairs(never and NeverChoices(BUFF_LOOK_CHOICES, cur) or BUFF_LOOK_CHOICES) do
+			for _, c in ipairs(never and NeverChoices(lookChoices, cur) or lookChoices) do
 				local v = c[1]
 				items[#items + 1] = { text = c[2], selected = cur == v, pic = looks[v], onClick = function()
-					-- Show: Never: its own icon goes In Its Own Spot (the one place it can show)
-					if (never or grid) and v == "own" and Opt(key, "buffSide") ~= "spot" then SP:ReadyReminderSetIconOpt(key, "buffSide", "spot") end
+					-- Show: Never: its own icon (or Wings) goes In Its Own Spot (the one place it can show)
+					if (never or grid) and OwnLike(v) and Opt(key, "buffSide") ~= "spot" then SP:ReadyReminderSetIconOpt(key, "buffSide", "spot") end
 					return Set(key, "buffLook", v)
 				end }
 			end
@@ -965,7 +989,7 @@ local function BuffRows(key, entry)
 		row = ChoiceRow(key, "Corner", "buffCorner", Pic.With(BUFF_CORNER_CHOICES, { tr = looks.corner }), "tr", Pic.NONE)
 		row.tip = BUFF_TIPS.corner; t[#t + 1] = row
 		row = SliderRow(key, "Size", "buffSize", 0.3, 0.7, 0.05, 0.45, nil, true); row.tip = BUFF_TIPS.cornerSize; t[#t + 1] = row
-	elseif look == "own" then
+	elseif OwnLike(look) then   -- (3.0.9.22: Wings too)
 		row = ChoiceRow(key, "Position", "buffSide", never and NeverChoices(BUFF_SIDE_CHOICES, side)
 			or grid and GridSides(BUFF_SIDE_CHOICES, side) or BUFF_SIDE_CHOICES, "above", Pic.NONE)
 		row.tip = BUFF_TIPS.side; t[#t + 1] = row
@@ -1002,7 +1026,7 @@ local function BuffGroup(key, entry, info)
 		value = function()
 			local look = Opt(key, "buffLook") or "off"
 			local v = BUFF_LOOK_SHORT[look] or "Off"
-			if look == "own" and Opt(key, "buffSide") == "spot" then v = "Own Spot" end
+			if look == "own" and Opt(key, "buffSide") == "spot" then v = "Own Spot" end   -- (Wings keeps its name)
 			return v, look ~= "off"
 		end,
 		sub = function() return BuffRows(key, entry) end,

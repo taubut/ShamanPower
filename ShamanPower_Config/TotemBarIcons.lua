@@ -90,6 +90,7 @@ local function HasESButton() return not (SPCompat and SPCompat.earthShieldExists
 local function KeyText(binding)
 	local key = binding and GetBindingKey and GetBindingKey(binding)
 	if not key then return "Not Set" end
+	if key:find("META-", 1, true) then return (key:gsub("META%-", "SUPER-")) end   -- (3.0.9.22, the owner: SUPER)
 	return (GetBindingText and GetBindingText(key, "KEY_")) or key
 end
 local function KeybindMode() Run("SetKeybindMode", true) end
@@ -434,6 +435,43 @@ local function TotemIcon(item)
 	return SpellTexture(item.key) or (SP.GetTotemIcon and SP:GetTotemIcon(item.e, item.idx)) or 134400
 end
 
+-- (3.0.9.22, Dumb on Discord 12-02: "move the empty totem to the end of queue") the Empty choice on each element's
+-- line while Show Empty Choice in Flyouts is on (WoW: Forever): dragged to its place in the flyout as a totem is (a 0
+-- in the saved order, SP:FlyoutEmptyPlace), clicked or right-clicked to hide it from that flyout (owner, 12-04)
+local function EmptyListed() return FOREVER and O().flyoutShowEmpty ~= false and not Native() end
+local EMPTY = {}
+local function EmptyItem(e)
+	local it = EMPTY[e]
+	if not it then it = { key = "empty" .. e, e = e, idx = 0, name = "Empty", empty = true }; EMPTY[e] = it end
+	return it
+end
+-- the totems line by line in the flyout's order, Empty at its place on each line (first unless moved)
+local function FlyList()
+	local list = Totems()
+	if not EmptyListed() then return list end
+	local out = {}
+	for e = 1, 4 do
+		local saved = type(O().flyoutOrder) == "table" and O().flyoutOrder[e]
+		local before, moved = {}, false
+		if type(saved) == "table" then
+			for _, idx in ipairs(saved) do
+				if idx == 0 then moved = true break end
+				before[idx] = true
+			end
+		end
+		if not moved then before = {} end
+		local placed = false
+		for _, t in ipairs(list) do
+			if t.e == e then
+				if not placed and not before[t.idx] then out[#out + 1] = EmptyItem(e); placed = true end
+				out[#out + 1] = t
+			end
+		end
+		if not placed then out[#out + 1] = EmptyItem(e) end
+	end
+	return out
+end
+
 -- ---------------------------------------------------------------------------
 -- The rows (made below; the menus call them)
 -- ---------------------------------------------------------------------------
@@ -444,11 +482,18 @@ local function Changed(row) row:Changed(true) return true end
 -- The flyouts are built again in it, the row lists it again; the menu stays open on the totem.
 local function SetTotemPlace(item, position)
 	local order = {}
-	for _, t in ipairs(Totems()) do
+	for _, t in ipairs(FlyList()) do
 		if t.e == item.e and t.key ~= item.key then order[#order + 1] = t.idx end
 	end
 	if position < 1 then position = 1 elseif position > #order + 1 then position = #order + 1 end
 	table.insert(order, position, item.idx)
+	-- (3.0.9.22) Empty not on the line (Show Empty Choice in Flyouts off): its place kept for when it's back
+	if not EmptyListed() then
+		local saved = type(O().flyoutOrder) == "table" and O().flyoutOrder[item.e]
+		for i, idx in ipairs(type(saved) == "table" and saved or {}) do
+			if idx == 0 then table.insert(order, math.min(i, #order + 1), 0) break end
+		end
+	end
 	SP:SetFlyoutOrder(item.e, order)
 end
 local function OrderChanged()
@@ -469,7 +514,7 @@ end
 -- its element's order; a drop past the element's line lands at that end
 local function MoveTotem(item, to)
 	local first, last
-	for i, t in ipairs(Totems()) do
+	for i, t in ipairs(FlyList()) do
 		if t.e == item.e then first = first or i; last = i end
 	end
 	if not first then return end
@@ -481,7 +526,7 @@ end
 -- where a totem sits in its element's order, and how many there are
 local function TotemPlace(item)
 	local pos, n = 1, 0
-	for _, t in ipairs(Totems()) do
+	for _, t in ipairs(FlyList()) do
 		if t.e == item.e then
 			n = n + 1
 			if t.key == item.key then pos = n end
@@ -888,7 +933,7 @@ local FX = {
 	destroyed = { "totemCueDestroyed", "totemCueDestroyedStyle", "totemCueDestroyedMark", "totemCueDestroyedMarkStays" },
 	expired = { "totemCueExpired", "totemCueExpiredStyle" },
 	expiring = { "totemCueExpiring", "totemCueExpiringStyle", "totemCueExpiringSecs" },
-	range = { "totemRangeLook", "totemRangeGlowShape", "totemRangeGlowColor" },
+	range = { "totemRangeLook", "totemRangeGlowShape", "totemRangeGlowColor", "totemRangeOthers" },
 	look = { "totemCueLook", "totemCueSignature" },
 	usual = { "usualTotemReminder", "usualTotemStyle", "usualTotemLabel", "usualTotemAlert" },
 }
@@ -1048,6 +1093,15 @@ local function FxGroups(item)
 			function(v) return TSet(id, "totemRangeLook", v) end,
 			"How its button looks while you're out of its range: gray as it always was, a glow, both, or nothing.") }
 		local look = TGet(id, "totemRangeLook")
+		-- (3.0.9.22, denko on Discord 11-28; WoW: Forever) in a fight its gray goes by any shaman's totem of this kind,
+		-- not only yours (ShamanPower_PartyRange OwnRangeAny). Out of a fight, and on Anniversary, it always did.
+		if FOREVER then
+			local others = OnOffRowT(id, "Count Other Shamans' Totems", "totemRangeOthers", "In a fight, its button stays in"
+				.. " color while you have this totem's buff from another shaman too, not only from yours. Out of a fight it"
+				.. " already does. Needs the Gray look.", true)
+			if look ~= "gray" and look ~= "both" then others.disabled = true end
+			t[#t + 1] = others
+		end
 		if look == "glow" or look == "both" then
 			if SP.GlowShapeValues then
 				local map, order = SP:GlowShapeValues()
@@ -1191,7 +1245,17 @@ local function RankRow(item, ranks)
 	}
 end
 
+-- (3.0.9.22) the Empty choice's menu: in its flyout, or not (owner, 12-04: "let people turn it off")
+local function EmptyMenu(item)
+	local on = InFlyout(item)
+	return { { text = on and "Hide From The Flyout" or "Show In The Flyout", onClick = function()
+		SetInFlyout(item, not on)
+		TotRow:Changed(false)
+	end } }
+end
+
 local function TotemMenu(item)
+	if item.empty then return EmptyMenu(item) end
 	local r = {}
 	local id = item.key
 	local pk = PulseKey(id)
@@ -1548,17 +1612,29 @@ TotRow = ns.IconRow.New({
 	caption = function() return Native() and TOT_CAPTION_NATIVE or TOT_CAPTION end,
 	hint = "Click: show or hide it in its flyout\nRight-click: its settings\nDrag: its place in the flyout",
 	list = function(out)
-		for _, t in ipairs(Totems()) do out[#out + 1] = t end
+		for _, t in ipairs(FlyList()) do out[#out + 1] = t end   -- (3.0.9.22: Empty on each line too, FlyList)
 	end,
 	-- (3.0.9) dragged along its element's line: its place in the flyout order (not with Blizzard's
 	-- Totem Bar, whose flyouts are its own)
 	movable = function() return not Native() end,
 	move = MoveTotem,
-	textures = function(item, out) out[1] = TotemIcon(item) return 1 end,
+	textures = function(item, out)
+		if item.empty then out[1] = SP.FlyoutArrowArt and SP.FlyoutArrowArt.texture or 134400 return 1 end
+		out[1] = TotemIcon(item) return 1
+	end,
+	-- (3.0.9.22) Empty: the faded totem Blizzard's bar shows for an empty slot, as in the flyout
+	texCoords = function(item)
+		local c = item.empty and SP.FlyoutArrowArt and SP.FlyoutArrowArt.empty and SP.FlyoutArrowArt.empty[item.e]
+		if c then return c[1], c[2], c[3], c[4] end
+	end,
 	shown = function(item) return Native() or InFlyout(item) end,
-	learned = TotemLearned,
-	hasOwn = TotemOwn,
+	learned = function(item) return item.empty or TotemLearned(item) end,
+	hasOwn = function(item) return not item.empty and TotemOwn(item) end,
 	tooltip = function(item)
+		if item.empty then
+			return "Empty: leave " .. ELEM[item.e] .. " with no totem assigned. " .. (InFlyout(item) and ("In your " .. ELEM[item.e]
+				.. " flyout.") or ("Hidden from your " .. ELEM[item.e] .. " flyout."))
+		end
 		local t = Native() and ("A " .. ELEM[item.e] .. " totem.")
 			or (InFlyout(item) and ("In your " .. ELEM[item.e] .. " flyout.") or ("Hidden from your " .. ELEM[item.e] .. " flyout."))
 		if not TotemLearned(item) then t = t .. " You haven't learned it yet: set it up now, it shows once learned." end

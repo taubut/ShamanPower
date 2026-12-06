@@ -1103,18 +1103,31 @@ function S.Idle() watchOn(false); S.UpdateSound() end
 -- combat. The reminder's own glow and pulse step aside (ShamanPower_ReadyReminders.lua playEffects); this one shows
 -- while they would play (a frame of ours above the game's parts: its alpha, never a Show on the game's).
 -- ---------------------------------------------------------------------------
+-- (3.0.9.22, a Discord ask; the owner 12-05: "add a toggle for") Only Show At 5 Maelstrom Stacks (mwHide, off to start):
+-- the icon itself only at 5 stacks. Its own look steps aside (Bolt.Appearance) and a copy of it (the reminder's own
+-- plate: backing, icon, border) hangs on the same 5-stack bar, under the Effect; the Effect still follows its settings.
+-- ---------------------------------------------------------------------------
 local Bolt = {}
 S.Bolt = Bolt
 local BOLT_BUFF = { [408505] = true }
+local function boltIs(e) return e ~= nil and e.key == "lightningbolt" and SPCompat ~= nil and SPCompat.FOREVER == true end
+-- Only Show At 5 Maelstrom Stacks: only where the game can draw the part
+function Bolt.Hides(e)
+	return boltIs(e) and IconOpt(e, "mwHide") == true and API.Buff.Engine() and SP.ReadyProcs ~= nil and SP.ReadyProcs.Effect ~= nil
+		and true or false
+end
 function Bolt.On(e)
-	return e ~= nil and e.key == "lightningbolt" and SPCompat ~= nil and SPCompat.FOREVER == true and IconOpt(e, "mwFive") == true
+	return boltIs(e) and (IconOpt(e, "mwFive") == true or IconOpt(e, "mwHide") == true)
 end
 local function boltSig(e)
 	local gc = IconOpt(e, "glowColor")
+	local bc = IconOpt(e, "borderColor")
 	return table.concat({ tostring(IconOpt(e, "iconSize")), tostring(IconOpt(e, "readyEffect")),
 		tostring(IconOpt(e, "glowShape") or (SP.opt and SP.opt.glowShape)), tostring(IconOpt(e, "glowThick")),
 		tostring(gc and (gc.r or gc[1])) .. tostring(gc and (gc.g or gc[2])) .. tostring(gc and (gc.b or gc[3])),
-		tostring(IconOpt(e, "darkEdge")), tostring(IconOpt(e, "iconShape")), tostring(SP.IconShapeOf and SP:IconShapeOf("ready")) }, "|")
+		tostring(IconOpt(e, "darkEdge")), tostring(IconOpt(e, "iconShape")), tostring(SP.IconShapeOf and SP:IconShapeOf("ready")),
+		tostring(IconOpt(e, "mwHide")), tostring(IconOpt(e, "hideBackground")), tostring(IconOpt(e, "hideBorder")),
+		tostring(bc and (bc.r or bc[1])) .. tostring(bc and (bc.g or bc[2])) .. tostring(bc and (bc.b or bc[3])) }, "|")
 end
 local function boltDrop(B)
 	if not B then return end
@@ -1135,12 +1148,12 @@ function Bolt.Ensure(f)
 	if B and B.sig == sig then return end
 	if InCombatLockdown() or (SP.GameAuraButtonsLocked and SP:GameAuraButtonsLocked()) then return end
 	boltDrop(B)
-	B = { sig = sig }
+	B = { sig = sig, hides = Bolt.Hides(e), fx = {} }
 	f.spBolt = B
 	local holder = CreateFrame("Frame", nil, f)
 	holder:SetAllPoints(f); holder:EnableMouse(false)
 	holder:SetFrameLevel(f:GetFrameLevel() + 3)
-	holder:SetAlpha(f.spBoltShown and 1 or 0)
+	holder:SetAlpha((B.hides or f.spBoltShown) and 1 or 0)   -- (Hide Until 5: the icon's copy always; the Effect its own way)
 	B.holder = holder
 	local ok, c = pcall(CreateFrame, "AuraContainer", nil, holder, "CustomAuraContainerTemplate")
 	if not (ok and c and type(c.AddAuraSlot) == "function") then B.failed = true return end
@@ -1164,7 +1177,10 @@ function Bolt.Ensure(f)
 			bar:SetAllPoints(f)
 			bar:SetMinMaxValues(5, 5); bar:SetValue(5)
 			bar:EnableMouse(false)
-			SP.ReadyProcs.Effect(bar, e, s, pin, file, bar:GetFrameLevel())
+			if B.hides then plate(bar, e, s) end   -- (Hide Until 5: the reminder's own look, only from 5 stacks)
+			local glowF, pulseF = SP.ReadyProcs.Effect(bar, e, s, pin, file, bar:GetFrameLevel())
+			if glowF then B.fx[#B.fx + 1] = glowF; glowF:SetAlpha(f.spBoltShown and 1 or 0) end
+			if pulseF then B.fx[#B.fx + 1] = pulseF; pulseF:SetAlpha(f.spBoltShown and 1 or 0) end
 			pcall(button.SetApplicationBar, button, bar, { minApplications = 5, maxApplications = 5 })
 			B.bar = bar   -- (the tests and /spdiag: is it there; never read for a count)
 			made = true
@@ -1184,5 +1200,19 @@ end
 function Bolt.Shown(f, on)
 	f.spBoltShown = on and true or nil
 	local B = f.spBolt
-	if B and B.holder then B.holder:SetAlpha(on and 1 or 0) end
+	if not (B and B.holder) then return end
+	for _, x in ipairs(B.fx or {}) do x:SetAlpha(on and 1 or 0) end
+	B.holder:SetAlpha((B.hides or on) and 1 or 0)
+end
+-- Only Show At 5 Maelstrom Stacks: the reminder's own look steps aside (its copy on the 5-stack bar draws it); off
+-- again, its icon back (the appearance update has just set the rest)
+function Bolt.Appearance(f)
+	if Bolt.Hides(f.entry) then
+		f.bg:Hide(); f.icon:Hide(); f.border:Hide(); f.label:Hide()
+		if f.ring then f.ring:Hide() end
+		f.spBoltHid = true
+	elseif f.spBoltHid then
+		f.spBoltHid = nil
+		f.icon:Show()
+	end
 end

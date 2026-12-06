@@ -519,7 +519,7 @@ do
 		SP.OrderSettingsBands(t, {
 			{ keys = { "town_desc", "hideInTown", "townWhere", "townHow", "town_fade_opacity" } },
 			{ header = "town_which_header", name = "Displays to Hide or Fade", keys = { "townWhich", "townMod_tb", "townMod_cd", "townMod_lb", "townMod_ctl",
-				"townMod_rr", "townMod_sc", "townMod_ea", "townMod_es", "townMod_pb" } },
+				"townMod_rr", "townMod_sc", "townMod_ea", "townMod_es", "townMod_pb", "townMod_mb" } },
 		})
 	end
 

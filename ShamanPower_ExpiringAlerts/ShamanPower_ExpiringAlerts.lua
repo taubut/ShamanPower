@@ -175,6 +175,7 @@ local defaultSettings = {
 		destroyedChat = (SPCompat.FOREVER),
 		destroyedCenter = false,  -- big raid-warning-style text, drawn only on your screen
 		destroyedParty = false,   -- tell the party / raid in chat (opt-in)
+		groundingSay = false,     -- (3.0.9.22) Grounding Totem only, Air's menu: "Grounding Totem used!" in /say (opt-in)
 		expired = false,  -- off by default (can be spammy)
 		earth = true,
 		fire = true,
@@ -1239,6 +1240,43 @@ function SP:TotemDestroyedAlert(totemName, elementColor, element, icon)
 				or "the group chat message could not be sent."
 			DEFAULT_CHAT_FRAME:AddMessage("|cff0070ddShamanPower|r: |cff999999" .. label .. " destroyed: " .. why .. "|r")
 		end
+	end
+	if element == 4 then self:GroundingSay(totemName, icon) end
+end
+
+-- (3.0.9.22, Angus on Discord: "Can it announce in /say chat through the add on as well?") Announce Grounding in
+-- /say (Air's menu, under When a Totem Is Destroyed): Grounding Totem gone before its time says "Grounding Totem
+-- used!" in /say. On WoW: Forever the combat log is closed to addons, so which spell it pulled in can't be told,
+-- nor a spell from a hit: only that it went. The game lets addons /say only inside instances; outside them it goes
+-- to your group's chat, as Cooldown Announce's Say does (solo: nothing). The send and its chat lock as Tell My
+-- Group in Chat above.
+local GROUNDING = 8177
+local function IsGrounding(totemName, icon)
+	local name, _, gIcon = GetSpellInfo(GROUNDING)
+	if gIcon ~= nil and not isSecretValue(icon) and icon == gIcon then return true end
+	if type(totemName) ~= "string" or isSecretValue(totemName) or type(name) ~= "string" then return false end
+	local s = StripRank(totemName)
+	return s ~= "" and (s == StripRank(name) or s == ShamanPower:CanonicalTotemName(name, GROUNDING))
+end
+local function InInstance()
+	local ok, inside = pcall(IsInInstance)
+	return ok and not isSecretValue(inside) and inside == true
+end
+function SP:GroundingSay(totemName, icon)
+	local sv = ShamanPowerExpiringAlertsDB
+	if not (sv and type(sv.totems) == "table" and sv.totems.groundingSay == true) then return end
+	if not IsGrounding(totemName, icon) then return end
+	local channel = InInstance() and "SAY"
+		or (IsInGroup(LE_PARTY_CATEGORY_INSTANCE) and "INSTANCE_CHAT") or (IsInRaid() and "RAID") or (IsInGroup() and "PARTY") or nil
+	if not channel then return end
+	local stripped = StripRank(type(totemName) == "string" and not isSecretValue(totemName) and totemName or "")
+	local label = stripped ~= "" and stripped or GetSpellInfo(GROUNDING) or "Grounding Totem"
+	local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+	local locked = _G.SPK and _G.SPK() == true
+	local sent = not locked and send and pcall(send, label .. " used!", channel)
+	if not sent and DEFAULT_CHAT_FRAME then
+		local why = locked and "the game locks chat right now, nobody was told." or "the chat message could not be sent."
+		DEFAULT_CHAT_FRAME:AddMessage("|cff0070ddShamanPower|r: |cff999999" .. label .. " used: " .. why .. "|r")
 	end
 end
 

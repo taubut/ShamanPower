@@ -345,6 +345,31 @@ local function DestroyedRows(it)
 			"Says it in party, raid or instance chat so everyone sees it."
 			.. (FOREVER and " The game locks group chat in boss fights, Mythic+ and PvP matches: then only you are told." or ""),
 			{ kind = "none" })
+		-- (3.0.9.22, Angus on Discord: "Can it announce in /say chat") Grounding Totem only, so Air's menu only:
+		-- its own switch, never copied to the other elements (ShamanPower_ExpiringAlerts.lua SP:GroundingSay);
+		-- the owner's name, 12-06
+		if it.element == 4 then
+			r[#r + 1] = OnOff("Announce Grounding in /say", function()
+				local sv = rawget(_G, "ShamanPowerExpiringAlertsDB")
+				return type(sv) == "table" and type(sv.totems) == "table" and sv.totems.groundingSay == true
+			end, function(v)
+				if EARefuse() then return true end
+				local sv = rawget(_G, "ShamanPowerExpiringAlertsDB")
+				if type(sv) == "table" then
+					if type(sv.totems) ~= "table" then sv.totems = {} end
+					sv.totems.groundingSay = v and true or false
+				end
+				EARow:Changed(true)
+				return true
+			end, "Grounding Totem only: when it's destroyed before its time, says Grounding Totem used! in /say so"
+				.. " players near you see it."
+				.. (FOREVER and " WoW: Forever doesn't show addons which spell it pulled in, or tell that apart from a hit"
+					.. " that killed it: it only knows the totem went." or "")
+				.. " The game only lets addons use /say inside dungeons and raids: outside them it's said in party or raid"
+				.. " chat instead, and nothing is sent while you're on your own."
+				.. (FOREVER and " The game locks chat in boss fights, Mythic+ and PvP matches: then only you are told." or ""),
+				{ kind = "none" })
+		end
 	end
 	r[#r + 1] = SEP
 	r[#r + 1] = CopyLine("Copy Destroyed Totem Alerts To All Totems",
@@ -557,6 +582,7 @@ EARow = ns.IconRow.New({
 })
 ns.CustomRows.eaIcons = EARow
 ns.ExpiringAlertsRow = EARow
+SP.ExpiringAlertsRow = EARow   -- (the sp-ci tests open an alert's menu through it)
 
 -- SP:ExpiringAlertsOpenMenu(key, path): the settings window on the Expiring Alerts page with
 -- that alert's menu open once the row is drawn

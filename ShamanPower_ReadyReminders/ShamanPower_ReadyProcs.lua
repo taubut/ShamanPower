@@ -21,6 +21,7 @@ if not API then return end
 local IconOpt, color, Buff = API.IconOpt, API.color, API.Buff
 local secret = issecretvalue or function() return false end
 local GLOW_FILE = "Interface\\SpellActivationOverlay\\IconAlert"
+local Dir = _G.Enum and _G.Enum.StatusBarTimerDirection or {}
 
 local P = { of = {} }   -- [reminder frame] = its state
 SP.ReadyProcs = P
@@ -52,7 +53,10 @@ local function signature(e)
 		tostring(IconOpt(e, "readyEffect") or "glow"), tostring(IconOpt(e, "glowShape") or (SP.opt and SP.opt.glowShape)),
 		tostring(gc and (gc.r or gc[1])) .. tostring(gc and (gc.g or gc[2])) .. tostring(gc and (gc.b or gc[3])),
 		tostring(IconOpt(e, "glowThick")),   -- (3.0.9.16: Proc Glow's Glow Thickness)
-		tostring(IconOpt(e, "procTime")) }, "|")   -- (3.0.9.20: Time Left)
+		tostring(IconOpt(e, "procTime")),   -- (3.0.9.20: Time Left)
+		tostring(IconOpt(e, "barStyle")), tostring(IconOpt(e, "barHeight")),   -- (3.0.9.22: Progress Bar)
+		tostring(SP.opt and SP.opt.barGradient),
+		(function() local c = IconOpt(e, "barColor") return tostring(c and (c.r or c[1])) .. tostring(c and (c.g or c[2])) .. tostring(c and (c.b or c[3])) end)() }, "|")
 end
 
 -- the reminder's look on `host` (the game's button, or a frame of ours): backing, icon, edge,
@@ -80,6 +84,25 @@ local function draw(host, e)
 		parts.time:Show()
 	else
 		parts.time:Hide()
+	end
+	-- (3.0.9.22, uran0 on Discord 12-02: "I would like a timer bar instead of the icon with timer") Progress Bar: the time
+	-- the buff has left, draining below or above the icon, as a spell's bar does while on cooldown (the game drains it on
+	-- its button: buildEngine hands the bar over)
+	local bs = IconOpt(e, "barStyle")
+	if bs == "below" or bs == "above" then
+		local bar = CreateFrame("StatusBar", nil, host)
+		SP:SetSPStatusBarTexture(bar, "other", "Interface\\Buttons\\WHITE8X8")
+		bar:SetMinMaxValues(0, 1); bar:SetValue(1)
+		bar:SetHeight(IconOpt(e, "barHeight") or 4)
+		if bs == "above" then
+			bar:SetPoint("BOTTOMLEFT", host, "TOPLEFT", 0, 2); bar:SetPoint("BOTTOMRIGHT", host, "TOPRIGHT", 0, 2)
+		else
+			bar:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 0, -2); bar:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", 0, -2)
+		end
+		bar:SetStatusBarColor(color(IconOpt(e, "barColor"), 0.3, 0.8, 1.0))
+		local bg = bar:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(bar); bg:SetColorTexture(0, 0, 0, 0.6)
+		bar:EnableMouse(false)
+		parts.bar = bar
 	end
 	parts.glow, parts.pulse = P.Effect(host, e, s, pin, iconFile(e), parts.art:GetFrameLevel())
 	return parts
@@ -178,6 +201,10 @@ local function buildEngine(f, st, e)
 				SP:SPFontGameOwned(parts.time)
 				pcall(button.SetDurationText, button, parts.time, { textFormatter = Buff.Formatter(3) })
 			end
+			-- (3.0.9.22) Progress Bar: the game drains it with the time left, in a fight too
+			if parts and parts.bar and Dir.RemainingTime then
+				st.barHooked = pcall(button.SetDurationBar, button, parts.bar, { direction = Dir.RemainingTime }) and true or false
+			end
 			-- its Sound when it comes in a fight: a frame of ours on the game's button says when the button
 			-- shows (a hook on the game's own button is refused). A refused hook is no error: then no sound in
 			-- a fight (out of one the buff is read: P.Pass). (3.0.9.20, Kai) its Ready Flash too
@@ -228,6 +255,7 @@ local function demoParts(f, st, e)
 	local parts = draw(d, e)
 	st.demo, st.demoSig = d, st.want
 	st.demoTime = parts and parts.time   -- (3.0.9.20: Time Left, when it is on)
+	st.demoBar = parts and parts.bar     -- (3.0.9.22: Progress Bar, when it is on)
 	return d
 end
 
@@ -292,14 +320,19 @@ function P.Pass(f, inCombat)
 		if visible then
 			demoParts(f, st, e):Show()
 			-- (3.0.9.20) Time Left from the buff itself (read: no game parts here)
-			local t = st.demoTime
-			if t and t:IsShown() then
+			local t, bar = st.demoTime, st.demoBar
+			if (t and t:IsShown()) or bar then
 				local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
 				local ok, a = false, nil
 				if get then ok, a = pcall(get, e.proc.buff) end
 				local x = ok and type(a) == "table" and not secret(a) and a.expirationTime
 				local left = type(x) == "number" and not secret(x) and x > 0 and (x - GetTime()) or nil
-				t:SetText(left and left > 0 and tostring(math.ceil(left)) or "")
+				if t and t:IsShown() then t:SetText(left and left > 0 and tostring(math.ceil(left)) or "") end
+				-- (3.0.9.22) Progress Bar: the part of its time still left
+				if bar then
+					local d = ok and type(a) == "table" and a.duration
+					bar:SetValue((left and type(d) == "number" and not secret(d) and d > 0) and math.max(0, math.min(1, left / d)) or 1)
+				end
 			end
 		end
 	end
@@ -337,6 +370,7 @@ function P.Demo(f)
 	if not st.want then P.Appearance(f) end
 	demoParts(f, st, f.entry):Show()
 	if st.demoTime and st.demoTime:IsShown() then st.demoTime:SetText("12") end   -- (3.0.9.20: Time Left, a sample)
+	if st.demoBar then st.demoBar:SetValue(0.8) end   -- (3.0.9.22: Progress Bar, a sample: 12 of its 15 seconds)
 	API.mouseBack(f)
 	f.gridReady = true
 end

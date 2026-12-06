@@ -3819,6 +3819,16 @@ function ShamanPower:UpdatePulseGlow(element, totemData, startTime)
 		return
 	end
 
+	-- (3.0.9.22) Call Bars: a totem that is another Call's bar's pulses on that bar (ShamanPowerCallBars.lua)
+	if totemData and self.CallBarsTakesTotem then
+		local haveTotem, activeTotemName = self:GetElementTotemInfo(element)
+		if haveTotem and self:CallBarsTakesTotem(element, activeTotemName) then
+			self:PulseVisualStop(glow)
+			if activeOverlay then self:PulseVisualStop(activeOverlay) end
+			return
+		end
+	end
+
 	-- (3.0.9.21) as the second bar beside Dropped Totems: Show Pulse On can leave it out (bar, time and flash)
 	if self.SecondBarShows and not self:SecondBarShows("pulse") then
 		self:PulseVisualStop(glow)
@@ -4547,6 +4557,8 @@ function ShamanPower:UpdateTotemProgressBars()
 		local bars = self.totemProgressBars[element]
 		if bars then
 			local haveTotem, totemName, startTime, duration = self:GetElementTotemInfo(element)
+			-- (3.0.9.22) Call Bars: another Call's bar has that totem, and shows its time itself
+			if haveTotem and self.CallBarsTakesTotem and self:CallBarsTakesTotem(element, totemName) then haveTotem = false end
 
 			-- Check if the active totem is popped out as a single totem
 			local totemIsPoppedOut = false
@@ -5700,6 +5712,8 @@ function ShamanPower:UpdateActiveTotemOverlays()
 
 		if overlay then
 			local haveTotem, totemName, startTime, duration = self:GetElementTotemInfo(element)
+			-- (3.0.9.22) Call Bars: another Call's bar has that totem: no dropped-totem overlay for it here
+			if haveTotem and self.CallBarsTakesTotem and self:CallBarsTakesTotem(element, totemName) then haveTotem = false end
 
 			-- Get assigned totem info (a right-click assign made in this fight waits in
 			-- pendingAssignments until it ends: the button already shows it, so compare with it)
@@ -9066,6 +9080,7 @@ end
 function ShamanPower:FlyoutOrderIsUsual(element)
 	local saved = self.opt and self.opt.flyoutOrder and self.opt.flyoutOrder[element]
 	if type(saved) ~= "table" then return true end
+	if self:FlyoutEmptyPlace(element) > 0 then return false end   -- (3.0.9.22) Empty moved off the front
 	local order = self:FlyoutOrder(element)
 	local totems = self.Totems and self.Totems[element] or {}
 	local last = self.GetTotemIndexLimit and self:GetTotemIndexLimit(element) or 10
@@ -9091,6 +9106,25 @@ function ShamanPower:SetFlyoutOrder(element, list)
 		self.opt.flyoutOrder[element] = nil
 		if next(self.opt.flyoutOrder) == nil then self.opt.flyoutOrder = nil end
 	end
+end
+-- (3.0.9.22, Dumb on Discord 12-02: "move the empty totem to the end of queue") the Empty choice (WoW: Forever) has a
+-- place in the order too: a 0 in opt.flyoutOrder[element], dragged on the same row. Its place: after this many of
+-- FlyoutOrder's totems (0: first, as it always was, and with nothing saved). FlyoutOrder itself never lists it.
+function ShamanPower:FlyoutEmptyPlace(element)
+	local saved = self.opt and self.opt.flyoutOrder and self.opt.flyoutOrder[element]
+	if type(saved) ~= "table" then return 0 end
+	local totems = self.Totems and self.Totems[element] or {}
+	local n, seen = 0, {}
+	for _, idx in ipairs(saved) do
+		if idx == 0 then return n end
+		if totems[idx] and not seen[idx] then seen[idx] = true; n = n + 1 end
+	end
+	return 0
+end
+-- its rank among the totems' (1, 2, ...): between the one before it and the one after (0: first)
+function ShamanPower:FlyoutEmptyRank(element)
+	local p = self:FlyoutEmptyPlace(element)
+	return p > 0 and (p + 0.5) or 0
 end
 
 function ShamanPower:CreateTotemFlyout(element)
@@ -9435,7 +9469,7 @@ function ShamanPower:CreateTotemFlyout(element)
 		btn:SetAttribute("spFlyoutProtocol", true)
 		btn:SetAttribute("mySpell", nil)   -- matches the cleared spell in the "assignment" broadcast
 		btn:SetAttribute("myElement", element)
-		btn:SetAttribute("myTotemIndex", 0)
+		btn:SetAttribute("myTotemIndex", self:FlyoutEmptyRank(element))   -- (3.0.9.22: its rank; 0, first, unless moved)
 		btn:SetAttribute("isFlyoutButton", true)
 		btn:SetAttribute("flyoutHidden", false)
 
@@ -9513,10 +9547,17 @@ function ShamanPower:CreateTotemFlyout(element)
 		end)
 
 		btn.totemIndex = 0
-		btn.flyoutRank = 0
-		btn.isDisabledInFlyout = false
+		btn.flyoutRank = self:FlyoutEmptyRank(element)
 		table.insert(flyout.allButtons, btn)
-		table.insert(flyout.buttons, btn)
+		-- (3.0.9.22) hidden from this element's flyout (its row's click or right-click menu), as a totem can be
+		if self.opt.flyoutTotems and self.opt.flyoutTotems[elementKey .. "_0"] == false then
+			btn.isDisabledInFlyout = true
+			btn:SetAttribute("isCurrentAssignment", true)
+			btn:SetAttribute("flyoutHidden", true)
+		else
+			btn.isDisabledInFlyout = false
+			table.insert(flyout.buttons, btn)
+		end
 	end
 
 	-- Sort buttons by their rank in the player's flyout order (the game's, unless dragged)
@@ -10854,8 +10895,10 @@ function ShamanPower:RecreateTotemFlyouts()
 			for _, btn in ipairs(flyout.allButtons) do
 				if btn.totemIndex ~= 0 then
 					btn.flyoutRank = rankOf[btn.totemIndex] or btn.totemIndex
-					btn:SetAttribute("myTotemIndex", btn.flyoutRank)
+				else
+					btn.flyoutRank = self:FlyoutEmptyRank(element)   -- (3.0.9.22) Empty's place
 				end
+				btn:SetAttribute("myTotemIndex", btn.flyoutRank)
 			end
 			table.sort(flyout.allButtons, function(a, b) return (a.flyoutRank or a.totemIndex) < (b.flyoutRank or b.totemIndex) end)
 
@@ -11267,6 +11310,27 @@ function ShamanPower:FreshFrameName(base)
 	local n = 2
 	while _G[base .. "_" .. n] do n = n + 1 end
 	return base .. "_" .. n
+end
+
+-- (3.0.9.22, splash on Discord 11-29: "highlight on mouseover for the main icons in the cooldown bar ... for consistency on
+-- knowing which icons are clickable") Highlight On Mouseover (Cooldown Bar > Clicks, off to start): a clickable icon lights
+-- up while the mouse is on it, in the totem bar buttons' own faint white (SPTotemButtonTemplate's HIGHLIGHT layer).
+-- Reincarnation is never cast with a click: never on it. A popped-out item is the same button: it keeps it.
+function ShamanPower:CdbarHighlight(btn)
+	if not btn then return end
+	local hl = btn.spHighlight
+	if not hl then
+		hl = btn:CreateTexture(nil, "HIGHLIGHT")
+		hl:SetAllPoints(btn)
+		hl:SetColorTexture(1, 1, 1, 0.3)
+		hl:SetBlendMode("ADD")
+		btn.spHighlight = hl
+	end
+	hl:SetShown(self.opt and self.opt.cdbarMouseoverHighlight == true and btn.spellID ~= 20608 or false)
+end
+function ShamanPower:ApplyCdbarHighlight()
+	for _, btn in ipairs(self.cooldownButtons or {}) do self:CdbarHighlight(btn) end
+	self:CdbarHighlight(self.weaponImbueButton)
 end
 
 function ShamanPower:CreateCooldownBar()
@@ -11708,6 +11772,7 @@ function ShamanPower:CreateCooldownBar()
 			if not isEnabled then
 				btn:Hide()
 			end
+			self:CdbarHighlight(btn)   -- (3.0.9.22) Highlight On Mouseover
 
 			self.cooldownButtons[numButtons] = btn
 		end
@@ -14510,6 +14575,7 @@ function ShamanPower:CreateWeaponImbueButton()
 	icon2:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	icon2:Hide()
 	btn.icon2 = icon2
+	self:CdbarHighlight(btn)   -- (3.0.9.22) Highlight On Mouseover
 
 	-- Dark overlay for when no enchant is active
 	local dark = btn:CreateTexture(nil, "OVERLAY")
@@ -15376,10 +15442,11 @@ function ShamanPower:CreateShieldFlyout()
 
 	-- Every shield you know (see above); Grid: pinned open as a row beside the button. With only one known
 	-- there is nothing to pick: no flyout. Show Flyout off (the shield's right-click menu, 3.0.9.20): no
-	-- flyout either, the button only casts (Grid lays its row out all the same).
+	-- flyout either, the button only casts. Every Button Style, Grid's row too (3.0.9.22, Didonko: Off still
+	-- showed every imbue with a Grid totem bar and Same As The Totem Bar)
 	local grid = self:CooldownBarGridOn(1)
 	self._shieldFlyoutGrid = grid and 1 or 0
-	if self:KnownShieldCount() < 2 or (not grid and self:CdItemOpt(1, "flyoutShow") == false) then
+	if self:KnownShieldCount() < 2 or self:CdItemOpt(1, "flyoutShow") == false then
 		if self.boxFlyouts then self.boxFlyouts.S = nil end
 		self._shieldFlyoutMarked = self:AssignedShieldIndex() or 0
 		self:ApplyShieldButtonClicks()
@@ -15616,8 +15683,9 @@ function ShamanPower:CreateWeaponImbueFlyout()
 	for imbueIndex = 1, 4 do
 		if imbueIndex ~= shown1 and imbueIndex ~= shown2 and self:GetHighestRankImbue(imbueIndex) then others = others + 1 end
 	end
-	-- Show Flyout off (the imbue's right-click menu, 3.0.9.20): no flyout, the button only casts
-	if others == 0 or (grid and others < 2) or (not grid and self:CdItemOpt(7, "flyoutShow") == false) then
+	-- Show Flyout off (the imbue's right-click menu, 3.0.9.20): no flyout, the button only casts. Every Button
+	-- Style, Grid's row too (3.0.9.22)
+	if others == 0 or (grid and others < 2) or self:CdItemOpt(7, "flyoutShow") == false then
 		if self.boxFlyouts then self.boxFlyouts.I = nil end
 		return
 	end
@@ -16228,18 +16296,22 @@ function ShamanPower:UpdateTotemBarVisibility(force)
 			shouldHide = true
 		end
 	end
-	-- (A27) Hide In Town: the rule (ShamanPowerTown.lua) hides or fades the bar; a fight ends town
-	local townHide = not shouldHide and self.TownHides and self:TownHides("tb") or false
+	-- (A27) Out Of The Way: the rule (ShamanPowerTown.lua) hides or fades the bar; a fight ends town. While it
+	-- holds it always wins: its own Hide or Fade decides, over Hide Out of Combat, Hide When No Totems, their Hide
+	-- or Fade and Show When I Have a Target (3.0.9.22, bronka: Out Of The Way on Hide, and the bar still showed in a
+	-- city at the Auto-Hide's Faded Opacity, since Hide Out of Combat got there first)
+	local townHide = self.TownHides and self:TownHides("tb") or false
 	if townHide then shouldHide = true end
 
 	-- Fade rules (opt-in). "Show When I Have a Target" lifts either hide reason
 	-- while an attackable target is selected; "Fade Instead of Hide" turns a hide
 	-- into a low alpha. Alpha is never protected, so a faded bar can be brought
 	-- back in combat too; only real Hide/Show waits for lockdown to end.
-	if shouldHide and self.opt.showWithTarget and UnitExists("target") and UnitCanAttack("player", "target") then
+	if shouldHide and not townHide and self.opt.showWithTarget and UnitExists("target") and UnitCanAttack("player", "target") then
 		shouldHide = false
 	end
-	-- (A27) a town-only hide follows Out Of The Way's own Hide Or Fade; the other hide reasons follow Fade Instead of Hide
+	-- (A27) Out Of The Way holding follows its own Hide Or Fade (3.0.9.22: even with another hide reason on too);
+	-- the other hide reasons follow Fade Instead of Hide
 	local fade = false
 	if shouldHide then
 		if townHide then fade = self:TownFades() else fade = self.opt.fadeInsteadOfHide == true end
@@ -22300,6 +22372,7 @@ local function GetShortKeybindText(key)
 	key = key:gsub("CTRL%-", "C-")
 	key = key:gsub("ALT%-", "A-")
 	key = key:gsub("SHIFT%-", "S-")
+	key = key:gsub("META%-", "SUPER-")   -- (3.0.9.22, the owner 12-05: the Cmd / Super key reads SUPER)
 	key = key:gsub("NUMPAD", "N")
 	key = key:gsub("BUTTON", "M")
 	key = key:gsub("MOUSEWHEELUP", "MWU")
@@ -22675,7 +22748,7 @@ function ShamanPower:UpdateFlyoutHoverKeys()
 	for element = 1, 4 do
 		local fl = self.totemFlyouts and self.totemFlyouts[element]
 		for _, btn in ipairs(fl and (fl.allButtons or fl.buttons) or {}) do
-			if btn.SetAttribute and (btn:GetAttribute("myTotemIndex") or 0) > 0 then   -- (not the Empty choice)
+			if btn.SetAttribute and (btn.totemIndex or 0) > 0 then   -- (not the Empty choice: its rank can be over 0 now)
 				btn:SetAttribute("sp-hoverkey1", k1)
 				btn:SetAttribute("sp-hoverkey2", k2)
 				btn:SetAttribute("sp-hovermouse", mouse)

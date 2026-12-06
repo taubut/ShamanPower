@@ -599,10 +599,10 @@ end
 
 local function FlyoutRows(t)
 	local r = {}
-	-- Show Flyout (3.0.9.20): off, the button only casts and never opens; Grid lays its choices out beside the
-	-- button instead of a flyout, so the switch isn't there with Grid
-	local grid = Get(t, "buttonStyle") == "grid"
-	if not grid then
+	-- Show Flyout (3.0.9.20): off, the button only casts and never opens. With every Button Style, Grid's row
+	-- beside the button too (3.0.9.22: the switch used to be left out with Grid, and did nothing when Same As The
+	-- Totem Bar ended up Grid)
+	do
 		local what = (t == SHIELD) and "shield" or "imbue"
 		local tip = "Off: the button only casts your " .. what .. " and never opens its flyout, on hover or on a click."
 		if t == IMBUE and not FOREVER then
@@ -639,6 +639,7 @@ end
 local function KeyText(binding)
 	local key = binding and GetBindingKey and GetBindingKey(binding)
 	if not key then return "Not Set" end
+	if key:find("META-", 1, true) then return (key:gsub("META%-", "SUPER-")) end   -- (3.0.9.22, the owner: SUPER)
 	return (GetBindingText and GetBindingText(key, "KEY_")) or key
 end
 local function KeybindRows(t)

@@ -1343,9 +1343,9 @@ local LOOK = {
 		"borderSizeCooldown", "borderSizeCooldownFlyouts", "classColors", "showAs" },
 	opt = { "barTexture", "dotShape", "dotGem", "glowShape", "procGlowOut", "frameEdge", "iconShape", "iconShapeCooldown",
 		"iconShapeReady", "iconShapeSplit", "iconBordersSquare", "iconDark", "iconDarkCooldown", "iconDarkReady", "durationBarBackground",
-		-- the Mana Bar's looks (3.0.9.20, ShamanPowerManaBar.lua; nil = its default look)
+		-- the Mana Bar's looks (3.0.9.20, ShamanPowerManaBar.lua; nil = its default look; its Shape 3.0.9.22)
 		"manaBarTexture", "manaBarColorMode", "manaBarColor", "manaBarBgColor", "manaBarBorder",
-		"manaBarBorderTexture", "manaBarBorderColor", "manaBarLowColor",
+		"manaBarBorderTexture", "manaBarBorderColor", "manaBarLowColor", "manaBarShape",
 		"barGradientDirection", "barGradientDirections", "totemCooldownSweepDirection", "cdbarSweepDirection",
 		"totemBarCountdownColors", "cdbarCountdownColors", "readyCountdownColors",
 		"totemBarBuffTimerColors", "cdbarBuffTimerColors", "readyBuffTimerColors" },
@@ -1797,7 +1797,7 @@ function SP:ResetEverythingToDefault()
 		"iconShape", "iconShapeCooldown", "iconShapeReady", "iconShapeSplit", "iconBordersSquare",
 		"iconDark", "iconDarkCooldown", "iconDarkReady",
 		"manaBarTexture", "manaBarColorMode", "manaBarColor", "manaBarBgColor", "manaBarBorder",
-		"manaBarBorderTexture", "manaBarBorderColor", "manaBarLowColor",
+		"manaBarBorderTexture", "manaBarBorderColor", "manaBarLowColor", "manaBarShape",
 		"durationBarBackground", "barGradientDirections", "totemCooldownSweepDirection", "cdbarSweepDirection",
 		"totemBarCountdownColors", "cdbarCountdownColors", "readyCountdownColors", "countdownPreset",
 		"totemBarBuffTimerColors", "cdbarBuffTimerColors", "readyBuffTimerColors", "buffTimerPreset" }) do
@@ -2406,6 +2406,7 @@ function Cards.Kinds()
 	for _, k in ipairs({ "barTexture", "shieldTexture", "elementColorPalette", "manaBarTexture", "manaBarBorderTexture" }) do K["o." .. k] = s() end
 	K["o.manaBarColorMode"] = s({ water = true, custom = true })
 	K["o.manaBarBorder"] = s({ dark = true, none = true, texture = true })
+	K["o.manaBarShape"] = s({ rounded = true })
 	for _, k in ipairs({ "manaBarColor", "manaBarBgColor", "manaBarBorderColor", "manaBarLowColor" }) do K["o." .. k] = { "c" } end
 	K["o.dotShape"], K["o.glowShape"], K["o.frameEdge"] = s(Cards.KeysOf(SP.DOT_SHAPES)), s(Cards.KeysOf(SP.GLOW_SHAPES)), s(Cards.KeysOf(SP.FRAME_EDGES))
 	for _, k in ipairs({ "iconShape", "iconShapeCooldown", "iconShapeReady" }) do K["o." .. k] = s(Cards.KeysOf(SP.ICON_SHAPES)) end
@@ -2644,6 +2645,7 @@ Cards.LABEL = {
 	["o.manaBarTexture"] = "Mana Bar Texture", ["o.manaBarColorMode"] = "Mana Bar Color", ["o.manaBarColor"] = "Mana Bar Color",
 	["o.manaBarBgColor"] = "Mana Bar Background", ["o.manaBarBorder"] = "Mana Bar Border",
 	["o.manaBarBorderTexture"] = "Mana Bar Border", ["o.manaBarBorderColor"] = "Mana Bar Border", ["o.manaBarLowColor"] = "Mana Bar Low Mana Color",
+	["o.manaBarShape"] = "Mana Bar Shape",
 	["o.durationBarBackground"] = "Duration Bar Background", ["o.shieldTexture"] = "Shield Charges Texture",
 	["o.rangeElementColors"] = "Range Counter Colors", ["o.elementColorPalette"] = "Element Colors",
 	["o.elementColorsCustom"] = "Custom Element Colors", ["o.cBuffGood"] = "Status Colors", ["o.cBuffNeedSome"] = "Status Colors",

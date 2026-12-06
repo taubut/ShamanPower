@@ -106,14 +106,15 @@ if SP.SUPPORT_MODULE_DEFAULTS then SP.SUPPORT_MODULE_DEFAULTS.ShamanPower_Target
 -- of place. Every spell starts everywhere.
 local KINDS = { "world", "dungeon", "raid", "bg", "arena" }
 -- missing: the spell's Missing Warning; everyPlate: the spell on every enemy nameplate (Purge has no
--- Missing Warning: it shows a buff of the enemy's, not a debuff of yours)
+-- Missing Warning: it shows a buff of the enemy's, not a debuff of yours); showOn: its Position on your
+-- target (3.0.9.22: each debuff its own, in its right-click menu; was the page's Where Your Debuffs Show)
 local OPT = {
 	fs = { show = "always", size = 36, timeLeft = true, sweep = "radial", missing = false, everyPlate = false,
-		sweepDirection = "top", missLook = "edge", border = "thin" },
+		sweepDirection = "top", missLook = "edge", border = "thin", showOn = "screen" },
 	frs = { show = "always", size = 36, timeLeft = true, sweep = "radial", missing = false, everyPlate = false,
-		sweepDirection = "top", missLook = "edge", border = "thin" },
+		sweepDirection = "top", missLook = "edge", border = "thin", showOn = "screen" },
 	ss = { show = "always", size = 36, timeLeft = true, sweep = "radial", charges = true, missing = false, everyPlate = false,
-		sweepDirection = "top", missLook = "edge", border = "thin" },
+		sweepDirection = "top", missLook = "edge", border = "thin", showOn = "screen" },
 	purge = { show = "always", size = 64, glow = true, buffPicture = true, skipLong = true, longerThan = 2,
 		watchBosses = true, showOn = "screen", everyPlate = false, border = "thin" },
 	-- Next Shock (D49): one icon that shows which shock to press. Not one of the spells (never in SPELLS:
@@ -208,6 +209,20 @@ local function Clean(sv)
 	local sp = tonumber(sv.spacing)
 	if sp and sp == sp then sv.spacing = min(40, max(0, floor(sp + 0.5))) else sv.spacing = DEFAULTS.spacing end
 	if not PAGE.showOn[sv.showOn] then sv.showOn = DEFAULTS.showOn end
+	-- (3.0.9.22) the page's Where Your Debuffs Show is each debuff's own Position now (its right-click menu):
+	-- a choice saved before (or in an old import) goes to Flame Shock, Frost Shock and Stormstrike, each one
+	-- that has no Position of its own, and the page's goes back to its start (so it is moved only once)
+	if sv.showOn ~= DEFAULTS.showOn then
+		for _, key in ipairs(DEBUFFS) do
+			local own = sv.spells[key]
+			if not (own and own.showOn) then
+				own = own or {}
+				own.showOn = sv.showOn
+				sv.spells[key] = own
+			end
+		end
+		sv.showOn = DEFAULTS.showOn
+	end
 	if not PAGE.arrange[sv.arrange] then sv.arrange = DEFAULTS.arrange end
 	if not PAGE.plateSpot[sv.plateSpot] then sv.plateSpot = DEFAULTS.plateSpot end
 	local px, py = tonumber(sv.plateX), tonumber(sv.plateY)
@@ -1404,7 +1419,8 @@ end
 
 -- ---------------------------------------------------------------------------
 -- The frames. H.debuffs and H.purge are the two spots (Unlock UI's boxes); a
--- cell per debuff sits in H.debuffs; H.bossSpot is where a boss's Purge shows
+-- cell per debuff sits in the row of its own Position (H.debuffs, H.dPlate or
+-- H.dFrame, 3.0.9.22); H.bossSpot is where a boss's Purge shows
 -- (Purge's spot, or its screen spot while your target has no nameplate to sit on).
 -- ---------------------------------------------------------------------------
 local H = {}            -- debuffs, purge, bossSpot, plates (every nameplate's parent)
@@ -1439,6 +1455,28 @@ local blockH = 0        -- the debuffs' block height, as last laid out (Purge go
 local pending = {}      -- build / look / driver: wanted while a fight was on, done when it ends
 local placed = { debuffs = true, purge = true, ns = true }   -- false: on a nameplate that is not there right now
 
+-- (3.0.9.22) Each debuff's own Position (its right-click menu) puts it in one of three rows: Anywhere on
+-- Screen (H.debuffs, the spot you place: Unlock UI's box), your target's nameplate (H.dPlate) or under
+-- the target frame (H.dFrame). ROW: Position -> the row's name in H and in placed (dPlate / dFrame are
+-- false while nothing of yours is set there, or the nameplate is not there right now).
+placed.dPlate, placed.dFrame = false, false
+H.ROW = { screen = "debuffs", plate = "dPlate", frame = "dFrame" }
+H.keysAt = { screen = {}, plate = {}, frame = {} }   -- (scratch) each row's debuffs, in order
+function H.Pos(key)
+	local w = Get(key, "showOn")
+	if w == "plate" or w == "frame" then return w end
+	return "screen"
+end
+function H.Row(key) return H[H.ROW[H.Pos(key)]] end
+function H.Placed(key) return placed[H.ROW[H.Pos(key)]] == true end
+-- a debuff of yours is set there (one this character can have: it has its icon)
+function H.AnyAt(where)
+	for _, key in ipairs(DEBUFFS) do
+		if cells[key] and H.Pos(key) == where then return true end
+	end
+	return false
+end
+
 local function EnsureHolders()
 	if H.debuffs then return end
 	-- the lowest strata for everything the tracker puts on screen: above the world and the
@@ -1456,6 +1494,8 @@ local function EnsureHolders()
 		return f
 	end
 	H.debuffs = spot("ShamanPowerTargetTrackerDebuffs", "Target Tracker", 36)
+	H.dPlate = spot(nil, nil, 36)   -- (3.0.9.22) the debuffs set to your target's nameplate
+	H.dFrame = spot(nil, nil, 36)   -- and the ones set under the target frame (neither is moved by hand)
 	H.purge = spot("ShamanPowerTargetTrackerPurge", "Target Tracker: Purge", 64)
 	H.ns = spot("ShamanPowerTargetTrackerNextShock", "Target Tracker: Next Shock", 64)   -- Next Shock's spot
 	-- shown while Purge is on (here and now): what it shows sits in it (Anniversary's icon)
@@ -1541,11 +1581,22 @@ local function LayoutDebuffs()
 		for _, k in ipairs(inPlay) do
 			if k == key then c.slot = true end
 		end
+		-- (3.0.9.22) in the row of its own Position (its scale and its showing come from that row)
+		local row = H.Row(key)
+		if c.frame:GetParent() ~= row then c.frame:SetParent(row) end
 	end
-	local w, h = LayoutRow(H.debuffs, inPlay, CellFrame)
-	if demo.debuffs then return end   -- (Unlock UI's stand-ins size the spot meanwhile)
-	H.debuffs:SetSize(w, h)
-	blockH = (#inPlay > 0) and h or 0
+	-- each row with the debuffs set there
+	for where, name in pairs(H.ROW) do
+		local keys = H.keysAt[where]
+		wipe(keys)
+		for _, key in ipairs(inPlay) do
+			if H.Pos(key) == where then keys[#keys + 1] = key end
+		end
+		local w, h = LayoutRow(H[name], keys, CellFrame)
+		-- (Unlock UI's stand-ins size the spot meanwhile)
+		if not (where == "screen" and demo.debuffs) then H[name]:SetSize(w, h) end
+		if where == "frame" then blockH = (#keys > 0) and h or 0 end
+	end
 end
 
 -- ---------------------------------------------------------------------------
@@ -1667,32 +1718,43 @@ function OnPlate.WarnOK(unit)
 	return true
 end
 
+-- (3.0.9.22) the three rows, each debuff in the one of its own Position
 local function PlaceDebuffs()
 	local d, sv = H.debuffs, SV()
+	-- Anywhere on Screen: the spot you place (Unlock UI's box, its stand-ins in it)
 	d:ClearAllPoints()
 	d.spPlate = nil
-	if sv.showOn == "plate" and not demo.debuffs then
-		d:SetScale(K.PLATE_SCALE)
-		d:SetClampedToScreen(false)
-		local plate = TargetPlate()
-		if plate and OnPlate.Debuffs(d, plate, sv, OnPlate.tgtRedraw) then
-			placed.debuffs, d.spPlate = true, plate
-		else
-			placed.debuffs = false
-			Park(d)
-			if plate then OnPlate.Wait("target") end   -- (the plate is there, its parts come right after)
-		end
-		return
-	end
 	placed.debuffs = true
 	d:SetScale(1)
 	d:SetClampedToScreen(true)
-	if sv.showOn == "frame" and TargetFrame and not demo.debuffs then
-		OnPlate.UnderTargetFrame(d)
-		return
-	end
 	if not SP:ApplyPositionRecord(d, sv.debuffsPos or K.SPOT.debuffs) then
 		d:SetPoint("CENTER", UIParent, "CENTER", 200, -60)
+	end
+	-- under the target frame
+	local f = H.dFrame
+	f:ClearAllPoints()
+	f:SetScale(1)
+	if H.AnyAt("frame") and _G.TargetFrame then
+		placed.dFrame = true
+		f:SetClampedToScreen(true)
+		OnPlate.UnderTargetFrame(f)
+	else
+		placed.dFrame = false
+		Park(f)
+	end
+	-- your target's nameplate
+	local p = H.dPlate
+	p:ClearAllPoints()
+	p.spPlate = nil
+	p:SetScale(K.PLATE_SCALE)
+	p:SetClampedToScreen(false)
+	local plate = H.AnyAt("plate") and TargetPlate() or nil
+	if plate and OnPlate.Debuffs(p, plate, sv, OnPlate.tgtRedraw) then
+		placed.dPlate, p.spPlate = true, plate
+	else
+		placed.dPlate = false
+		Park(p)
+		if plate then OnPlate.Wait("target") end   -- (the plate is there, its parts come right after)
 	end
 end
 
@@ -1713,7 +1775,7 @@ local function PlacePurge()
 		b:ClearAllPoints()
 		-- your debuffs on the same side of the same plate: Purge goes right of them
 		local row = nil
-		if sv.showOn == "plate" and sv.plateSpot == "right" and placed.debuffs and plate and H.debuffs.spPlate == plate then row = H.debuffs end
+		if sv.plateSpot == "right" and placed.dPlate and plate and H.dPlate.spPlate == plate then row = H.dPlate end
 		if plate and OnPlate.Purge(p, plate, row) then
 			placed.purge, p.spPlate = true, plate
 			b:SetScale(K.PURGE_PLATE_SCALE)
@@ -1735,8 +1797,8 @@ local function PlacePurge()
 	b:SetAllPoints(p)
 	if where == "frame" and TargetFrame and not demo.purge then
 		-- under your debuffs when they are under the target frame too
-		if sv.showOn == "frame" and blockH > 0 and not demo.debuffs then
-			p:SetPoint("TOPLEFT", H.debuffs, "BOTTOMLEFT", 0, -10)
+		if placed.dFrame and blockH > 0 and not demo.debuffs then
+			p:SetPoint("TOPLEFT", H.dFrame, "BOTTOMLEFT", 0, -10)
 		else
 			OnPlate.UnderTargetFrame(p)
 		end
@@ -2432,8 +2494,7 @@ end
 function OnPlate.Sync(e)
 	local plate = e.plate
 	if not plate then return end
-	local sv = SV()
-	local onTarget = plate == H.debuffs.spPlate and sv.showOn == "plate" and placed.debuffs
+	local onTarget = plate == H.dPlate.spPlate and placed.dPlate   -- (the debuffs set to your target's nameplate are on this one)
 	local purgeOnTarget = plate == H.purge.spPlate and placed.purge and Get("purge", "showOn") == "plate"
 	local want, warn = OnPlate.want, OnPlate.warnWant
 	local any = false
@@ -2721,7 +2782,7 @@ end
 -- Target Tracker shows this spell on this plate right now
 function OnPlate.Covers(plate, key)
 	if not OnPlate.hiding or plate == nil then return false end
-	if plate == H.debuffs.spPlate and placed.debuffs and SV().showOn == "plate" then
+	if plate == H.dPlate.spPlate and placed.dPlate and H.Pos(key) == "plate" then
 		local c = cells[key]
 		if c and c.slot and CellWanted(key) and (not engine or (E.bound and E.slotOk[key])) then return true end
 	end
@@ -2783,8 +2844,8 @@ function OnPlate.Restack(plate)
 	if plate == nil or not sv.hideGame or sv.plateSpot ~= "above" or OnPlate.addonPlates then return end
 	local dl = OnPlate.GameRow(plate)
 	local want = dl ~= nil and dl:IsShown() and OnPlate.AnyShown(dl:GetChildren()) or false
-	local d = H.debuffs
-	if plate == d.spPlate and placed.debuffs and sv.showOn == "plate" and not OnPlate.tgtRedraw and want ~= (d.spAbove == true) then
+	local d = H.dPlate
+	if plate == d.spPlate and placed.dPlate and not OnPlate.tgtRedraw and want ~= (d.spAbove == true) then
 		d:ClearAllPoints()
 		OnPlate.Debuffs(d, plate, sv, nil)
 	end
@@ -2813,7 +2874,7 @@ function OnPlate.AfterList(af, listFrame)
 	if listFrame ~= af.DebuffListFrame and listFrame ~= af.CrowdControlListFrame then return end
 	local uf = af:GetParent()
 	local plate = uf and uf:GetParent()
-	if plate == nil or (plate ~= H.debuffs.spPlate and OnPlate.entryOf[plate] == nil) then return end
+	if plate == nil or (plate ~= H.dPlate.spPlate and OnPlate.entryOf[plate] == nil) then return end
 	OnPlate.GameIcons(plate, listFrame == af.CrowdControlListFrame, listFrame:GetChildren())
 	if listFrame == af.DebuffListFrame then OnPlate.Restack(plate) end
 end
@@ -2823,10 +2884,10 @@ end
 -- plate's Every Nameplate entry. 0 while hiding is off, or while nothing of Target Tracker's is there.
 function OnPlate.Shown(plate)
 	if not OnPlate.hiding or plate == nil then return 0, nil end
-	if plate == H.debuffs.spPlate and placed.debuffs and E.bound and SV().showOn == "plate" and TargetAttackable() then
+	if plate == H.dPlate.spPlate and placed.dPlate and E.bound and TargetAttackable() then
 		local m = 0
 		for _, key in ipairs(DEBUFFS) do
-			if E.slotOk[key] and E.slotOn[key] then m = m + K.BIT[key] end
+			if E.slotOk[key] and E.slotOn[key] and H.Pos(key) == "plate" then m = m + K.BIT[key] end
 		end
 		if m > 0 then return m, E end
 	end
@@ -3043,7 +3104,7 @@ end
 -- one you can attack without changing sides): that plate decided again
 function OnPlate.TargetFlags(_, _, unit)
 	if secret(unit) or unit ~= "target" then return end
-	OnPlate.Replace(H.debuffs.spPlate)
+	OnPlate.Replace(H.dPlate.spPlate)
 end
 
 -- the group on a container (out of combat): off until it redraws a plate's row. The container hangs on a
@@ -3182,7 +3243,7 @@ function OnPlate.Serve(who, plate, dl, af, mask)
 		if who.gameDL then OnPlate.Fade(who.gameDL, false) end
 		who.gameDL = dl
 	end
-	local over = SV().plateSpot == "above" and (who == E and H.debuffs or who.row) or nil
+	local over = SV().plateSpot == "above" and (who == E and H.dPlate or who.row) or nil
 	local at = over or dl
 	if who.gameAt ~= at then
 		who.gameAt = at
@@ -3288,7 +3349,7 @@ function OnPlate.SyncGame()
 		end
 	end
 	if OnPlate.hiding then
-		if placed.debuffs and SV().showOn == "plate" then OnPlate.RefreshGame(H.debuffs.spPlate) end
+		if placed.dPlate then OnPlate.RefreshGame(H.dPlate.spPlate) end
 		for plate in pairs(OnPlate.entryOf) do OnPlate.RefreshGame(plate) end
 	end
 	if not engine then return end
@@ -3623,7 +3684,7 @@ end
 -- the game still shows it only while your Flame Shock is really there.
 -- ---------------------------------------------------------------------------
 function NS.GateSize()
-	local scale = (H.debuffs and H.debuffs:GetScale()) or 1
+	local scale = (H.debuffs and H.Row("fs"):GetScale()) or 1   -- (Flame Shock's own row)
 	return Get("fs", "size") * scale
 end
 
@@ -3955,12 +4016,12 @@ function NS.Place()
 	end
 	-- the row's scale (bigger or smaller on a nameplate): the looks on the game's buttons are drawn again for
 	-- it (out of combat and while the game shows auras; once it does otherwise)
-	local k = H.debuffs:GetScale()
+	local k = H.Row("fs"):GetScale()   -- (3.0.9.22: Flame Shock's own row)
 	if NS.scale ~= k then
 		NS.scale = k
 		NS.Restyle()   -- (its own guard: after the fight, or once auras show again)
 	end
-	placed.ns = placed.debuffs and cells.fs.slot and true or false
+	placed.ns = H.Placed("fs") and cells.fs.slot and true or false
 end
 
 -- your target's Next Shock shows right now: Next Shock and Target Tracker on, its spot there, Flame Shock's
@@ -4135,8 +4196,9 @@ local function Restyle()
 	end
 	pending.look = nil
 	-- your target's icons hang under the gate, not in the row: their text is sized for the row's scale
-	local ps = SV().showOn == "plate" and K.PLATE_SCALE or 1
+	-- (3.0.9.22: each debuff's own row)
 	for _, key in ipairs(DEBUFFS) do
+		local ps = H.Pos(key) == "plate" and K.PLATE_SCALE or 1
 		local look = DebuffLook(key)
 		local scaled = DebuffLook(key, Get(key, "size") * ps)
 		if E.parts[key] then StyleDebuff(E.parts[key], scaled) end
@@ -4259,7 +4321,7 @@ local CORE_EVENTS = { "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_
 	"UNIT_FACTION" }
 
 local function PlatePlacement()
-	return SV().showOn == "plate" or Get("purge", "showOn") == "plate"
+	return H.AnyAt("plate") or Get("purge", "showOn") == "plate"
 end
 
 local function SetListening()
@@ -4361,7 +4423,7 @@ function E.SyncMiss(on)
 	for _, key in ipairs(DEBUFFS) do
 		local m = E.miss[key]
 		if m then
-			m.host:SetShown(on and not demo.debuffs and placed.debuffs and E.bound and E.slotOk[key] and E.slotOn[key]
+			m.host:SetShown(on and not demo.debuffs and H.Placed(key) and E.bound and E.slotOk[key] and E.slotOn[key]
 				and tgt.warn and MissingOn(key) and ModeOK(key) or false)
 		end
 	end
@@ -4382,11 +4444,13 @@ Apply = function()
 		OnPlate.stale = true   -- (Anniversary: every plate's Magic buffs are read again)
 	end
 	H.debuffs:SetShown(demo.debuffs or (on and placed.debuffs) or false)
+	H.dPlate:SetShown(on and placed.dPlate or false)
+	H.dFrame:SetShown(on and placed.dFrame or false)
 	H.purge:SetShown(demo.purge or (on and placed.purge) or false)
 	for key, c in pairs(cells) do
 		local show = on and not demo.debuffs and c.slot and CellWanted(key) or false
 		c.frame:SetShown(show)
-		if c.g then c.g:SetShown(show and placed.debuffs) end   -- (Anniversary: the icon's spot under the gate)
+		if c.g then c.g:SetShown(show and H.Placed(key)) end   -- (Anniversary: the icon's spot under the gate)
 	end
 	if E.tc then
 		if E.enabled ~= on then
@@ -4395,7 +4459,7 @@ Apply = function()
 		end
 		for _, key in ipairs(DEBUFFS) do
 			local c = cells[key]
-			SlotEnable(key, on and not demo.debuffs and placed.debuffs and c ~= nil and c.slot and CellWanted(key) or false)
+			SlotEnable(key, on and not demo.debuffs and H.Placed(key) and c ~= nil and c.slot and CellWanted(key) or false)
 		end
 		SlotEnable("purge", on and not demo.purge and placed.purge and PurgeWanted() or false)
 		E.SyncMiss(on)
@@ -4538,19 +4602,19 @@ local function OnTargetChanged()
 	local w = OnPlate.WarnOK("target")
 	local apply = w ~= tgt.warn
 	tgt.warn = w
-	local oldD, oldP = H.debuffs.spPlate, H.purge.spPlate
+	local oldD, oldP = H.dPlate.spPlate, H.purge.spPlate
 	if PlatePlacement() then
-		local d, p, n = placed.debuffs, placed.purge, placed.ns
+		local d, p, n = placed.dPlate, placed.purge, placed.ns
 		PlaceDebuffs()
 		PlacePurge()
 		NS.Place()
-		if d ~= placed.debuffs or p ~= placed.purge or n ~= placed.ns then apply = true end
+		if d ~= placed.dPlate or p ~= placed.purge or n ~= placed.ns then apply = true end
 	end
 	if apply then Apply() else E.GateByHand(true) end
 	-- the plates your target left and came to: their entries step back in or aside, WoW's own icons come
 	-- back or hide, at once
 	-- (the plates it came to first: your target's container moves on to the new plate's row without turning off)
-	OnPlate.Touch(H.debuffs.spPlate)
+	OnPlate.Touch(H.dPlate.spPlate)
 	OnPlate.Touch(H.purge.spPlate)
 	OnPlate.Touch(oldD)
 	OnPlate.Touch(oldP)
@@ -4603,11 +4667,12 @@ function OnPlate.Event(event, unit)
 	else
 		OnPlate.Detach(unit)
 		-- the plate a spot hangs off is going (the game may still name it your target's)
-		if plate and (plate == H.debuffs.spPlate or plate == H.purge.spPlate) then
-			if plate == H.debuffs.spPlate then
-				-- (Next Shock sits on your debuffs' Flame Shock: off with them; NS.Place puts it back with the plate)
-				placed.debuffs, placed.ns, H.debuffs.spPlate = false, false, nil
-				Park(H.debuffs)
+		if plate and (plate == H.dPlate.spPlate or plate == H.purge.spPlate) then
+			if plate == H.dPlate.spPlate then
+				-- (Next Shock sits on Flame Shock: off with it when it is in this row; NS.Place puts it back with the plate)
+				placed.dPlate, H.dPlate.spPlate = false, nil
+				if H.Pos("fs") == "plate" then placed.ns = false end
+				Park(H.dPlate)
 			end
 			if plate == H.purge.spPlate then
 				H.purge.spPlate = nil
@@ -4738,6 +4803,8 @@ end)
 -- ---------------------------------------------------------------------------
 local function HideAll()
 	if H.debuffs then H.debuffs:Hide() end
+	if H.dPlate then H.dPlate:Hide() end
+	if H.dFrame then H.dFrame:Hide() end
 	if H.purge then H.purge:Hide() end
 	if H.ns then H.ns:Hide() end
 	if H.plates then H.plates:Hide() end
@@ -4821,6 +4888,11 @@ function SP:TT_ResetLooks()
 end
 
 function SP:TT_Usable(key) return SPELL[key] ~= nil and Usable(key) end
+-- (3.0.9.22) a debuff's row for its own Position, and its icon's frame there (nil before they are made)
+function SP:TT_RowOf(key)
+	if not (key ~= "purge" and SPELL[key] and H.debuffs) then return nil end
+	return H.Row(key), cells[key] and cells[key].frame
+end
 function SP:TT_Known(key) return SPELL[key] ~= nil and Known(key) end
 
 -- (key: a spell's, or "ns": Next Shock's settings, the Next Shock tab)
@@ -4946,7 +5018,13 @@ do   -- (in a block: this chunk's locals are counted)
 
 	-- the page: where your debuffs show, how they line up, the gap between them
 	function SP:TT_GetPage(opt)
-		if opt == "showOn" or opt == "arrange" or opt == "spacing" or opt == "plateSpot"
+		-- (3.0.9.22) where your debuffs show is each one's own Position now: the setup tour's one choice reads
+		-- Flame Shock's (spot / plate / frame, as it always did) and sets all three
+		if opt == "showOn" then
+			local w = H.Pos("fs")
+			return w == "screen" and "spot" or w
+		end
+		if opt == "arrange" or opt == "spacing" or opt == "plateSpot"
 			or opt == "plateX" or opt == "plateY" or opt == "hideGame" then return SV()[opt] end
 		return nil
 	end
@@ -4954,6 +5032,11 @@ do   -- (in a block: this chunk's locals are counted)
 	function SP:TT_SetPage(opt, v)
 		local sv = SV()
 		if v == nil then v = DEFAULTS[opt] end
+		if opt == "showOn" then
+			if not PAGE.showOn[v] then return end
+			for _, key in ipairs(DEBUFFS) do self:TT_Set(key, "showOn", v == "spot" and "screen" or v) end
+			return
+		end
 		if opt == "spacing" then
 			v = tonumber(v)
 			if not v or v ~= v then return end
@@ -5097,6 +5180,10 @@ do   -- (in a block: this chunk's locals are counted)
 	local standinKeys = {}
 	local function StandinFrame(key) return standins.debuffs[key].host end
 
+	-- (3.0.9.22) Unlock UI: a spell whose Show On Every Enemy's Nameplate is off always has its box to
+	-- move, whatever else it is set to and whether or not it is on a target right now
+	local function OffPlates(key) return Get(key, "everyPlate") ~= true end
+
 	function SP:TargetTrackerDebuffsDemo(on)
 		EnsureHolders()
 		if on then
@@ -5105,7 +5192,7 @@ do   -- (in a block: this chunk's locals are counted)
 			local samples = { fs = "12", frs = "4", ss = "7" }
 			for _, key in ipairs(DEBUFFS) do
 				local s = standins.debuffs[key]
-				if Get(key, "shown") and Usable(key) then
+				if OffPlates(key) or (moveOnly == "debuffs" and Get(key, "shown") and Usable(key)) then
 					local look = DebuffLook(key)
 					if not s then
 						local host = CreateFrame("Frame", nil, H.debuffs)
@@ -5183,9 +5270,8 @@ do   -- (in a block: this chunk's locals are counted)
 			key = "ttdebuffs", label = "Target Tracker",
 			enabled = function()
 				if moveOnly == "debuffs" then return true end
-				if not (SV().enabled and SV().showOn == "spot") then return false end
 				for _, key in ipairs(DEBUFFS) do
-					if Get(key, "shown") and Usable(key) then return true end
+					if OffPlates(key) then return true end
 				end
 				return false
 			end,
@@ -5199,7 +5285,7 @@ do   -- (in a block: this chunk's locals are counted)
 			key = "ttpurge", label = "Target Tracker: Purge",
 			enabled = function()
 				if moveOnly == "purge" then return true end
-				return SV().enabled and Get("purge", "shown") and Get("purge", "showOn") == "screen" and Usable("purge") or false
+				return OffPlates("purge")
 			end,
 			save = function(frame) SaveSpot("purge", frame) end,
 			reset = function()
@@ -5383,6 +5469,10 @@ do   -- (in a block: this chunk's locals are counted; the preview's own things l
 		-- your debuffs (the real look: the same parts the game's buttons get), and another enemy's row
 		s.block = CreateFrame("Frame", nil, s)
 		s.gblock = CreateFrame("Frame", nil, s)
+		-- (3.0.9.22) each debuff's own Position: the ones on your target's nameplate and under the target frame
+		-- in blocks of their own (s.block: Anywhere on Screen)
+		s.blocks = { screen = s.block, plate = CreateFrame("Frame", nil, s), frame = CreateFrame("Frame", nil, s) }
+		s.lists = { screen = {}, plate = {}, frame = {} }
 		s.icons, s.gicons = {}, {}
 		for _, key in ipairs(DEBUFFS) do
 			for _, set in ipairs({ { s.icons, s.block }, { s.gicons, s.gblock } }) do
@@ -5428,24 +5518,34 @@ do   -- (in a block: this chunk's locals are counted; the preview's own things l
 		local s = P.stage
 		if not s then return end
 		local sv = SV()
-		local where, pWhere = sv.showOn, Get("purge", "showOn")
+		local pWhere = Get("purge", "showOn")
 		local sc = K.PLATE_SCALE
-		-- the debuffs that show (shown, and on this game version)
-		local list = s.list
+		-- the debuffs that show (shown, and on this game version), each in the block of its own Position
+		local list, lists = s.list, s.lists
 		wipe(list)
+		for _, l in pairs(lists) do wipe(l) end
 		for _, key in ipairs(DEBUFFS) do
-			s.icons[key].host:Hide()
-			if Get(key, "shown") and Usable(key) then list[#list + 1] = key end
+			local host = s.icons[key].host
+			host:Hide()
+			if Get(key, "shown") and Usable(key) then
+				list[#list + 1] = key
+				local w = H.Pos(key)
+				lists[w][#lists[w] + 1] = key
+				if host:GetParent() ~= s.blocks[w] then host:SetParent(s.blocks[w]) end
+			end
 		end
-		local scale = 1
-		if where == "plate" then scale = sc end
-		-- the block, laid out as in play (its own spot on the stage)
-		local bw, bh = LayoutRow(s.block, list, P.Icon, scale)
-		s.block:SetSize(bw, bh)
-		s.block:ClearAllPoints()
-		for _, key in ipairs(list) do
-			StyleDebuff(s.icons[key], DebuffLook(key, Get(key, "size") * scale))
-			s.icons[key].demoStart = nil
+		-- the blocks, laid out as in play (each its own spot on the stage)
+		local bw, bh, pbw, pbh, fbw, fbh
+		for w, block in pairs(s.blocks) do
+			local scale = w == "plate" and sc or 1
+			local x, y = LayoutRow(block, lists[w], P.Icon, scale)
+			block:SetSize(x, y)
+			block:ClearAllPoints()
+			for _, key in ipairs(lists[w]) do
+				StyleDebuff(s.icons[key], DebuffLook(key, Get(key, "size") * scale))
+				s.icons[key].demoStart = nil
+			end
+			if w == "screen" then bw, bh = x, y elseif w == "plate" then pbw, pbh = x, y else fbw, fbh = x, y end
 		end
 		local purgeShown = Get("purge", "shown") and Usable("purge")
 		local pp = s.purge
@@ -5480,19 +5580,19 @@ do   -- (in a block: this chunk's locals are counted; the preview's own things l
 		end
 		-- the two pretend nameplates' rows and Purges go on their plates first (each plate with its parts: top,
 		-- bottom, left, right), so the stage is made wide enough for the wider one (the pane fits the stage)
-		local onPlate = where == "plate" and #list > 0
+		local onPlate = #lists.plate > 0
 		local purgeOnPlate = purgeShown and pWhere == "plate"
 		local pt, pb, pl, pr   -- your target's plate
 		if onPlate or purgeOnPlate then
 			pt, pb, pl, pr = 0, 24, 0, 112
 			local mid, rowRight = 18, 0
 			if onPlate then
-				local t, b, l, r = P.PlaceRow(s.block, s.plate, bw, bh, sv)
+				local t, b, l, r = P.PlaceRow(s.blocks.plate, s.plate, pbw, pbh, sv)
 				pt, pb, pl, pr, mid, rowRight = min(pt, t), max(pb, b), min(pl, l), max(pr, r), (t + b) / 2, r
 			end
 			if purgeOnPlate then
 				local row = nil
-				if onPlate and sv.plateSpot == "right" then row = s.block end
+				if onPlate and sv.plateSpot == "right" then row = s.blocks.plate end
 				local t, b, l, r = P.PlacePurge(pp.host, s.plate, row, mid, rowRight, psize)
 				pt, pb, pl, pr = min(pt, t), max(pb, b), min(pl, l), max(pr, r)
 			end
@@ -5523,13 +5623,13 @@ do   -- (in a block: this chunk's locals are counted; the preview's own things l
 		s.tf:SetPoint("TOPLEFT", s, "TOPLEFT", tfx, -4)
 		local cursor = 4 + 104
 		-- under the target frame (as in play: Purge goes under your debuffs there)
-		if where == "frame" and #list > 0 then
-			s.block:SetPoint("TOPLEFT", s, "TOPLEFT", tfx + 24 + K.FRAME_X, -(4 + 100 - K.FRAME_Y))
-			cursor = 4 + 100 - K.FRAME_Y + bh
+		if #lists.frame > 0 then
+			s.blocks.frame:SetPoint("TOPLEFT", s, "TOPLEFT", tfx + 24 + K.FRAME_X, -(4 + 100 - K.FRAME_Y))
+			cursor = 4 + 100 - K.FRAME_Y + fbh
 		end
 		if purgeShown and pWhere == "frame" then
 			local y = 4 + 100 - K.FRAME_Y
-			if where == "frame" and #list > 0 then y = cursor + 10 end
+			if #lists.frame > 0 then y = cursor + 10 end
 			pp.host:SetScale(1)
 			pp.host:ClearAllPoints()
 			pp.host:SetPoint("TOPLEFT", s, "TOPLEFT", tfx + 24 + K.FRAME_X, -y)
@@ -5543,7 +5643,7 @@ do   -- (in a block: this chunk's locals are counted; the preview's own things l
 			cursor = plateTop + pb
 		end
 		-- the spots you place
-		if where == "spot" and #list > 0 then
+		if #lists.screen > 0 then
 			s.block:SetPoint("TOPLEFT", s, "TOPLEFT", (W - bw) / 2, -(cursor + 20))
 			cursor = cursor + 20 + bh
 		end

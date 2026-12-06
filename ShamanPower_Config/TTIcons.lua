@@ -306,12 +306,14 @@ function Row:Repaint()
 	end
 end
 
--- what the page's own rows show or hide by (ShamanPowerOptions.lua): where your debuffs
--- show and each one's Every Nameplate (the Nameplates section), Purge's Show On (Move Purge)
+-- what the page's own rows show or hide by (ShamanPowerOptions.lua): each debuff's Position
+-- (Move the Debuffs, the Nameplates section) and Every Nameplate, Purge's Position (Move Purge)
 local LAYOUT_DEBUFFS = { "fs", "frs", "ss" }
 local function LayoutKey()
-	local k = tostring(TT("TT_GetPage", "showOn")) .. "|" .. tostring(Get("purge", "showOn"))
-	for _, key in ipairs(LAYOUT_DEBUFFS) do k = k .. "|" .. tostring(Get(key, "everyPlate")) end
+	local k = tostring(Get("purge", "showOn"))
+	for _, key in ipairs(LAYOUT_DEBUFFS) do
+		k = k .. "|" .. tostring(Get(key, "everyPlate")) .. "|" .. tostring(Get(key, "showOn"))
+	end
 	return k
 end
 
@@ -651,14 +653,18 @@ local function MenuItems(key)
 		items[#items + 1] = missing
 	end
 	items[#items + 1] = { separator = true }
-	-- where it sits
+	-- where it sits (3.0.9.22: Flame Shock, Frost Shock and Stormstrike each have their own Position too; it was
+	-- the page's Where Your Debuffs Show)
+	items[#items + 1] = { text = key == "purge" and "Position & Keys" or "Position", label = true }
+	local pos = ChoiceRow(key, "Position", "showOn", SHOWON_CHOICES, PIC.none)
 	if key == "purge" then
-		items[#items + 1] = { text = "Position & Keys", label = true }
-		local pos = ChoiceRow(key, "Position", "showOn", SHOWON_CHOICES, PIC.none)
 		pos.tip = "Where Purge shows: a spot you place on your screen (Move Purge on this page), on your target's"
 			.. " nameplate, or under the target frame."
-		items[#items + 1] = pos
+	else
+		pos.tip = "Where your " .. name .. " shows on your target: a spot you place on your screen (Move the Debuffs"
+			.. " on this page), on your target's nameplate, or under the target frame."
 	end
+	items[#items + 1] = pos
 	local off = OffPlaces(key)
 	local plates = OnOffRow(key, "Show On Every Enemy's Nameplate", "everyPlate", PIC.plain)
 	if key == "purge" then

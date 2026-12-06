@@ -49,6 +49,7 @@ local PAD_SHORT = { PAD1 = "A", PAD2 = "B", PAD3 = "X", PAD4 = "Y", PADDUP = "DU
 local function shortKey(key)
 	if not key then return nil end
 	key = key:gsub("CTRL%-", "C-"):gsub("ALT%-", "A-"):gsub("SHIFT%-", "S-")
+	key = key:gsub("META%-", "SUPER-")   -- (3.0.9.22, the owner 12-05: the Cmd / Super key reads SUPER)
 	key = key:gsub("NUMPAD", "N"):gsub("BUTTON", "M"):gsub("MOUSEWHEELUP", "MWU"):gsub("MOUSEWHEELDOWN", "MWD")
 	if PAD_KEYS then key = key:gsub("PAD[%u%d]+$", function(pad) return PAD_SHORT[pad] or pad:gsub("^PAD", "") end) end
 	return key
@@ -252,6 +253,13 @@ end
 local MODIFIER_KEYS = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true,
 	LMETA = true, RMETA = true, UNKNOWN = true }
 
+-- the key with the modifiers held, in the game's order (ALT-CTRL-SHIFT-META-). (3.0.9.22, Suzy on Discord 11-30: a
+-- Mac's Command key (META) was left out, so Cmd+1 bound plain 1)
+local function chord(key)
+	return (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "")
+		.. (IsMetaKeyDown and IsMetaKeyDown() and "META-" or "") .. key
+end
+
 local Leave   -- forward
 
 local function onKey(_, key)
@@ -266,8 +274,7 @@ local function onKey(_, key)
 		return
 	end
 	if not hovered then return end
-	local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
-	bindKey(hovered, combo)
+	bindKey(hovered, chord(key))
 	refreshOverlays(); setHoverLine()
 end
 
@@ -275,8 +282,7 @@ end
 -- with the pad's trigger set to act as Shift, LT + A arrives as SHIFT-PAD1)
 local function onPadButton(_, button)
 	if not (hovered and type(button) == "string" and button:match("^PAD")) then return end
-	local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. button
-	bindKey(hovered, combo)
+	bindKey(hovered, chord(button))
 	refreshOverlays(); setHoverLine()
 end
 
@@ -287,8 +293,7 @@ local function onMouseButton(_, button)
 	if not hovered or type(button) ~= "string" then return end
 	local n = tonumber(button:match("^Button(%d+)$") or "")
 	if not n or n < 4 then return end
-	local combo = (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. "BUTTON" .. n
-	bindKey(hovered, combo)
+	bindKey(hovered, chord("BUTTON" .. n))
 	refreshOverlays(); setHoverLine()
 end
 
@@ -549,9 +554,7 @@ local function settingsChanged()
 	if reg then reg:NotifyChange("ShamanPower") end
 end
 
-local function withMods(key)
-	return (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "") .. key
-end
+local function withMods(key) return chord(key) end
 
 -- one key for the action (as in Keybind Mode): the new key, then its old keys let go; saved
 function SP:BindActionKey(action, key)

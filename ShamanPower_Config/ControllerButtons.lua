@@ -48,6 +48,10 @@ local TIPS = {
 	air = "drops your Air totem.",
 	dropall = "drops all your totems.",
 	picker = "opens the totem picker: d-pad Left / Right picks the element, Up / Down scrolls, A picks, B closes.",
+	-- (3.0.9.22, coredump on Discord 12-02)
+	call1 = "puts Call of the Elements on Drop All, and your four totems follow it, in fights too. It needs Call Flyout on Drop All (Totem Bar > Clicks).",
+	call2 = "puts Call of the Ancestors on Drop All, and your four totems follow it, in fights too. It needs Call Flyout on Drop All (Totem Bar > Clicks).",
+	call3 = "puts Call of the Spirits on Drop All, and your four totems follow it, in fights too. It needs Call Flyout on Drop All (Totem Bar > Clicks).",
 }
 
 local List = { rows = {}, hints = {} }

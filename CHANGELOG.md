@@ -1,5 +1,39 @@
 # ShamanPower Changelog
 
+## v3.0.9.22 (2026-12-06)
+
+### After updating
+- After updating, fully close and restart the game once: 3.0.9.22 adds new files, and a /reload alone does not load them.
+
+### New
+- **Show Extra Totem Bars (WoW: Forever)** (Totem Bar > Style): Show Call of Elements Bar, Show Call of Ancestors Bar and Show Call of Spirits Bar. Each Call you've learned gets its own totem bar with its four totems (the ones you set on Totem Bar > Bar for that Call) and its own Drop All, so all your Calls can be on screen at once. Each bar moves on its own in Unlock UI; until you move it, it sits next to the totem bar. The bars copy the totem bar's layout, spacing, icon shape, borders and flyouts, and each one shows the time only for its own totems. For the Normal and TotemTimers styles. Call of the Elements starts on, the other two off.
+- **Mana Bar: Custom Text** (Bars > Mana Bar, under each text's Shows): write your own text and {mana}, {max}, {percent}, {missing} and {mp5} fill in, written the same way as the Shows choices. With {missing}, the text fades out at full mana, as Mana Missing does. Empty the box and Shows is back.
+- **Mana Bar: Shape** (Bars > Mana Bar > Look): Square, as always, or Rounded, with rounded corners on the whole bar. Thin Black and Dark follow the corners; a border texture draws its own corners around the rounded bar.
+- **Announce Grounding in /say** (Expiring Alerts: right-click Air Totems > When a Totem Is Destroyed): when your Grounding Totem goes before its time, it says "Grounding Totem used!" in /say inside dungeons and raids. Outside them the game doesn't let addons use /say, so it goes to party or raid chat instead (nothing while you're on your own). On WoW: Forever the game doesn't show addons which spell it took, so it says used, not which spell. Off to start.
+- **Switch to Call of the Elements, the Ancestors and the Spirits (WoW: Forever)** (Bars > Controller): set a button on any of the three lines, hold LB with it and the totem bar switches to that Call (Drop All casts it and the four totem buttons take its totems), in fights too. No button to start. Needs Call Flyout on Drop All (Totem Bar > Clicks).
+- **Lightning Bolt: Only Show At 5 Maelstrom Stacks (WoW: Forever)** (Ready Reminders: right-click Lightning Bolt > When Ready): the icon shows only while Maelstrom Weapon is at 5 stacks, in fights too. Off to start.
+- **Clearcasting: Progress Bar (WoW: Forever)** (Ready Reminders > Ready Flash: right-click Clearcasting): the time it has left as a bar draining below or above the icon.
+- **Improved Stormstrike as Wings (WoW: Forever)** (Ready Reminders: right-click Stormstrike > its buff): the buff can show as Maelstrom Weapon's Wings, with its time in the middle.
+- **Highlight On Mouseover** (Cooldown Bar > Clicks): an icon lights up under the mouse, as on the totem bar and in the flyouts.
+- **Hide Minion Nameplates (WoW: Forever)** (Totem Plates): turns WoW's own pet and guardian nameplates off and keeps the totems'.
+- **Count Other Shamans' Totems (WoW: Forever)** (a totem's right-click menu on Totem Bar > Bar): in a fight its button stays in color while you have that totem's buff from another shaman's totem too, not only from yours.
+
+### Changes
+- **Target Tracker:** Flame Shock, Frost Shock and Stormstrike each have their own Position in their right-click menu (Anywhere on Screen, Your Target's Nameplate or Under The Target Frame), and each one moves on its own in Unlock UI. This replaces the page's Where Your Debuffs Show.
+- **The Empty choice (WoW: Forever):** while Show Empty Choice in Flyouts is on, it sits on each element's Totems in the Flyouts line (Totem Bar > Bar). Drag it to move it in that flyout, or right-click it to hide it from that flyout.
+- **Mana Bar:** Icons Side can put the Mana Tide and potion icons above or below the bar (left, center or right), not only beside it.
+- **Out Of The Way:** the Mana Bar has its own line under Displays to Hide or Fade.
+
+### Fixes
+- **Totem Plates (WoW: Forever, with WoW's own nameplates):** after a while WoW's nameplates could start erroring (a flight was enough) and block targeting. ShamanPower no longer hides or shows WoW's nameplate frames; it only changes their opacity.
+- **Out Of The Way on Hide:** the totem bar and the Cooldown Bar could still show in a city, faded, when Hide Out of Combat was on too. Out Of The Way's own Hide or Fade wins now.
+- **Cooldown Bar:** Show Flyout set to Off on the weapon imbue still showed every imbue with a Grid totem bar and Same As The Totem Bar.
+- **Ready Reminders:** a weightstone or an oil left on your weapon kept the weapon imbue reminder away after your imbue faded.
+- **Keybind Mode:** the Cmd key on a Mac (Super on Linux) couldn't be used as a modifier. It works now and shows as SUPER, like S-SUPER-1.
+
+### Thanks
+- Thanks to Turtle, Didonko, coredump, Angus, Bobjee, uran0, Lixins, Dumb, splash, denko, gabagool, Vetax, bronka, Suzy and JloJlbKa_guMoHa for the ideas and reports.
+
 ## v3.0.9.21 (2026-11-29)
 
 ### New

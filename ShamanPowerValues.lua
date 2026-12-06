@@ -148,6 +148,7 @@ SHAMANPOWER_DEFAULT_VALUES = {
         swapFlyoutClickButtons = false,  -- Swap flyout mouse buttons (left=assign, right=cast instead of default)
         totemBarClickThrough = "off",  -- Click Through The Totem Bar: off / combat / always (ShamanPowerClickThrough.lua)
         cdbarClickThrough = "off",     -- Click Through The Cooldown Bar: off / combat / always
+        cdbarMouseoverHighlight = false,  -- (3.0.9.22) Cooldown Bar > Clicks > Highlight On Mouseover
         cdbarHideOutOfCombat = false,  -- Appearance > Visibility > Cooldown Bar Auto-Hide: Hide Out of Combat (3.0.9)
         cdbarFadeInsteadOfHide = false,  -- ... fade to cdbarFadeOpacity instead of hiding
         cdbarFadeOpacity = 0.25,       -- ... the faded opacity (cdbarFadeSmooth: nil = glide, false = at once)
@@ -263,6 +264,9 @@ SHAMANPOWER_DEFAULT_VALUES = {
         droppedDurationOn = "both",
         droppedTimerOn = "both",
         droppedPulseOn = "both",
+        -- (3.0.9.22, WoW: Forever) Call Bars: Show Call of Elements / Ancestors / Spirits Bar (callBarShown[page]: Elements
+        -- on unless false, the other two off unless true), each on its own spot once moved (display.callBarSpots[page]).
+        -- ShamanPowerCallBars.lua
         -- Quick Totems (3.0.9.14, ShamanPowerQuickTotems.lua): up to two small buttons at each element button's corners,
         -- each dropping a totem picked in its right-click menu on Totem Bar > Bar (quickTotemPicks: { earth = { idx, idx } })
         quickTotems = false,
@@ -757,6 +761,16 @@ ShamanPower.EnchantIDToImbue = {
     [1] = 4, [6] = 4, [29] = 4, [503] = 4, [504] = 4, [683] = 4,
     [1663] = 4, [1664] = 4, [2632] = 4, [2633] = 4, [3018] = 4, [7568] = 4,
 }
+
+-- (3.0.9.22) a weapon's temporary enchant (has, its enchant ID from GetWeaponEnchantInfo) is a shaman imbue: a
+-- weightstone or an oil alone on the weapon is not (the read hands one over when no imbue is there). One the game
+-- hides (a fight on WoW: Forever), or with no ID, counts as before.
+function ShamanPower:EnchantIsImbue(has, id)
+    if issecretvalue and (issecretvalue(has) or issecretvalue(id)) then return true end
+    if not has then return false end
+    if id == nil then return true end
+    return self.EnchantIDToImbue[id] ~= nil
+end
 
 -- Combined imbue definitions for dual wield
 -- These are virtual "spells" that cast one imbue on main hand, another on off hand

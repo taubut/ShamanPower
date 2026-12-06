@@ -33,19 +33,24 @@ local Pad = {}
 SP.ControllerPad = Pad
 
 -- the list's order (the Controller page) and the layer's actions
-Pad.ORDER = { "layer", "earth", "fire", "water", "air", "dropall", "picker" }
-Pad.ACTIONS = { "earth", "fire", "water", "air", "dropall" }   -- SP.Controller:TargetButton keys
+-- ((3.0.9.22, coredump on Discord 12-02) the three Switch to Call lines: each presses that Call's button in the
+-- Call Flyout on Drop All, so the bar (and the controller bar, which presses the bar's buttons) takes that Call's
+-- totems, in fights too. No button to start: they take nothing from the pad until set.)
+Pad.ORDER = { "layer", "earth", "fire", "water", "air", "dropall", "picker", "call1", "call2", "call3" }
+Pad.ACTIONS = { "earth", "fire", "water", "air", "dropall", "call1", "call2", "call3" }   -- SP.Controller:TargetButton keys
 Pad.RECOMMENDED = {
 	layer = "PADLSHOULDER",
 	earth = "PADDUP", fire = "PADDRIGHT", water = "PADDDOWN", air = "PADDLEFT",
 	dropall = "PAD1",
 	picker = "PADRSHOULDER",
+	call1 = "", call2 = "", call3 = "",
 }
 Pad.LABEL = {
 	layer = "Hold For ShamanPower's Buttons",
 	earth = "Earth Totem", fire = "Fire Totem", water = "Water Totem", air = "Air Totem",
 	dropall = "Drop All",
 	picker = "Open Totem Picker",
+	call1 = "Switch to Call of the Elements", call2 = "Switch to Call of the Ancestors", call3 = "Switch to Call of the Spirits",
 }
 Pad.PICKER_BUTTON = "ShamanPowerControllerPickerOpen"   -- (agent PICKER's secure button)
 
@@ -294,6 +299,7 @@ function Pad:Apply()
 		return false
 	end
 	self.pending = nil
+	self.callTargets = self:CallTargets()
 	local active = self:Active()
 	if not handler then
 		if not active then return true end   -- never used: nothing to release
@@ -322,6 +328,12 @@ end
 -- ---------------------------------------------------------------------------
 -- Once each (a later SP.Controller table is hooked when it shows up).
 local function Reapply() Pad:Apply() end
+-- which Switch to Call lines have a button to press now ("1" each): the Call Flyout on, the Call learned
+function Pad:CallTargets()
+	local s = ""
+	for page = 1, 3 do s = s .. (Target("call" .. page) and "1" or "0") end
+	return s
+end
 function Pad:Wire()
 	local C = Controller()
 	if C and C.OnChange and self.wiredController ~= C then
@@ -334,6 +346,12 @@ function Pad:Wire()
 	if SP.SetupKeybindings then hooksecurefunc(SP, "SetupKeybindings", Reapply) end
 	if SP.OnProfileChanged then hooksecurefunc(SP, "OnProfileChanged", Reapply) end
 	if SP.OnOnOff then SP:OnOnOff(Reapply) end
+	-- (3.0.9.22) the Call Flyout coming or going (Totem Bar > Clicks), or a Call learned: the Switch to Call lines
+	if SP.RefreshCallFlyout then
+		hooksecurefunc(SP, "RefreshCallFlyout", function()
+			if Pad.callTargets ~= Pad:CallTargets() then Pad:Apply() end
+		end)
+	end
 end
 
 local watcher = CreateFrame("Frame")

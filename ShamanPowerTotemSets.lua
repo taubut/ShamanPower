@@ -765,10 +765,11 @@ end
 -- bar should be left alone (no API, sync turned off, element kept out of Drop
 -- All, or a totem the slot does not take). Used by the flyouts' "multispell"
 -- helpers, which are the only way to write the bar during a fight.
-function SP:TotemBarSlotSpell(element, totemIndex)
+function SP:TotemBarSlotSpell(element, totemIndex, page)
 	if not haveAPI() then return nil end
 	-- (3.0.9.9) the Call the bar is on (Drop All's flyout); the sync option is Call of the Elements' only
-	local page = self:CallPage()
+	-- ((3.0.9.22) page: another Call's, for a Call bar's flyout (ShamanPowerCallBars.lua))
+	page = page or self:CallPage()
 	if page == 1 and self.opt.totemSetsSyncAssignments == false then return nil end
 	local exclude = {
 		[1] = self.opt.excludeEarthFromDropAll, [2] = self.opt.excludeFireFromDropAll,
@@ -835,6 +836,7 @@ function SP:CallFlyoutOn()
 	if not (o and o.dropAllCallFlyout == true and o.dropAllUsesTotemSets ~= false and o.showTotemFlyouts) then return false end
 	if self:IsOff() or self:FlyoutBoxMode() or not self:HasTotemSets() then return false end
 	if self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar() then return false end
+	if self.CallBarsMain and self:CallBarsMain() then return false end   -- (3.0.9.22) Call Bars: each Call has its own bar
 	return true
 end
 
@@ -1359,8 +1361,9 @@ function SP:RefreshCallFlyout()
 	local d = _G.ShamanPowerAutoDropAll
 	if not d or not self.opt then return end
 	-- the switch went off, or Drop All stopped casting the Calls: Elements back first
+	-- ((3.0.9.22) not while Call Bars keeps the bar on its first Call: ShamanPowerCallBars.lua)
 	if self:CallPage() ~= 1 and (self.opt.dropAllCallFlyout ~= true or self.opt.dropAllUsesTotemSets == false)
-		and haveAPI() and not CALL.reverting then
+		and haveAPI() and not CALL.reverting and not (self.CallBarsMain and self:CallBarsMain()) then
 		CALL.reverting = true
 		local ok, err = pcall(self.SelectCall, self, 1)
 		CALL.reverting = nil

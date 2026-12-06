@@ -267,6 +267,126 @@ function MB.Make()
 	return f
 end
 
+-- (3.0.9.22, a player via the owner 12-06: "ROUNDED corners on the mana bar"; the owner: "add a real rounded shape
+-- for the mana bar, so it has nice rounded corners, just let people toggle on or off what shape they want") Shape:
+-- Square (as always) or Rounded. Rounded: every part of the bar takes the same corners through masks (Media/Textures/
+-- Mask_Bar*, made by tools/make_bar_corners.py), each picture's edge carried on past it (CLAMP). In game (12-06) the
+-- game took only three masks on a picture (the fourth corner stayed square), and dropped a picture's masks when the
+-- bar was laid out again (the setting on, 0 masks on the fill). So: at most two masks on any picture, and after every
+-- layout (and every fill change) each picture's masks are checked against the game's own list and put back.
+--   the bar's inside (background, fill, vignette, Next Cast Mark, the gold line): one mask per end (Mask_BarEnd_L/R),
+--     a square as high as the inside, rounding both corners there: radius MB.CORNER_Q of that height
+--   Thin Black / Dark: each edge cut round at its own two corners (Mask_BarCorner_*), and in each corner a black
+--     square cut to a quarter ring (its corner mask, and Mask_BarHole_* taking out the inside): the border's corners
+--     around the inside's, the same center
+-- A border texture draws its own corners; the bar inside it is rounded. A mask works only on its own frame's textures:
+-- each frame its own masks, made the first time Rounded is picked.
+local CORNERS = { "TL", "TR", "BL", "BR" }
+local CORNER_AT = { TL = "TOPLEFT", TR = "TOPRIGHT", BL = "BOTTOMLEFT", BR = "BOTTOMRIGHT" }
+local CORNER_IN = { TL = { 1, -1 }, TR = { -1, -1 }, BL = { 1, 1 }, BR = { -1, 1 } }
+local EDGE_CORNERS = { { "TL", "TR" }, { "BL", "BR" }, { "TL", "BL" }, { "TR", "BR" } }   -- (f.edges: top, bottom, left, right)
+local MASKS = "Interface\\AddOns\\ShamanPower\\Media\\Textures\\Mask_Bar"
+MB.CORNER_Q = 0.35   -- (Mask_BarEnd_L/R are drawn for it: tools/make_bar_corners.py Q)
+-- one mask of `host`, made once
+local function Mask(host, key, file)
+	host.spRound = host.spRound or {}
+	local m = host.spRound[key]
+	if not m then
+		m = host:CreateMaskTexture()
+		m:SetTexture(MASKS .. file, "CLAMP", "CLAMP")
+		host.spRound[key] = m
+	end
+	return m
+end
+-- `host`'s two end masks on the ends of the bar's inside (f.bar), each as wide as the inside is high; the list kept
+local function Ends(host, bar, hi)
+	local l, r = Mask(host, "endL", "End_L"), Mask(host, "endR", "End_R")
+	l:ClearAllPoints(); l:SetPoint("TOPLEFT", bar, "TOPLEFT"); l:SetPoint("BOTTOMLEFT", bar, "BOTTOMLEFT"); l:SetWidth(hi)
+	r:ClearAllPoints(); r:SetPoint("TOPRIGHT", bar, "TOPRIGHT"); r:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT"); r:SetWidth(hi)
+	host.spRound.ends = host.spRound.ends or { l, r }
+	return host.spRound.ends
+end
+-- the masks a texture should have (nil: none), checked against the game's own list
+local function Keep(t, want)
+	if not t then return end
+	local had = t.spMasks
+	if had and had ~= want then
+		for _, m in ipairs(had) do pcall(t.RemoveMaskTexture, t, m) end
+	end
+	t.spMasks = want
+	if not want then return end
+	local n = t:GetNumMaskTextures()
+	if secret(n) then return end
+	for _, m in ipairs(want) do
+		local on = false
+		for i = 1, n do if t:GetMaskTexture(i) == m then on = true break end end
+		if not on then t:AddMaskTexture(m) end
+	end
+end
+function MB.Rounded() return Look("manaBarShape") == "rounded" end
+-- the corners' radius inside the border (ri) and outside it (r)
+function MB.Radius(h, e)
+	local ri = MB.CORNER_Q * math.max(1, h - 2 * e)
+	return ri + e, ri
+end
+-- the fill and the Next Cast Mark: the game redraws them on every change, their masks checked again
+function MB.KeepFill(f)
+	local t = f.bar:GetStatusBarTexture()
+	if t and t.spMasks then Keep(t, t.spMasks) end
+	t = f.cost:GetStatusBarTexture()
+	if t and t.spMasks then Keep(t, t.spMasks) end
+end
+function MB.Shape(f, _, h, e)
+	local on = MB.Rounded()
+	local ring = on and e > 0
+	local fill, cost = f.bar:GetStatusBarTexture(), f.cost:GetStatusBarTexture()
+	local r, ri = MB.Radius(h, e)
+	local hi = math.max(1, h - 2 * e)
+	local inF, inBar, inCost, inOver
+	if on then
+		inF, inBar, inCost, inOver = Ends(f, f.bar, hi), Ends(f.bar, f.bar, hi), Ends(f.cost, f.bar, hi), Ends(f.over, f.bar, hi)
+	end
+	if ring then
+		local R = f.spRound
+		for _, c in ipairs(CORNERS) do
+			local o, k, s = Mask(f, "outer" .. c, "Corner_" .. c), Mask(f, "hole" .. c, "Hole_" .. c), CORNER_IN[c]
+			o:ClearAllPoints(); o:SetSize(2 * r, 2 * r); o:SetPoint(CORNER_AT[c], f, CORNER_AT[c], 0, 0)
+			k:ClearAllPoints(); k:SetSize(ri, ri); k:SetPoint(CORNER_AT[c], f, CORNER_AT[c], s[1] * e, s[2] * e)
+			R["ring" .. c] = R["ring" .. c] or { o, k }
+		end
+		if not R.edge then
+			R.edge = {}
+			for i, two in ipairs(EDGE_CORNERS) do R.edge[i] = { R["outer" .. two[1]], R["outer" .. two[2]] } end
+		end
+		f.ring = f.ring or {}
+		for _, c in ipairs(CORNERS) do
+			local t = f.ring[c]
+			if not t then
+				t = f:CreateTexture(nil, "BORDER", nil, 1)
+				t:SetColorTexture(0, 0, 0, 1)
+				f.ring[c] = t
+			end
+			t:ClearAllPoints()
+			t:SetSize(r, r)
+			t:SetPoint(CORNER_AT[c], f, CORNER_AT[c], 0, 0)
+		end
+	end
+	-- (last, after every point is set: what the game dropped is put back)
+	for _, c in ipairs(CORNERS) do
+		local t = f.ring and f.ring[c]
+		if t then
+			t:SetShown(ring)
+			Keep(t, ring and f.spRound["ring" .. c] or nil)
+		end
+	end
+	for i = 1, 4 do Keep(f.edges[i], ring and f.spRound.edge[i] or nil) end
+	Keep(f.bg, inF)
+	Keep(fill, inBar)
+	for i = 1, 2 do Keep(f.vig[i], inBar) end
+	Keep(cost, inCost)
+	Keep(f.fsr, inOver)
+end
+
 -- every look and layout setting onto the frame (a setting changed, a profile, a theme)
 function MB.Layout()
 	local f = MB.Make()
@@ -341,6 +461,7 @@ function MB.Layout()
 	f.fsr:ClearAllPoints()
 	f.fsr:SetPoint("BOTTOMLEFT", f.bar, "BOTTOMLEFT", 0, 0)
 	f.fsr:SetHeight(math.max(2, math.floor((h - 2 * e) * 0.18)))
+	MB.Shape(f, w, h, e)
 	MB.ReadyLayout()
 	MB.lowSig = nil
 end
@@ -374,6 +495,7 @@ function MB.CastStart(spellID)
 	f.cost:SetMinMaxValues(0, UnitPowerMax("player", 0))
 	f.cost:SetValue(cost)
 	f.cost:Show()
+	if MB.Rounded() then MB.KeepFill(f) end   -- (Shape: the game may drop the fill's masks on a change)
 end
 function MB.CastStop()
 	if MB.f then MB.f.cost:Hide() end
@@ -410,7 +532,7 @@ local LIVE = { regen5 = true }
 
 -- something moves: the gold line running, or Regen per 5 Seconds changing when it runs out
 function MB.Running(now)
-	return MB.InFsr(now) and (MB.Opt().fsr == true or MB.TextShows("regen5"))
+	return MB.InFsr(now) and (MB.Opt().fsr == true or MB.TextShows("regen5") or MB.CustomLive())
 end
 function MB.OnUpdate(_, elapsed)
 	local f = MB.f
@@ -421,8 +543,13 @@ function MB.OnUpdate(_, elapsed)
 	if MB.acc >= 0.1 or elapsed == nil then
 		MB.acc = 0
 		for i = 1, 2 do
-			local show = MB.TextOpt(i, "show")
-			if LIVE[show] then MB.LiveText(f.text[i], show, now) end
+			local c = MB.Custom(i)
+			if c then
+				if c.live then MB.CustomText(f.text[i], c, now) end
+			else
+				local show = MB.TextOpt(i, "show")
+				if LIVE[show] then MB.LiveText(f.text[i], show, now) end
+			end
 		end
 	end
 	if not MB.Running(now) then
@@ -495,13 +622,30 @@ function MB.BestPotion()
 	return best
 end
 
+-- (3.0.9.22, Bobjee on Discord 11-29: "above or below bar in addition to left or right") Icons Side: the icon's
+-- point, the bar's point, the gap, and the way the row runs from there (1 rightward, -1 leftward, 0 centered)
+MB.READY_SPOTS = {
+	right      = { p = "LEFT",        rp = "RIGHT",       x = 6,  y = 0,  dir = 1 },
+	left       = { p = "RIGHT",       rp = "LEFT",        x = -6, y = 0,  dir = -1 },
+	aboveleft  = { p = "BOTTOMLEFT",  rp = "TOPLEFT",     x = 0,  y = 4,  dir = 1 },
+	above      = { p = "BOTTOM",      rp = "TOP",         x = 0,  y = 4,  dir = 0 },
+	aboveright = { p = "BOTTOMRIGHT", rp = "TOPRIGHT",    x = 0,  y = 4,  dir = -1 },
+	belowleft  = { p = "TOPLEFT",     rp = "BOTTOMLEFT",  x = 0,  y = -4, dir = 1 },
+	below      = { p = "TOP",         rp = "BOTTOM",      x = 0,  y = -4, dir = 0 },
+	belowright = { p = "TOPRIGHT",    rp = "BOTTOMRIGHT", x = 0,  y = -4, dir = -1 },
+}
+-- the icons' size: with the bar's height
+function MB.ReadySize()
+	local h = tonumber(MB.Opt().height) or MB.H
+	return math.max(16, math.min(48, h + 10))
+end
+
 -- where the icons sit (Left / Right of the bar) and how big (with the bar's height)
 function MB.ReadyLayout()
 	local f = MB.f
 	if not f then return end
 	local o = MB.Opt()
-	local h = tonumber(o.height) or MB.H
-	local size = math.max(16, math.min(48, h + 10))
+	local size = MB.ReadySize()
 	f.ready:ClearAllPoints()
 	if o.readySide == "left" then f.ready:SetPoint("RIGHT", f, "LEFT", -6, 0)
 	else f.ready:SetPoint("LEFT", f, "RIGHT", 6, 0) end
@@ -535,21 +679,19 @@ function MB.ReadyScan()
 		potion.want, potion.id, potion.tex = true, pid, tex
 		potion.isReady = ItemCooldownReady(pid)
 	end
-	-- in a row from the bar outward (Mana Tide nearest)
-	local left = o.readySide == "left"
-	local prev, cooling = nil, false
+	-- in a row from the bar outward (Mana Tide nearest); above or below it: from that corner, or centered
+	local s = MB.READY_SPOTS[o.readySide or "right"] or MB.READY_SPOTS.right
+	local n, i, cooling = (tide.want and 1 or 0) + (potion.want and 1 or 0), 0, false
+	local step = MB.ReadySize() + 4
 	for _, b in ipairs({ tide, potion }) do
 		b:ClearAllPoints()
 		if b.want then
-			if prev then
-				if left then b:SetPoint("RIGHT", prev, "LEFT", -4, 0) else b:SetPoint("LEFT", prev, "RIGHT", 4, 0) end
-			else
-				if left then b:SetPoint("RIGHT", f.ready, "RIGHT", 0, 0) else b:SetPoint("LEFT", f.ready, "LEFT", 0, 0) end
-			end
+			local off = (s.dir == 0) and (i - (n - 1) / 2) or (i * s.dir)
+			b:SetPoint(s.p, f, s.rp, s.x + off * step, s.y)
+			i = i + 1
 			b.dark:SetTexture(b.tex or 134400)
 			b.lit.icon:SetTexture(b.tex or 134400)
 			b:Show()
-			prev = b
 			if not b.isReady then cooling = true end
 		else
 			b:Hide()
@@ -607,6 +749,81 @@ function MB.Text(fs, show, cur, max, pct, missing, hidden)
 	end
 end
 
+-- (3.0.9.22, Didonko on Discord) Custom Text: the player's own text with {tokens}, shown in place of
+-- Shows while its box has text (Shows stays as it is). Each token writes what its Shows choice writes,
+-- the same way (MB.Text above): {mana} Mana, {max} Max Mana, {percent} Percent, {missing} Mana Missing
+-- (and, as Mana Missing, the text fades out at full mana), {mp5} Regen per 5 Seconds.
+do
+	local CUSTOM = { mana = "%s", max = "%s", percent = "%.0f%%", missing = "-%s", mp5 = "%s" }
+	local parsed = {}
+	-- what the player typed, as it is: a % stays a %, a | stays a |
+	local function Literal(s) return (s:gsub("%%", "%%%%"):gsub("|", "||")) end
+	function MB.ParseCustom(s)
+		local p = parsed[s]
+		if p then return p end
+		local fmt, kinds, pos = {}, {}, 1
+		while true do
+			local a, b, name = s:find("{(%w+)}", pos)
+			if not a then break end
+			local key = name:lower()
+			if CUSTOM[key] and #kinds < 10 then
+				fmt[#fmt + 1] = Literal(s:sub(pos, a - 1))
+				fmt[#fmt + 1] = CUSTOM[key]
+				kinds[#kinds + 1] = key
+			else
+				fmt[#fmt + 1] = Literal(s:sub(pos, b))   -- (not a token: as typed)
+			end
+			pos = b + 1
+		end
+		fmt[#fmt + 1] = Literal(s:sub(pos))
+		p = { fmt = table.concat(fmt), kinds = kinds }
+		for _, k in ipairs(kinds) do
+			if k == "mp5" then p.live = true end
+			if k == "missing" then p.missing = true end
+		end
+		parsed[s] = p
+		return p
+	end
+end
+-- a text's Custom Text, read (nil: its box is empty, Shows is used)
+function MB.Custom(i)
+	local s = MB.TextOpt(i, "custom")
+	if type(s) ~= "string" or not s:find("%S") then return nil end
+	return MB.ParseCustom(s)
+end
+-- {mp5} in a Custom Text: it changes while the five-second rule runs
+function MB.CustomLive()
+	for i = 1, 2 do
+		local c = MB.Custom(i)
+		if c and c.live then return true end
+	end
+	return false
+end
+-- {mp5}: as Regen per 5 Seconds ("+120 mp5"), blank while the game hides your regen (a fight on WoW: Forever)
+function MB.Mp5Part(now)
+	local base, casting = MB.Regen()
+	if not base then return "" end
+	local per = MB.InFsr(now) and casting or base
+	return ("+%d mp5"):format(math.floor(per * 5 + 0.5))
+end
+-- a Custom Text, from the values of the last painting
+function MB.CustomText(fs, p, now)
+	local v = MB.last
+	if not v then return end
+	fs:Show()
+	fs:SetAlpha(1)
+	local args = {}
+	for n, k in ipairs(p.kinds) do
+		if k == "mana" then args[n] = Comma(v.cur)
+		elseif k == "max" then args[n] = Comma(v.max)
+		elseif k == "percent" then args[n] = v.pct
+		elseif k == "missing" then args[n] = Comma(v.missing)
+		else args[n] = MB.Mp5Part(now) end
+	end
+	fs:SetFormattedText(p.fmt, unpack(args, 1, #p.kinds))
+	if p.missing and v.hidden ~= nil then fs:SetAlpha(v.hidden) end   -- (as Mana Missing: nothing at full mana)
+end
+
 -- the value onto the bar, the texts and the colors (every power change)
 function MB.Paint()
 	local f = MB.f
@@ -615,6 +832,7 @@ function MB.Paint()
 	f.bar:SetMinMaxValues(0, max)
 	f.bar:SetValue(cur)
 	f.cost:SetMinMaxValues(0, max)
+	if MB.Rounded() then MB.KeepFill(f) end   -- (Shape: the game may drop the fill's masks on a change)
 	local o = MB.Opt()
 	local show = o.show or "always"
 	local lowOn = o.lowOff ~= true
@@ -647,7 +865,18 @@ function MB.Paint()
 		under = (frac < (tonumber(o.readyAt) or MB.READY_AT)) and 1 or 0
 	end
 	MB.ReadyPaint(under)
-	for i = 1, 2 do MB.Text(f.text[i], MB.TextOpt(i, "show"), cur, max, pct or 0, missing or 0, notFull) end
+	local last = MB.last or {}
+	MB.last = last
+	last.cur, last.max, last.pct, last.missing, last.hidden = cur, max, pct or 0, missing or 0, notFull
+	local now = GetTime()
+	for i = 1, 2 do
+		local c = MB.Custom(i)
+		if c then
+			MB.CustomText(f.text[i], c, now)
+		else
+			MB.Text(f.text[i], MB.TextOpt(i, "show"), cur, max, pct or 0, missing or 0, notFull)
+		end
+	end
 	MB.Wake()
 end
 
@@ -870,6 +1099,12 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 	a.bgColor = { type = "color", name = "Background Color", hasAlpha = true, width = 1.0, disabled = Off,
 		desc = "The empty part of the bar: the bar's texture in this color.",
 		get = color("manaBarBgColor", MB.BG), set = setColor("manaBarBgColor") }
+	-- (3.0.9.22) Square as always, or Rounded corners (MB.Shape)
+	a.shape = { type = "select", name = "Shape", width = 1.0, disabled = Off,
+		desc = "Square, or Rounded: rounded corners on the whole bar, with Thin Black and Dark following them. A border"
+			.. " texture draws its own corners, and the bar inside it is rounded.",
+		values = { square = "Square", rounded = "Rounded" }, sorting = { "square", "rounded" },
+		get = look("manaBarShape", "square"), set = setLook("manaBarShape", "square") }
 	a.border = { type = "select", name = "Border", width = 1.0, disabled = Off,
 		values = { thin = "Thin Black", dark = "Dark (as Dark Icons)", none = "None", texture = "A Border Texture" },
 		sorting = { "thin", "dark", "none", "texture" },
@@ -889,10 +1124,22 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 	for i = 1, 2 do
 		local function tget(k) return function() return MB.TextOpt(i, k) end end
 		local function tset(k) return function(_, v) MB.SetTextOpt(i, k, v); SP:ManaBarChanged() end end
-		local function tOff() return Off() or MB.TextOpt(i, "show") == "none" end
+		local function tOff() return Off() or (MB.TextOpt(i, "show") == "none" and not MB.Custom(i)) end
 		a["t" .. i .. "show"] = { type = "select", name = "Shows", width = "full", disabled = Off,
 			desc = "Regen per 5 Seconds shows what comes back (less while the Five-Second Rule runs). On WoW: Forever the game hides your regen in a fight, so it is blank there.",
 			values = showV, sorting = showO, get = tget("show"), set = tset("show") }
+		-- (3.0.9.22, Didonko on Discord) your own text, under Shows; Shows stays as it is
+		a["t" .. i .. "custom"] = { type = "input", name = "Custom Text", width = "full", disabled = Off,
+			desc = "Write your own text. While this box has text, it shows instead of Shows; empty it to use Shows again."
+				.. "\n\n{mana} your mana (4,820)\n{max} your max mana (6,100)\n{percent} your mana in percent (79%)"
+				.. "\n{missing} the mana you're missing (-1,280). As with Mana Missing, the text is hidden at full mana."
+				.. "\n{mp5} your regen per 5 seconds (+120 mp5)"
+				.. "\n\nExample: {mana} / {max} ({percent})\n\nOn WoW: Forever the game hides your regen in a fight, so {mp5} is blank there.",
+			get = function() local s = MB.TextOpt(i, "custom"); return type(s) == "string" and s or "" end,
+			set = function(_, v)
+				MB.SetTextOpt(i, "custom", (type(v) == "string" and v:find("%S")) and v or nil)
+				SP:ManaBarChanged()
+			end }
 		a["t" .. i .. "spot"] = { type = "select", name = "Spot", width = 1.0, disabled = tOff,
 			desc = "Inside the bar (left, center, right), above or below it (left, center, right), or beside it.",
 			values = spotV, sorting = spotO, get = tget("spot"), set = tset("spot") }
@@ -911,7 +1158,7 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 			values = { none = "None", OUTLINE = "Outline", THICKOUTLINE = "Thick Outline" }, sorting = { "none", "OUTLINE", "THICKOUTLINE" },
 			get = tget("outline"), set = tset("outline") }
 		bands[i] = { header = "text" .. i .. "_header", name = (i == 1) and "Text" or "Second Text",
-			keys = { "t" .. i .. "show", "t" .. i .. "spot", "t" .. i .. "size", "t" .. i .. "x", "t" .. i .. "y", "t" .. i .. "color", "t" .. i .. "outline" } }
+			keys = { "t" .. i .. "show", "t" .. i .. "custom", "t" .. i .. "spot", "t" .. i .. "size", "t" .. i .. "x", "t" .. i .. "y", "t" .. i .. "color", "t" .. i .. "outline" } }
 	end
 	-- the extras
 	a.extras_desc = { type = "description", width = "full", name = "Things a shaman watches on a mana bar." }
@@ -947,7 +1194,9 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 	a.readyAt = { type = "range", name = "Light Up Under", min = 0.05, max = 0.95, step = 0.01, isPercent = true, width = 1.0,
 		disabled = readyOff, get = opt("readyAt", MB.READY_AT), set = set("readyAt") }
 	a.readySide = { type = "select", name = "Icons Side", width = 1.0, disabled = readyOff,
-		values = { right = "Right of the Bar", left = "Left of the Bar" }, sorting = { "right", "left" },
+		values = { right = "Right of the Bar", left = "Left of the Bar", aboveleft = "Above, Left", above = "Above, Center",
+			aboveright = "Above, Right", belowleft = "Below, Left", below = "Below, Center", belowright = "Below, Right" },
+		sorting = { "right", "left", "aboveleft", "above", "aboveright", "belowleft", "below", "belowright" },
 		get = opt("readySide", "right"), set = function(_, v) MB.Opt().readySide = (v ~= "right") and v or nil; SP:ManaBarChanged() end }
 	-- position
 	a.move = { type = "execute", name = "Move the Mana Bar", width = 1.25,
@@ -963,7 +1212,7 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 		SP.OrderSettingsBands(group, {
 			{ keys = { "intro", "enabled", "show" } },
 			{ header = "size_header", name = "Size", keys = { "width", "height" } },
-			{ header = "look_header", name = "Look", keys = { "texture", "colorMode", "color", "bgColor", "border",
+			{ header = "look_header", name = "Look", keys = { "texture", "colorMode", "color", "bgColor", "shape", "border",
 				"borderTexture", "borderSize", "borderColor" } },
 			bands[1], bands[2],
 			{ header = "extras_header", name = "Shaman Extras", keys = { "extras_desc", "low", "lowAt", "lowColor", "mark", "fsr",

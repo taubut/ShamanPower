@@ -250,6 +250,28 @@ SP.opt.manaBar.readySide = "left"
 SP:ManaBarChanged()
 local p1 = tide:GetPoint(1)
 checkEq("Icons Side: Left of the Bar", p1, "RIGHT")
+-- (3.0.9.22, Bobjee on Discord 11-29) above or below the bar too: from that corner, or centered
+local function at(b) local p, rel, rp, x, y = b:GetPoint(1) return p, rel, rp, x, y end
+local size = MB.ReadySize()
+SP.opt.manaBar.readySide = nil
+SP:ManaBarChanged()
+local rp0, _, rrp0, rx0 = at(tide)
+local _, _, _, rx1 = at(potion)
+check("Right of the Bar as before: Mana Tide 6 off the bar's right, the potion next to it",
+	rp0 == "LEFT" and rrp0 == "RIGHT" and rx0 == 6 and rx1 == 6 + size + 4)
+for _, c in ipairs({
+	{ "aboveleft", "BOTTOMLEFT", "TOPLEFT", 0, size + 4 }, { "aboveright", "BOTTOMRIGHT", "TOPRIGHT", 0, -(size + 4) },
+	{ "above", "BOTTOM", "TOP", -(size + 4) / 2, (size + 4) / 2 }, { "belowleft", "TOPLEFT", "BOTTOMLEFT", 0, size + 4 },
+	{ "below", "TOP", "BOTTOM", -(size + 4) / 2, (size + 4) / 2 }, { "belowright", "TOPRIGHT", "BOTTOMRIGHT", 0, -(size + 4) } }) do
+	SP.opt.manaBar.readySide = c[1]
+	SP:ManaBarChanged()
+	local p, rel, rp, x, y = at(tide)
+	local _, _, _, px, py = at(potion)
+	check("Icons Side " .. c[1] .. ": Mana Tide on the bar's " .. c[3] .. ", the potion beside it",
+		p == c[2] and rel == f and rp == c[3] and x == c[4] and px == c[5] and (y > 0) == (c[1]:find("above") ~= nil) and py == y)
+end
+local opt = SP.options.args.fluffy.args.manabar_page.args.readySide
+checkEq("the setting lists all eight", #opt.sorting, 8)
 SP.opt.manaBar.readySide = nil
 SPCompat.KnowsSpellID = function() return false end
 SP:ManaBarChanged()
@@ -309,6 +331,24 @@ check("an Unlock UI box", unlock ~= nil)
 local town
 for _, m in ipairs(SP.TOWN_MODULES or {}) do if m.key == "mb" then town = m end end
 check("In Town lists it", town ~= nil)
+-- (3.0.9.22) and Out Of The Way's Displays to Hide or Fade has its line: off, the Mana Bar keeps its own show and hide
+local townPage
+for _, g in pairs(SP.options.args) do
+	for _, sub in pairs(type(g) == "table" and type(g.args) == "table" and g.args or {}) do
+		if type(sub) == "table" and type(sub.args) == "table" and sub.args.townMod_mb then townPage = sub.args end
+	end
+end
+local mbLine = townPage and townPage.townMod_mb
+check("Out Of The Way has a Mana Bar line", mbLine ~= nil and not mbLine.hidden())
+if mbLine then
+	local keepOn, keepMods = SP.opt.hideInTown, SP.opt.townModules
+	SP.opt.hideInTown, SP.opt.townModules = true, {}
+	check("on to start: the Mana Bar follows it", mbLine.get() == true and SP:TownCovers("mb"))
+	mbLine.set(nil, false)
+	check("off: the Mana Bar keeps its own show and hide", mbLine.get() == false and not SP:TownCovers("mb"))
+	SP.opt.hideInTown, SP.opt.townModules = keepOn, keepMods
+	SP:TownRefresh(true)
+end
 -- the page: A119's rows in Shaman Extras
 local page = SP.options.args.fluffy.args.manabar_page
 local rows = page and page.args or {}

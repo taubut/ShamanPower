@@ -255,7 +255,8 @@ do
 		list = {
 			-- Improved Stormstrike: the talent 1223031 (trait node 104742, 2 points) gives the
 			-- buff 1238931 (15 s) when you Stormstrike
-			stormstrike = { ids = { 1238931 }, name = "Improved Stormstrike", talent = 1223031, node = 104742 },
+			-- wings: its Buff Display can be Maelstrom Weapon's wings, whole (3.0.9.22, Lixins on Discord 11-29)
+			stormstrike = { ids = { 1238931 }, name = "Improved Stormstrike", talent = 1223031, node = 104742, wings = true },
 			farseer = { ids = { 425336 }, name = "Rage of the Farseer" },               -- 25 s
 			ns = { ids = { 16188 }, name = "Nature's Swiftness", timed = false },        -- until your next Nature spell
 			-- Elemental Mastery is back since the 10-15 patch (build 70425), the 31-point Elemental
@@ -369,7 +370,9 @@ local ICON_KEYS = { "mode", "outOfRange", "readyEffect", "glowColor", "glowShape
 	-- (3.0.9.20, Rakii on Discord 11-22) Clearcasting's Time Left (ShamanPower_ReadyProcs.lua)
 	"procTime",
 	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: Only At 5 Maelstrom Stacks (ShamanPower_ReadyStacks.lua Bolt)
-	"mwFive" }
+	"mwFive",
+	-- (3.0.9.22) Lightning Bolt: Only Show At 5 Maelstrom Stacks (the same Bolt)
+	"mwHide" }
 local ICON_KEY = {}
 for _, k in ipairs(ICON_KEYS) do ICON_KEY[k] = true end
 local resolved = {}   -- [catalog key] = { gen = n, <setting> = value }: one table per icon, made once
@@ -543,6 +546,9 @@ local function imbueCooldown()
 	local read = (SPCompat and SPCompat.GetWeaponEnchantInfo) or GetWeaponEnchantInfo
 	local hasMain, mainMs, _, mainID, hasOff, offMs, _, offID = read()
 	if issecretvalue and (issecretvalue(hasMain) or issecretvalue(hasOff)) then return imbueLast.start, imbueLast.duration end
+	-- (3.0.9.22) only a shaman imbue counts as on: a weightstone or an oil left on the weapon after the imbue faded
+	-- kept the reminder away
+	if SP.EnchantIsImbue then hasMain, hasOff = SP:EnchantIsImbue(hasMain, mainID), SP:EnchantIsImbue(hasOff, offID) end
 	local map = SP.EnchantIDToImbue
 	local idx = (hasMain and map and map[mainID]) or (hasOff and map and map[offID]) or nil
 	if idx and SV().lastImbue ~= idx then SV().lastImbue = idx end
@@ -1803,6 +1809,8 @@ function SP:UpdateReadyReminderAppearance(key)
 	end
 	f.bar:SetStatusBarColor(color(IconOpt(e, "barColor"), 0.3, 0.8, 1.0))
 	if barStyle == "above" and namesOn then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f, "BOTTOM", 0, -3) end
+	-- (3.0.9.22) Clearcasting's Progress Bar shows whenever it does (ShamanPower_ReadyProcs.lua): its name under the bar
+	if e.proc and barStyle == "below" and namesOn then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f, "BOTTOM", 0, -(bh + 4)) end
 	if f.entry.combo then
 		applyShockLook(f)
 	elseif f.entry.imbue then
@@ -1819,6 +1827,7 @@ function SP:UpdateReadyReminderAppearance(key)
 	f:SetAlpha((IconOpt(e, "opacity") or 1) * (f.fade or 1))   -- (D51: below 1 only while faded)
 	if e.stacks and SP.ReadyStacks then SP.ReadyStacks.Appearance(f) end   -- (3.0.9.2) its stacks draw it
 	if e.proc and SP.ReadyProcs then SP.ReadyProcs.Appearance(f) end      -- (3.0.9.14) Clearcasting: the buff's look draws it
+	if e.key == "lightningbolt" and SP.ReadyStacks and SP.ReadyStacks.Bolt then SP.ReadyStacks.Bolt.Appearance(f) end   -- (3.0.9.22)
 	applyPos(f)
 	styleEngine(f)
 end
@@ -2298,6 +2307,11 @@ end
 -- ---------------------------------------------------------------------------
 Buff.CORNER = { tr = { "TOPRIGHT", -4, -4 }, tl = { "TOPLEFT", 4, -4 }, br = { "BOTTOMRIGHT", -4, 4 }, bl = { "BOTTOMLEFT", 4, 4 } }
 Buff.SIDES = { above = true, below = true, left = true, right = true, spot = true }
+-- (3.0.9.22, Lixins on Discord 11-29: the Stormstrike buff "like maelstrom did") Wings: Maelstrom Weapon's whole emblem
+-- (Blizzard's own, as Maelstrom's Wings at 5 stacks; it never builds up here), a box 3.125 x 1.5625 icon sizes, the time
+-- in its middle. Only a buff with b.wings (Improved Stormstrike). Placed as its own icon is (Position, Size, its own spot).
+Buff.WINGS_FILE, Buff.WINGS_W, Buff.WINGS_H = 450927, 3.125, 1.5625
+function Buff.OwnLike(look) return look == "own" or look == "wings" end
 
 function Buff.Clamp(v, lo, hi, def)
 	v = tonumber(v) or def
@@ -2379,6 +2393,9 @@ function Buff.NewParts(host)
 	for i = 1, 4 do P.edges[i] = art:CreateTexture(nil, "OVERLAY") end
 	P.ring = art:CreateTexture(nil, "OVERLAY")
 	P.ring:Hide()
+	P.wings = art:CreateTexture(nil, "ARTWORK", nil, 1)   -- (3.0.9.22) Wings
+	P.wings:SetAllPoints(art)
+	P.wings:Hide()
 	local tf = CreateFrame("Frame", nil, host)
 	tf:SetAllPoints(host)
 	tf:SetFrameLevel(art:GetFrameLevel() + 3)
@@ -2449,7 +2466,19 @@ function Buff.Paint(B)
 	local tsz = tonumber(IconOpt(entry, "buffTimeSize")) or 0   -- Time Left Size (0: each look's own size)
 	local function timeSize(auto) if tsz > 0 then return tsz end return auto end
 	Buff.Shape(P, ownShape)
-	if look == "swap" then
+	if P.wings then P.wings:Hide() end   -- (3.0.9.22: Wings only shows in its own look)
+	P.icon:SetAlpha(1)
+	if look == "wings" and P.wings then
+		-- (3.0.9.22) Wings: the emblem whole while the buff is on you, the time in its middle; no backing, edge or
+		-- icon (the game still puts the buff's icon on it: kept out of sight)
+		P.bg:Hide()
+		P.icon:SetAlpha(0)
+		Buff.Edges(P, 2, 2, 0, 0, 0, false, ownShape)
+		P.wings:SetTexture(Buff.WINGS_FILE); P.wings:SetTexCoord(0, 1, 0, 1); P.wings:Show()
+		SP:SetSPFont(P.time, "alerts", timeSize(math.max(10, math.floor(s * 0.3 + 0.5))), "OUTLINE")
+		P.time:ClearAllPoints()
+		P.time:SetPoint("CENTER", P.art, "CENTER", 0, 0)
+	elseif look == "swap" then
 		-- Replaces The Icon: the buff's own icon over this icon's picture while it is on (the
 		-- game paints it on WoW: Forever), with the time in the corner; the icon's border and
 		-- background stay as they are
@@ -2594,7 +2623,7 @@ function Buff.Layout(entry)
 	if not b then return end
 	local B = Buff.of[entry.key]
 	local look = IconOpt(entry, "buffLook")
-	if look ~= "corner" and look ~= "own" and look ~= "edge" and look ~= "swap" then look = "off" end
+	if look ~= "corner" and look ~= "own" and look ~= "edge" and look ~= "swap" and not (look == "wings" and b.wings) then look = "off" end
 	if look == "off" or not usable(entry) or not SV().enabled then   -- (Ready Reminders off: nothing made either)
 		if B then B.look = "off"; Buff.Switch(B, false, 0) end
 		return
@@ -2609,7 +2638,7 @@ function Buff.Layout(entry)
 	local S = IconOpt(entry, "iconSize") or 48
 	local side = IconOpt(entry, "buffSide")
 	B.look = look
-	B.side = (look == "own") and (Buff.SIDES[side] and side or "above") or nil
+	B.side = Buff.OwnLike(look) and (Buff.SIDES[side] and side or "above") or nil
 	B.timeOn = b.timed and IconOpt(entry, "buffTime") ~= false
 	B.gold = math.floor(Buff.Clamp(IconOpt(entry, "buffGoldUnder"), 0, 10, 3))
 	local parent = (look == "edge" or look == "swap") and f or UIParent
@@ -2626,6 +2655,12 @@ function Buff.Layout(entry)
 		B.size = s
 		local c = Buff.CORNER[IconOpt(entry, "buffCorner")] or Buff.CORNER.tr
 		h:SetPoint("CENTER", f, c[1], c[2], c[3])
+	elseif look == "wings" then   -- (3.0.9.22) the emblem's box, its Size as its own icon's
+		local k = Buff.Clamp(IconOpt(entry, "buffOwnSize"), 0.3, 1, 1)
+		local hh = math.floor(S * Buff.WINGS_H * k + 0.5)
+		h:SetSize(math.floor(S * Buff.WINGS_W * k + 0.5), hh)
+		B.size = hh
+		Buff.PlaceOwn(B, f)
 	else
 		local s = math.floor(S * Buff.Clamp(IconOpt(entry, "buffOwnSize"), 0.3, 1, 1) + 0.5)
 		h:SetSize(s, s)
@@ -2723,12 +2758,12 @@ end
 -- (gridBefore), so its buff shows there and on no other icon. Our own frame's IsShown only.
 function Buff.Wanted(entry, B, inCombat)
 	if not usable(entry) then return false, 0, 1 end
-	local ownSpot = B.look == "own" and B.side == "spot"
+	local ownSpot = Buff.OwnLike(B.look) and B.side == "spot"
 	if not ownSpot and not (spellOn(entry) and playerKnows(entry) and placed(entry)) then return false, 0, 1 end
 	if not ownSpot and B.look ~= "edge" and B.look ~= "swap" then
 		if IconOpt(entry, "mode") == "flash" then return false, 0, 1 end
 		if gridOn() and not (frames[entry.key] and frames[entry.key]:IsShown()) then return false, 0, 1 end
-		if gridOn() and B.look == "own" then return false, 0, 1 end   -- (beside the icon in a grid = on its neighbor)
+		if gridOn() and Buff.OwnLike(B.look) then return false, 0, 1 end   -- (beside the icon in a grid = on its neighbor)
 	end
 	local fade = 1
 	if not inCombat and IconOpt(entry, "onlyInCombat") then
@@ -3024,8 +3059,15 @@ function Buff.Proxy(key)
 		Buff.proxies[key] = p
 	end
 	local s = math.floor((IconOpt(entry, "iconSize") or 48) * Buff.Clamp(IconOpt(entry, "buffOwnSize"), 0.3, 1, 1) + 0.5)
-	p:SetSize(s, s)
-	p.icon:SetTexture(GetSpellTextureC(entry.buff.ids[1]) or 136243)
+	if IconOpt(entry, "buffLook") == "wings" and entry.buff.wings then   -- (3.0.9.22) Wings: the emblem's box, the emblem
+		local w = math.floor(s * Buff.WINGS_W + 0.5)
+		s = math.floor(s * Buff.WINGS_H + 0.5)
+		p:SetSize(w, s)
+		p.icon:SetTexture(Buff.WINGS_FILE); p.icon:SetTexCoord(0, 1, 0, 1)
+	else
+		p:SetSize(s, s)
+		p.icon:SetTexture(GetSpellTextureC(entry.buff.ids[1]) or 136243); p.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
 	p.icon:SetAlpha(0.6)
 	local rec = SV().buffPositions[key]
 	if type(rec) ~= "table" then rec = Buff.DefaultSpot(entry, s) end
@@ -3040,7 +3082,7 @@ end
 function Buff.SpotKeys(out)
 	for _, entry in ipairs(Buff.list) do
 		if usable(entry) and (Buff.moveOnly == nil or Buff.moveOnly == entry.key)
-			and IconOpt(entry, "buffLook") == "own" and IconOpt(entry, "buffSide") == "spot" then
+			and Buff.OwnLike(IconOpt(entry, "buffLook")) and IconOpt(entry, "buffSide") == "spot" then
 			out[#out + 1] = entry.key
 		end
 	end
@@ -5105,6 +5147,7 @@ function SP.ReadyReminderBuffInfo(_, key)
 	local info = b.info or {}
 	b.info = info
 	info.name, info.timed = b.label, b.timed
+	info.wings = b.wings and true or nil   -- (3.0.9.22) its Buff Display offers Wings
 	local known
 	if b.talent then
 		known = Buff.KnowsTalent(b)

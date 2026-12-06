@@ -830,15 +830,24 @@ local function OwnRangeFamilies(element)
 	return out, n
 end
 
+-- (3.0.9.22, denko on Discord 11-28: out of range of his own Windfury Totem but buffed by another shaman's, the icon
+-- grayed in fights) the totem's own Out of Range setting in its menu: its slot takes that totem's aura from any
+-- shaman, not only yours, so the game keeps the color while another shaman's totem buffs you. Out of a fight the
+-- buff read already counts any shaman's.
+local function OwnRangeAny(element, idx)
+	local spell = SP.Totems and SP.Totems[element] and SP.Totems[element][idx]
+	return spell ~= nil and SP.TotemCueOpt ~= nil and SP:TotemCueOpt(spell, "totemRangeOthers") == true
+end
+
 -- one totem's slot over `icon` on `host`: its picture in full color, cut and shaped as the icon
-local function NewOwnRangeSlot(host, icon, element, idx, ids)
+local function NewOwnRangeSlot(host, icon, element, idx, ids, filter)
 	local ok, c = pcall(CreateFrame, "AuraContainer", nil, host, "CustomAuraContainerTemplate")
 	if not ok or not c then return nil end
 	c:SetAllPoints(icon)
 	c:SetFrameLevel(host:GetFrameLevel() + 1)   -- right above the icon, under the bar's swipes and texts
 	local file = SP.GetTotemIcon and SP:GetTotemIcon(element, idx)
 	local a, b, cc, d, e, f, g, h = icon:GetTexCoord()
-	local okAdd, err = pcall(c.AddAuraSlot, c, "ownrange" .. element .. "_" .. idx, "HELPFUL|PLAYER", {   -- your totem's aura only
+	local okAdd, err = pcall(c.AddAuraSlot, c, "ownrange" .. element .. "_" .. idx, filter, {   -- your totem's aura (any shaman's: OwnRangeAny)
 		candidateFilters = { includeSpellIDs = ids },
 		initializeFrame = function(button)
 			if button.SetMouseClickEnabled then pcall(button.SetMouseClickEnabled, button, false) end
@@ -861,6 +870,7 @@ local function NewOwnRangeSlot(host, icon, element, idx, ids)
 	pcall(c.SetUnit, c, "player")
 	pcall(c.SetEnabled, c, false)
 	c:SetAlpha(0)
+	c.spFilter = filter
 	return c
 end
 
@@ -892,8 +902,10 @@ local function OwnRangeRecord(element, rec, host, icon)
 	local fam, n = OwnRangeFamilies(element)
 	if n == 0 then RetireOwnRange(rec) return nil end
 	local a, b, c, d, e, f, g, h = icon:GetTexCoord()
+	local any = ""   -- (3.0.9.22) the totems taking any shaman's aura: a change builds the slots again
+	for idx = 1, 10 do if fam[idx] and OwnRangeAny(element, idx) then any = any .. idx .. "," end end
 	local key = table.concat({ n, math.floor((icon:GetWidth() or 0) * 10), math.floor((icon:GetHeight() or 0) * 10),
-		a or 0, b or 0, c or 0, d or 0, e or 0, f or 0, g or 0, h or 0 }, "|")
+		a or 0, b or 0, c or 0, d or 0, e or 0, f or 0, g or 0, h or 0, any }, "|")
 	if rec and rec.host == host and rec.key == key then OwnRangeMakeRoom(rec) return rec end
 	RetireOwnRange(rec)
 	-- a look this host had before: its slots again, no new ones
@@ -905,7 +917,7 @@ local function OwnRangeRecord(element, rec, host, icon)
 	else
 		new = { host = host, key = key, slots = {}, mine = {} }
 		for idx, ids in pairs(fam) do
-			local cont = NewOwnRangeSlot(host, icon, element, idx, ids)
+			local cont = NewOwnRangeSlot(host, icon, element, idx, ids, OwnRangeAny(element, idx) and "HELPFUL" or "HELPFUL|PLAYER")
 			if cont then new.slots[idx] = cont; new.mine[cont] = true end
 		end
 		kept[key] = new

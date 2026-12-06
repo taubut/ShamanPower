@@ -67,7 +67,10 @@ local MASK_CIRCLE = TEX .. "Mask_Circle"
 local RING = TEX .. "Ring_Circle_5"   -- 5 px of 64: about 3 px round a 40-unit slot
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local REAL = { earth = "ShamanPowerTotemBtn1", fire = "ShamanPowerTotemBtn2", water = "ShamanPowerTotemBtn3",
-	air = "ShamanPowerTotemBtn4", dropall = "ShamanPowerAutoDropAll" }
+	air = "ShamanPowerTotemBtn4", dropall = "ShamanPowerAutoDropAll",
+	-- (3.0.9.22) the pad layer's Switch to Call lines: the Call Flyout on Drop All's own buttons (ShamanPowerTotemSets.lua)
+	call1 = "ShamanPowerCallFlyoutBtn1", call2 = "ShamanPowerCallFlyoutBtn2", call3 = "ShamanPowerCallFlyoutBtn3" }
+local CALL_PAGE = { call1 = 1, call2 = 2, call3 = 3 }
 local SLOT_NAME = { earth = "ShamanPowerControllerEarth", fire = "ShamanPowerControllerFire",
 	water = "ShamanPowerControllerWater", air = "ShamanPowerControllerAir", dropall = "ShamanPowerControllerDropAll" }
 
@@ -176,6 +179,11 @@ function C:OnGlyphsChanged(fn) if type(fn) == "function" then glyphFns[#glyphFns
 function C:TargetButton(key)
 	local name = REAL[key]
 	if not name then return nil end
+	-- a Call: only while the Call Flyout is on and that Call is learned (else nothing to press)
+	local page = CALL_PAGE[key]
+	if page and not (SP.CallFlyoutOn and SP:CallFlyoutOn() and SP.KnownTotemSetPages and SP:KnownTotemSetPages()[page]) then
+		return nil
+	end
 	local e = C.ELEMENT[key]
 	local btn = (e and SP.totemButtons and SP.totemButtons[e]) or _G[name]
 	if not btn then return nil end

@@ -50,9 +50,11 @@ function SP:CdBarFadeAlpha()
 	return v
 end
 
--- what the bar's opacity is multiplied by: the faded opacity while Hide Out of Combat fades it, else 1
+-- what the bar's opacity is multiplied by: the faded opacity while Hide Out of Combat fades it, else 1.
+-- (3.0.9.22) Out Of The Way holding: 1, its own Hide or Fade decides (TownAlphaMul), never both fades at once
 function SP:CdBarAlphaMul()
 	local o = self.opt
+	if self.TownHides and self:TownHides("cd") then return 1 end
 	if o and o.cdbarFadeInsteadOfHide == true and ruleApplies() then return self:CdBarFadeAlpha() end
 	return 1
 end
@@ -71,16 +73,20 @@ function SP:CdBarDrive(bar, cond)
 	end
 end
 
--- the condition a hide needs, or nil: Hide Out of Combat (no fade) and Out Of The Way (its own Hide)
+-- the condition a hide needs, or nil: Hide Out of Combat (no fade) and Out Of The Way (its own Hide).
+-- (3.0.9.22) Out Of The Way holding always wins: its Hide hides, its Fade keeps the bar up (faded) over
+-- Hide Out of Combat's Hide; a fight or an enemy targeted ends it and the Auto-Hide is back
 local function hideCondition(self)
 	local o = self.opt
+	if self.TownHides and self:TownHides("cd") then
+		if self:TownFades() then return nil end
+		return "[combat] show; hide"
+	end
 	local ooc = o and o.cdbarHideOutOfCombat == true and o.cdbarFadeInsteadOfHide ~= true
-	local town = self.TownHides and self:TownHides("cd") and not self:TownFades()
 	if ooc then
 		if o.cdbarShowWithTarget == true then return "[combat][@target,harm] show; hide" end
 		return "[combat] show; hide"
 	end
-	if town then return "[combat] show; hide" end
 	return nil
 end
 
@@ -124,7 +130,9 @@ function SP:ApplyCooldownBarVisibility(glide)
 		elseif on then
 			-- the rule's answer now, by hand: the driver acts only when its condition changes, and a
 			-- layout pass (UpdateCooldownBar, a reposition) has just shown the bar
-			local show = fighting() or (self.opt.cdbarHideOutOfCombat == true and targetLifts())
+			local show = fighting() or (self.opt.cdbarHideOutOfCombat == true and targetLifts()
+				and not (self.TownHides and self:TownHides("cd")))   -- (3.0.9.22) Out Of The Way wins
+
 			bar:SetShown(show and not controller)
 		end
 	end
