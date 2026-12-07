@@ -9,6 +9,15 @@ local _, ns = ...
 -- line at the bottom of the version's Patch Notes (never on the card).
 ns.PATCH_NOTES = {
 	{
+		v = "3.0.9.23",
+		date = "2026-12-07",
+		headline = "A fix for a Lightning Bolt Ready Reminder error",
+		fixes = {
+			"Ready Reminders (WoW: Forever): with Lightning Bolt's Only At 5 Maelstrom Stacks or Only Show At 5 Maelstrom Stacks on, an error could show over and over while questing (\"calling 'SetAlpha' on bad self (Attempt to access forbidden object from code tainted by an AddOn)\"). It's gone, and Lightning Bolt still shows at 5 stacks.",
+		},
+		thanks = "Thanks to Moarbread for the report.",
+	},
+	{
 		v = "3.0.9.22",
 		date = "2026-12-06",
 		headline = "Show Extra Totem Bars, a rounded Mana Bar with your own text, and Grounding in /say",

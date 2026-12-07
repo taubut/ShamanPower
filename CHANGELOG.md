@@ -1,5 +1,13 @@
 # ShamanPower Changelog
 
+## v3.0.9.23 (2026-12-07)
+
+### Fixes
+- **Ready Reminders (WoW: Forever):** with Lightning Bolt's Only At 5 Maelstrom Stacks or Only Show At 5 Maelstrom Stacks on, an error could show over and over while questing ("calling 'SetAlpha' on bad self (Attempt to access forbidden object from code tainted by an AddOn)"). It's gone, and Lightning Bolt still shows at 5 stacks.
+
+### Thanks
+- Thanks to Moarbread for the report.
+
 ## v3.0.9.22 (2026-12-06)
 
 ### After updating

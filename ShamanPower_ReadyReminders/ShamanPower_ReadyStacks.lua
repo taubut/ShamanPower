@@ -1196,12 +1196,22 @@ function Bolt.Ensure(f)
 	if c.UpdateAllAuras then pcall(c.UpdateAllAuras, c) end
 	B.c = c
 end
+-- (3.0.9.23, a Discord report while questing: 220x "calling 'SetAlpha' on bad self ... forbidden object") the Effect
+-- sits on the game's own aura button, and the game can lock it, as the icon shapes found (ShamanPowerTextures.lua):
+-- a refusal leaves it as it is, any other error is still reported, and the holder below is still set
+local function boltAlpha(x, a)
+	local ok, err = pcall(x.SetAlpha, x, a)
+	if ok then return end
+	local s = tostring(err)
+	if s:find("forbidden", 1, true) or s:find("secret", 1, true) then return end
+	geterrorhandler()(err)
+end
 -- the reminder would play its Effect now (on), or not
 function Bolt.Shown(f, on)
 	f.spBoltShown = on and true or nil
 	local B = f.spBolt
 	if not (B and B.holder) then return end
-	for _, x in ipairs(B.fx or {}) do x:SetAlpha(on and 1 or 0) end
+	for _, x in ipairs(B.fx or {}) do boltAlpha(x, on and 1 or 0) end
 	B.holder:SetAlpha((B.hides or on) and 1 or 0)
 end
 -- Only Show At 5 Maelstrom Stacks: the reminder's own look steps aside (its copy on the 5-stack bar draws it); off

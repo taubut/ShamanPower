@@ -43,6 +43,20 @@ if B and B.bar then
 	__sim.auraApplications(5)
 	check("5 stacks: the game shows it", B.bar:IsShown())
 	__sim.auraApplications(0)
+	-- (3.0.9.23) the game locks the Effect on its aura button: no error, and the 5-stack part still shows and hides
+	local fx = B.fx and B.fx[1]
+	check("its Effect is kept for switching", fx ~= nil)
+	if fx then
+		local was = rawget(fx, "SetAlpha")
+		fx.SetAlpha = function() error("calling 'SetAlpha' on bad self (Attempt to access forbidden object from code tainted by an AddOn)") end
+		local ok, err = pcall(SP.ReadyStacks.Bolt.Shown, f, false)
+		check("locked Effect: no error", ok, tostring(err))
+		check("locked Effect: the part still hides", B.holder:GetAlpha() == 0)
+		ok, err = pcall(SP.ReadyStacks.Bolt.Shown, f, true)
+		check("locked Effect: still no error", ok, tostring(err))
+		check("locked Effect: the part still shows", B.holder:GetAlpha() == 1)
+		fx.SetAlpha = was
+	end
 	-- the icon's Effect switched to none: nothing shows
 	SP:ReadyReminderSetIconOpt("lightningbolt", "readyEffect", "none")
 	pass()
