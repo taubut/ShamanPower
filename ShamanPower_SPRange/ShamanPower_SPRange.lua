@@ -622,7 +622,6 @@ function SP:CreateSPRangeFrame()
 		frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
 	end
 	frame:SetMovable(true)
-	frame:EnableMouse(true)
 	frame:SetClampedToScreen(true)
 
 	-- Backdrop
@@ -723,6 +722,8 @@ function SP:CreateSPRangeFrame()
 	end)
 
 	self.spRangeFrame = frame
+	-- Set mouse input last. Installing mouse handlers can switch it back on.
+	self:ApplySPRangeMouse()
 	return frame
 end
 
@@ -979,8 +980,7 @@ function SP:CreateSPRangeTotemButton(parent, totemData, index)
 	btn.inRange = false
 	btn.status = "unknown"  -- "inrange", "outofrange", "missing"
 
-	-- Tooltip
-	btn:EnableMouse(true)
+	-- Tooltip (only while Unlock UI is on: the icons let the mouse through otherwise, SP:ApplySPRangeMouse)
 	btn:SetScript("OnEnter", function(self)
 		if not (SP.opt and SP.opt.ShowTooltips) then return end   -- (3.0.9.20) General > Show Tooltips
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -1005,6 +1005,7 @@ function SP:CreateSPRangeTotemButton(parent, totemData, index)
 
 	btn.totemData = totemData
 	SP:SPRangeEngineBuild(btn)   -- (WoW: Forever: the game's own answer in a fight, below)
+	btn:EnableMouse(SP:SPRangeTakesMouse())
 	return btn
 end
 
@@ -1222,7 +1223,8 @@ function SP:UpdateSPRangeBorder()
 			self.spRangeFrame.title:Show()
 		end
 	end
-	self:ApplySettingsButton(self.spRangeFrame, self.spRangeFrame.settingsBtn, self:SPRangeSettingsButton())   -- (3.0.9.20)
+	self:ApplySPRangeCog()   -- (3.0.9.20)
+	self:ApplySPRangeMouse()   -- On Mouseover can add enter and leave hooks here.
 end
 
 -- (3.0.9.20) Settings Button: always | hover | never. Never picked: as it always was, on screen with the
@@ -1234,6 +1236,30 @@ end
 function SP:SPRangeRightClickSettings()
 	local rt = self.opt and self.opt.rangeTracker or {}
 	return rt.hideBorder or self:SPRangeSettingsButton() ~= "always"
+end
+
+-- The tracker and its icons take the mouse only while Unlock UI is on: in play a click or the camera's
+-- drag goes through to whatever is behind them (they only ever took it for dragging, the right-click
+-- settings and the tooltips; Unlock UI's box does the first two). The Settings Button keeps its own
+-- mouse: Always leaves it clickable, Never hides it, and On Mouseover can only show in Unlock UI now.
+-- Unlock UI runs SPRangeDemo(true) once it is on and SPRangeDemo(false) once it is off, whichever way it
+-- ends (Done, Escape, a fight, a right-click's trip to the settings), so the demo applies it both times.
+function SP:SPRangeTakesMouse()
+	return (self.IsMasterUnlocked and self:IsMasterUnlocked()) and true or false
+end
+-- A click-through frame gets no OnLeave to hide a cog shown under the cursor
+-- when Unlock UI closes. Keep the saved hover setting for the next unlock.
+function SP:ApplySPRangeCog()
+	local mode = self:SPRangeSettingsButton()
+	if mode == "hover" and not self:SPRangeTakesMouse() then mode = "never" end
+	self:ApplySettingsButton(self.spRangeFrame, self.spRangeFrame.settingsBtn, mode)
+end
+function SP:ApplySPRangeMouse()
+	local frame = self.spRangeFrame
+	if not frame then return end
+	local on = self:SPRangeTakesMouse()
+	frame:EnableMouse(on)
+	for _, btn in pairs(frame.totemButtons or {}) do btn:EnableMouse(on) end
 end
 
 -- Update SPRange frame opacity
@@ -1803,13 +1829,14 @@ function SP:SPRangeDemo(on)
 		self.sprangeDemo = nil
 		self.sprangeDemoStatus = nil
 		if self.spRangeFrame and self.spRangeFrame.settingsBtn then   -- (3.0.9.20: back as Settings Button has it)
-			self:ApplySettingsButton(self.spRangeFrame, self.spRangeFrame.settingsBtn, self:SPRangeSettingsButton())
+			self:ApplySPRangeCog()
 		end
 		-- Clear sample data and let real data take over
 		self:UpdateSPRangeFrame()
 		self:UpdateSPRangeStatus()
 		self:UpdateSPRangeVisibility()
 	end
+	self:ApplySPRangeMouse()   -- the mouse only while Unlock UI is on (see SPRangeTakesMouse)
 end
 
 -- A theme change (Appearance > Themes): the overlay panel takes the new colours
