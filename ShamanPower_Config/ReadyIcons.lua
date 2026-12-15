@@ -69,7 +69,7 @@ local EFFECT_CHOICES = { { "glow", "Glow" }, { "pulse", "Pulse" }, { "both", "Gl
 -- (3.0.9.2, A55) Maelstrom Weapon: its stacks' look, when it shows, its time left
 local STACK_LOOKS = { { "number", "Icon + Stack Number" }, { "bar", "Charge Bar" }, { "baronly", "Charge Bar Only" },
 	{ "numberonly", "Number Only" },   -- (3.0.9.14, a player's ask: the count alone, no icon or bar)
-	{ "wings", "Wings" }, { "fill", "Fill" }, { "iconfill", "Fill The Icon" }, { "storm", "Storm Glow" } }
+	{ "wings", "Wings" }, { "fill", "Fill" }, { "iconfill", "Fill The Icon" }, { "storm", "Storm Glow" }, { "stormbringer", "Stormbringer" } }
 local STACK_SHOWS = { { "stacks", "While You Have Stacks" }, { "five", "Only At 5 Stacks" }, { "always", "Always (0 Too, Dimmed)" } }
 local STACK_LEFTS = { { "off", "Off" }, { "number", "Number" }, { "drain", "Drain" } }
 local SWEEP_CHOICES = {
@@ -108,7 +108,10 @@ end
 -- what the icon uses now (its own value, else the saved default)
 local function Opt(key, opt) return SP:ReadyReminderIconOpt(key, opt) end
 -- (3.0.9.2) Maelstrom Weapon in Wings or Fill: three icons wide, on a spot of its own
-local function Wide(entry) return entry ~= nil and entry.stacks ~= nil and SP.ReadyStacks ~= nil and SP.ReadyStacks.Wide(entry) end
+local function Wide(entry)
+	if entry and entry.proc then return Opt(entry.key, "procOwn") end
+	return entry ~= nil and entry.stacks ~= nil and SP.ReadyStacks ~= nil and SP.ReadyStacks.Wide(entry)
+end
 
 -- ---------------------------------------------------------------------------
 -- The icons
@@ -212,8 +215,14 @@ local function ChoiceRow(key, text, opt, list, fallback, pic)
 			local items = {}
 			for _, c in ipairs(list) do
 				local v = c[1]
-				items[#items + 1] = { text = c[2], selected = cur == v, pic = c[4],
-					onClick = function() return Set(key, opt, v) end }
+				local needsArt = (opt == "stackLook" and v == "stormbringer") or (opt == "procLook" and v == "arc")
+				if needsArt and not SP.ReadyHasForeverAuras then
+					items[#items + 1] = { text = c[2] .. " (Requires ForeverAuras)", disabled = true,
+						tip = "Install ForeverAuras and restart WoW. Only its textures are used, so you can leave the addon disabled." }
+				else
+					items[#items + 1] = { text = c[2], selected = cur == v, pic = c[4],
+						onClick = function() return Set(key, opt, v) end }
+				end
 			end
 			return items
 		end,
@@ -374,14 +383,14 @@ local function AppearanceRows(key, entry)
 	-- (3.0.9.2) Wings and Fill: Blizzard's picture alone, no icon, backing or border to set
 	-- (3.0.9.14) Number Only: the count alone, no icon, backing or border either
 	local numOnly = entry ~= nil and entry.stacks ~= nil and Opt(key, "stackLook") == "numberonly"
-	local wide = Wide(entry) or numOnly
+	local wide = (Wide(entry) and (not entry.proc or Opt(key, "procLook") == "arc")) or numOnly
 	if wide then
 		local barOnly = Opt(key, "stackLook") == "baronly"
 		t[#t + 1] = { text = (numOnly and "Number Only has no icon, background or border")
-				or (barOnly and "Charge Bar Only has no icon, background or border") or "Wings and Fill have no icon, background or border", disabled = true,
+				or (barOnly and "Charge Bar Only has no icon, background or border") or "This look has no icon, background or border", disabled = true,
 			tip = numOnly and "This look is the stack count alone. Size sets how big the number is; Opacity still applies."
 				or barOnly and "This look is the five-part bar alone. Size sets its width; its height is under Stacks > Bar Height."
-				or "These looks are Blizzard's own Maelstrom picture alone. Size and Opacity still apply; pick another Look for the icon's settings." }
+				or "Size and Opacity still apply. Pick an icon look to adjust its background and border." }
 	end
 	-- Icon Shape (3.0.9): this icon's own (a circle Earth Shock beside a square Stormstrike), else
 	-- the shape every icon shares (Appearance > Themes); the first choice puts it back on the shared one
@@ -501,7 +510,11 @@ local function AppearanceRows(key, entry)
 			local shared = SP.opt and SP.opt.glowShape or "default"
 			t[#t + 1] = ChoiceRow(key, "Glow Shape", "glowShape", choices, shared)
 		end
-		t[#t + 1] = ColorRow(key, entry, "Glow Color", "glowColor", 0.3, 0.8, 1.0, { kind = "glow", shape = Pic.Shape(key) })
+		local fixedGlow = (entry.proc and Opt(key, "procLook") == "arc")
+			or (entry.stacks and Opt(key, "stackLook") == "stormbringer")
+		if not fixedGlow then
+			t[#t + 1] = ColorRow(key, entry, "Glow Color", "glowColor", 0.3, 0.8, 1.0, { kind = "glow", shape = Pic.Shape(key) })
+		end
 		if SP.GlowShapeValues and not wide and (Opt(key, "glowShape") or (SP.opt and SP.opt.glowShape) or "default") == "proc" and SP.ProcGlowOut then
 			local row = SliderRow(key, "Glow Thickness", "glowThick", 0, 0.6, 0.01, SP.PROC_GLOW_OUT or 0.2, nil, true,
 				{ kind = "thick", shape = "proc", color = Pic.Color(key, "glowColor", 0.3, 0.8, 1.0) })
@@ -762,7 +775,8 @@ local function StackRows(key, entry)
 	end
 	local bare = (look == "baronly" or look == "numberonly")   -- (no picture to drain: Off or Number)
 	local left = ChoiceRow(key, "Time Left", "stackLeft", bare and { STACK_LEFTS[1], STACK_LEFTS[2] } or STACK_LEFTS, "off")
-	left.tip = (look == "baronly") and "The buff's time left, as a number beside the bar."
+	left.tip = (look == "stormbringer") and "At five stacks, the mask drains from the top as the buff expires. The spikes and eyes stay lit."
+		or (look == "baronly") and "The buff's time left, as a number beside the bar."
 		or (look == "numberonly") and "The buff's time left, as a smaller number under the count."
 		or "The buff's time left: a number, or Drain: the look goes gray from the top as the time runs out."
 	t[#t + 1] = left
@@ -1162,9 +1176,13 @@ local function MenuItems(key)
 	if entry.stacks then   -- (3.0.9.2) Maelstrom Weapon: its stacks' look
 		local look = ChoiceRow(key, "Look", "stackLook", STACK_LOOKS, "number")
 		look.words = "how the stacks show"
-		look.tip = "How your stacks show: a number on the icon, a Charge Bar like Shield Charges, Blizzard's wings building up, the emblem or the icon filling a fifth per stack, or the icon's glow growing."
+		look.tip = "Stormbringer uses ForeverAuras textures. At five stacks, Glow adds a swirl and Pulse animates the mask. How your stacks show: a number on the icon, a Charge Bar like Shield Charges, Blizzard's wings building up, the emblem or the icon filling a fifth per stack, or the icon's glow growing."
 		items[#items + 1] = look
 		items[#items + 1] = Group("Stacks", function() return StackRows(key, entry) end, "the number, the time left, the colors")
+	elseif entry.proc then
+		local look = ChoiceRow(key, "Look", "procLook", { { "icon", "Icon" }, { "arc", "Arc" } }, "icon")
+		look.tip = "Arc places two blue arcs around the reminder. Uses the installed ForeverAuras textures. Size changes their spread."
+		items[#items + 1] = look
 	end
 	items[#items + 1] = Group("Appearance", function() return AppearanceRows(key, entry) end,
 		"size, opacity, shape, background, border, name, the glow's look")
@@ -1211,7 +1229,7 @@ local function MenuItems(key)
 	if rowsOn and Wide(entry) then   -- (3.0.9.2) Wings / Fill / Charge Bar Only: never on a row; its own spot or off
 		items[#items + 1] = { text = "On Row", pic = Pic.NONE, words = "its own spot, or off your screen",
 			value = function() return SP:ReadyOwnOff(key) and "Not On A Row" or "Its Own Spot", true end,
-			tip = "Wings, Fill and Charge Bar Only are three icons wide, so they sit on a spot of their own, never on a row. Not On A Row: off your screen (drag it down to Not On A Row, or back up, on the Spells row too).",
+			tip = "Wide looks have their own position outside the row. Not On A Row: off your screen (drag it down to Not On A Row, or back up, on the Spells row too).",
 			sub = function()
 				local off = SP:ReadyOwnOff(key)
 				return {

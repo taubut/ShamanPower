@@ -53,7 +53,7 @@ local function signature(e)
 		tostring(IconOpt(e, "readyEffect") or "glow"), tostring(IconOpt(e, "glowShape") or (SP.opt and SP.opt.glowShape)),
 		tostring(gc and (gc.r or gc[1])) .. tostring(gc and (gc.g or gc[2])) .. tostring(gc and (gc.b or gc[3])),
 		tostring(IconOpt(e, "glowThick")),   -- (3.0.9.16: Proc Glow's Glow Thickness)
-		tostring(IconOpt(e, "procTime")),   -- (3.0.9.20: Time Left)
+		tostring(IconOpt(e, "procLook")), tostring(IconOpt(e, "procTime")),   -- (3.0.9.20: Time Left)
 		tostring(IconOpt(e, "barStyle")), tostring(IconOpt(e, "barHeight")),   -- (3.0.9.22: Progress Bar)
 		tostring(SP.opt and SP.opt.barGradient),
 		(function() local c = IconOpt(e, "barColor") return tostring(c and (c.r or c[1])) .. tostring(c and (c.g or c[2])) .. tostring(c and (c.b or c[3])) end)() }, "|")
@@ -61,16 +61,62 @@ end
 
 -- the reminder's look on `host` (the game's button, or a frame of ours): backing, icon, edge,
 -- and the Effect (a glow breathing round it, the icon breathing in size), all shown with the host
+-- Mirrored Clearcasting arcs. Keep the timer and bar on the existing buff host.
+-- Aura33 contains several groups of drops. The S.H.O.C.K arcs use an
+-- off-center crop, mirrored before the 175 degree texture rotation.
+local function arcCoords(t, side)
+	local angle = math.rad(175)
+	local c, s = math.cos(angle), math.sin(angle)
+	local x = -side * math.sqrt(0.5) / 1.38
+	local y = math.sqrt(0.5) / 1.41
+	local function uv(u, v)
+		return 1 + c * u - s * v, 0.2 + s * u + c * v
+	end
+	local a, b = uv(-x, -y)
+	local d, e = uv(-x, y)
+	local f, g = uv(x, -y)
+	local h, i = uv(x, y)
+	t:SetTexCoord(a, b, d, e, f, g, h, i)
+end
+
+local function drawArcs(host, e, s)
+	local effect = IconOpt(e, "readyEffect") or "glow"
+	local glow = effect == "glow" or effect == "both"
+	for side = -1, 1, 2 do
+		for i = 1, glow and 2 or 1 do
+			local t = host:CreateTexture(nil, "ARTWORK")
+			t:SetTexture("Interface\\AddOns\\ForeverAuras\\PowerAurasMedia\\Auras\\Aura33", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+			t:SetSize(s * 3.065, s * 3.5)
+			t:SetPoint("CENTER", host, "CENTER", side * s * 1.75, 0)
+			arcCoords(t, side)
+			if i == 2 then
+				t:SetBlendMode("ADD")
+				t:SetVertexColor(0, 0.44, 0.87, 0.65)
+			else
+				t:SetVertexColor(0.41, 0.8, 0.94, 0.55)
+			end
+			if effect == "pulse" or effect == "both" then
+				local ag = t:CreateAnimationGroup()
+				ag:SetLooping("BOUNCE")
+				local a = ag:CreateAnimation("Alpha")
+				a:SetFromAlpha(0.45); a:SetToAlpha(1); a:SetDuration(0.55)
+				ag:Play()
+			end
+		end
+	end
+end
+
 local function draw(host, e)
 	local s = IconOpt(e, "iconSize") or 48
 	local parts = Buff.NewParts(host)
-	local hideBg = IconOpt(e, "hideBackground") and true or false
+	local arc = IconOpt(e, "procLook") == "arc"
+	local hideBg = arc or IconOpt(e, "hideBackground") == true
 	local ed = (s >= 24) and 2 or 1
 	local pin = (IconOpt(e, "darkEdge") == false) and 0 or ed   -- (3.0.9.20) Dark Edge off: the picture to the edge
 	parts.bg:SetColorTexture(0, 0, 0, 0.6); parts.bg:SetShown(not hideBg)
 	parts.icon:ClearAllPoints()
 	parts.icon:SetPoint("TOPLEFT", parts.art, "TOPLEFT", pin, -pin); parts.icon:SetPoint("BOTTOMRIGHT", parts.art, "BOTTOMRIGHT", -pin, pin)
-	parts.icon:SetTexture(iconFile(e)); parts.icon:Show()
+	parts.icon:SetTexture(iconFile(e)); parts.icon:SetShown(not arc)
 	local own = IconOpt(e, "iconShape")
 	Buff.Shape(parts, own)
 	local r, g, b = color(IconOpt(e, "borderColor"), 0.2, 0.7, 1.0)
@@ -104,7 +150,11 @@ local function draw(host, e)
 		bar:EnableMouse(false)
 		parts.bar = bar
 	end
-	parts.glow, parts.pulse = P.Effect(host, e, s, pin, iconFile(e), parts.art:GetFrameLevel())
+	if arc then
+		drawArcs(parts.art, e, s)
+	else
+		parts.glow, parts.pulse = P.Effect(host, e, s, pin, iconFile(e), parts.art:GetFrameLevel())
+	end
 	return parts
 end
 
