@@ -43,9 +43,9 @@ local IconOpt, color = API.IconOpt, API.color
 local S = { stages = {} }
 SP.ReadyStacks = S
 
-local LOOKS = { number = true, bar = true, wings = true, fill = true, iconfill = true, storm = true, baronly = true, numberonly = true }
+local LOOKS = { stormbringer = true, number = true, bar = true, wings = true, fill = true, iconfill = true, storm = true, baronly = true, numberonly = true }
 -- three icons wide: a spot of their own (Charge Bar Only too: the bar alone, no emblem, no icon)
-local WIDE = { wings = true, fill = true, baronly = true }
+local WIDE = { stormbringer = true, wings = true, fill = true, baronly = true }
 local SHOWS = { stacks = true, five = true, always = true }
 local LEFTS = { off = true, number = true, drain = true }
 -- Blizzard's own Maelstrom Weapon pictures, 256 x 128 (textures/spellactivationoverlays/
@@ -79,7 +79,10 @@ function S.Box(e)
 		if bh <= 0 then bh = math.max(6, math.floor(s * 0.3 + 0.5)) end
 		return math.floor(s * WIDE_W + 0.5), bh, s
 	end
-	if WIDE[look] then return math.floor(s * WIDE_W + 0.5), math.floor(s * WIDE_H + 0.5), s end
+	if WIDE[look] then
+		local size = look == "stormbringer" and s * 1.5 or s
+		return math.floor(size * WIDE_W + 0.5), math.floor(size * WIDE_H + 0.5), s
+	end
 	return s, s, s
 end
 local function stackRGB(e) return color(IconOpt(e, "stackColor"), 0.35, 0.65, 1.0) end
@@ -411,9 +414,92 @@ end
 -- Show: Only At 5 Stacks), rule.from = n (n stacks or more), rule.at = n (exactly n),
 -- rule.fx = "glow" / "pulse" (at 5, the Effect), rule.dim (always, Show: Always).
 -- ---------------------------------------------------------------------------
+-- The four red marks accumulate. The fifth stack adds the mask and eyes.
+-- The game fills a transparent timer. Clip the colored copy to its fill so
+-- the artwork stays put and the dim base shows through as the buff runs out.
+local function stormClip(fr, base, reg)
+	local bar = CreateFrame("StatusBar", nil, fr)
+	bar:SetAllPoints(base)
+	bar:SetOrientation("VERTICAL")
+	bar:SetReverseFill(false)
+	bar:SetStatusBarTexture(WHITE)
+	bar:SetStatusBarColor(0, 0, 0, 0)
+	bar:SetMinMaxValues(0, 1)
+	bar:SetValue(1)
+	local clip = CreateFrame("Frame", nil, fr)
+	clip:SetAllPoints(bar:GetStatusBarTexture())
+	clip:SetClipsChildren(true)
+	clip:EnableMouse(false)
+	reg:Time(bar)
+	return clip
+end
+
+local function stormMark(fr, n, scale, dim)
+	local side = n % 2 == 1 and -1 or 1
+	local outer = n <= 2
+	local t = fr:CreateTexture(nil, "ARTWORK")
+	t:SetSize(75 * scale, (outer and 75 or 65) * scale)
+	t:SetPoint("CENTER", fr, "CENTER", side * (outer and 35 or 28) * scale, (outer and -10 or -1) * scale)
+	local atlas = "GarrMission_EncounterBar-Xleft"
+	if t.SetAtlas and C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(atlas) then
+		t:SetAtlas(atlas, false)
+	else
+		t:SetTexture("Interface\\AddOns\\ForeverAuras\\PowerAurasMedia\\Auras\\Aura22")
+	end
+	if side == 1 then
+		local a,b,c,d,e,f,g,h = t:GetTexCoord()
+		t:SetTexCoord(e,f,g,h,a,b,c,d)
+	end
+	local angle = math.rad(outer and 30 or 10)
+	t:SetRotation(-side * angle)
+	t:SetVertexColor(1, 0.06, 0.02)
+	t:SetAlpha(dim and 0.22 or 0.85)
+end
+
+local function stormFace(fr, k, animate, reg)
+	local function art(id, w, h, x, y, mirror, parent)
+		local t = (parent or fr):CreateTexture(nil, "OVERLAY")
+		t:SetTexture("Interface\\AddOns\\ForeverAuras\\PowerAurasMedia\\Auras\\Aura" .. id)
+		t:SetSize(w * k, h * k)
+		t:SetPoint("CENTER", fr, "CENTER", x * k, y * k)
+		if mirror then t:SetTexCoord(1, 0, 0, 1) end
+		if animate then pulse(t) end
+		return t
+	end
+	local mask = art(9, 100, 125, 0, 0, true)
+	local eyes = fr
+	if reg then
+		mask:SetVertexColor(0, 0, 0, 0.75)
+		local clip = stormClip(fr, mask, reg)
+		mask = art(9, 100, 125, 0, 0, true, clip)
+		eyes = CreateFrame("Frame", nil, fr)
+		eyes:SetAllPoints(fr)
+		eyes:SetFrameLevel(clip:GetFrameLevel() + 1)
+		eyes:EnableMouse(false)
+	end
+	mask:SetVertexColor(1, 0, 0, 0.85)
+	for side = -1, 1, 2 do
+		local eye = art(22, 75, 75, side * 15 - 1, 10, side < 0, eyes)
+		eye:SetBlendMode("ADD")
+		eye:SetVertexColor(1, 0.75, 0)
+	end
+end
+
+local function stormSwirl(fr, k)
+	local ok, m = pcall(CreateFrame, "PlayerModel", nil, fr)
+	if ok and m then
+		m:SetSize(225 * k, 225 * k)
+		m:SetPoint("CENTER", fr, "CENTER", 0, -15 * k)
+		m:EnableMouse(false)
+		if m.SetKeepModelOnHide then m:SetKeepModelOnHide(true) end
+		if pcall(m.SetModel, m, 2198578) then m:SetPosition(0.7, 0, 0.3) end
+	end
+end
+
 local function describe(A, stage, e)
 	local look, show, left = S.Look(e), S.Show(e), S.Left(e)
 	local w, h, s = S.Box(e)
+	local stormbringer = look == "stormbringer"
 	local barOnly = look == "baronly"
 	local numOnly = look == "numberonly"   -- (3.0.9.14: the count alone)
 	local wide = WIDE[look] == true and not barOnly   -- (the emblem's looks)
@@ -430,6 +516,8 @@ local function describe(A, stage, e)
 		A:Part({ dim = true }, function(host)
 			local fr = layer(host, stage, 1)
 			if barOnly then segments(fr, w, h, 1, 5, nil, nil, nil, DIM)
+			elseif stormbringer then
+				for n = 1, 4 do stormMark(fr, n, h / 125, true) end
 			elseif wide then emblemTex(fr, EMBLEM, 0.3)
 			else
 				plate(fr, e, s, true, DIM)
@@ -445,6 +533,7 @@ local function describe(A, stage, e)
 			-- the empty track; Only At 5 Stacks: all of it in Color At 5 Stacks
 			if five then segments(fr, w, h, 1, 5, r5, g5, b5) else segments(fr, w, h, 1, 5) end
 		elseif numOnly then   -- luacheck: ignore 542 (Number Only: no picture, only the count and time below)
+		elseif stormbringer then   -- luacheck: ignore 542 (drawn by the threshold parts below)
 		elseif look == "wings" then
 			if five then emblemTex(fr, EMBLEM) end
 		elseif look == "fill" then
@@ -470,7 +559,7 @@ local function describe(A, stage, e)
 			end
 		end
 		-- Time Left
-		if left == "drain" then
+		if left == "drain" and not stormbringer then
 			R:Time(drainShade(fr, fr, e, s, wide, stage))
 		elseif left == "number" then
 			local tf = layer(fr, stage, LEVEL.text)
@@ -521,6 +610,33 @@ local function describe(A, stage, e)
 				stackBarFull(layer(host, stage, LEVEL.five), stage, s, r5, g5, b5)
 			end)
 		end
+	end
+
+	if stormbringer then
+		local k = h / 125
+		local drain = left == "drain"
+		if not five then
+			for i = 1, 4 do
+				local n = i
+				A:Part({ from = n }, function(host)
+					stormMark(layer(host, stage, LEVEL.piece), n, k)
+				end)
+			end
+		end
+		-- The spikes show stacks. Only the mask shows the remaining time.
+		A:Part({ from = 5 }, function(host, R)
+			local fr = layer(host, stage, LEVEL.five + 2)
+			if five then
+				for n = 1, 4 do stormMark(fr, n, k) end
+			end
+			stormFace(fr, k, fx == "pulse" or fx == "both", drain and R)
+		end)
+		if fx == "glow" or fx == "both" then
+			A:Part({ fx = "glow" }, function(host)
+				stormSwirl(layer(host, stage, LEVEL.fx), k)
+			end)
+		end
+		return
 	end
 
 	-- At 5 Stacks: the Effect (Glow, Pulse, both, none)

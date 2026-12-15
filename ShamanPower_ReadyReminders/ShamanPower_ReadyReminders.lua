@@ -241,6 +241,7 @@ local Buff = { of = {}, list = {}, formatters = {}, proxies = {},
 -- (and a stacks setting onto an icon that shows no stacks, a shield setting onto any other icon)
 function Buff.Skip(key, opt)
 	local e = catalogByKey[key]
+	if opt == "procLook" then return not (e and e.proc) end
 	if Buff.STACK[opt] then return not (e and e.stacks) end
 	if Buff.SHIELD[opt] then return not (e and e.shield) end
 	return Buff.KEY[opt] == true and not (e and e.buff)
@@ -368,7 +369,7 @@ local ICON_KEYS = { "mode", "outOfRange", "readyEffect", "glowColor", "glowShape
 	-- (3.0.9.20) Only When Ready: Show Early
 	"showEarly",
 	-- (3.0.9.20, Rakii on Discord 11-22) Clearcasting's Time Left (ShamanPower_ReadyProcs.lua)
-	"procTime",
+	"procLook", "procTime",
 	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: Only At 5 Maelstrom Stacks (ShamanPower_ReadyStacks.lua Bolt)
 	"mwFive",
 	-- (3.0.9.22) Lightning Bolt: Only Show At 5 Maelstrom Stacks (the same Bolt)
@@ -376,6 +377,16 @@ local ICON_KEYS = { "mode", "outOfRange", "readyEffect", "glowColor", "glowShape
 local ICON_KEY = {}
 for _, k in ipairs(ICON_KEYS) do ICON_KEY[k] = true end
 local resolved = {}   -- [catalog key] = { gen = n, <setting> = value }: one table per icon, made once
+-- Only the artwork is needed. An installed but disabled ForeverAuras still
+-- supplies it. The list of installed addons is fixed for this game session.
+do
+	local addons = C_AddOns or {}
+	local exists = addons.DoesAddOnExist or addons.GetAddOnInfo or GetAddOnInfo
+	local ok, found = false, nil
+	if exists then ok, found = pcall(exists, "ForeverAuras") end
+	SP.ReadyHasForeverAuras = ok and not not found
+end
+
 local function IconOpt(entry, key)
 	if key == "mode" and entry and (entry.imbue or entry.shield or entry.weaponSet or entry.stacks or entry.proc) then return "ready" end   -- (Maelstrom Weapon: its stacks)   -- Weapon Imbue: only while it is missing; Weapon Set: always (always ready)
 	local r = resolved[entry.key]
@@ -394,6 +405,13 @@ local function IconOpt(entry, key)
 		-- as the page does in that mode (see coolingLook)
 		local ownMode
 		if own then ownMode = own.mode end
+		-- Change the resolved look only. Arc keeps its own spot even when the
+		-- fallback icon has no row, and installing the artwork restores the look.
+		if entry.proc then r.procOwn = r.procLook == "arc" end
+		if not SP.ReadyHasForeverAuras then
+			if r.stackLook == "stormbringer" then r.stackLook = "wings" end
+			if r.procLook == "arc" then r.procLook = "icon" end
+		end
 		r.ownMode = ownMode
 		-- its own cooling look (Gray Out / Opacity While On Cooldown) set (see coolingLook)
 		r.ownCoolLook = own ~= nil and (own.desaturate ~= nil or own.dimOpacity ~= nil)
@@ -803,7 +821,10 @@ end
 local function rankBefore(a, b) return rankOf(a) < rankOf(b) end
 -- (3.0.9.2) Maelstrom Weapon's Wings and Fill are three icons wide: a spot of their own, never
 -- in the grid or on a row (Free placement keeps them as any icon)
-function R.own(entry) return entry ~= nil and entry.stacks ~= nil and SP.ReadyStacks ~= nil and SP.ReadyStacks.Wide(entry) end
+function R.own(entry)
+	if entry and entry.proc then return IconOpt(entry, "procOwn") end
+	return entry ~= nil and entry.stacks ~= nil and SP.ReadyStacks ~= nil and SP.ReadyStacks.Wide(entry)
+end
 local function rowsOn() return SV().arrange == "rows" end
 local function freeOn() local a = SV().arrange; return a == nil or a == "free" end
 local function rowsList()
@@ -823,7 +844,12 @@ function R.ownOff(entry)
 	local o = rowsOn() and SV().ownOff
 	return type(o) == "table" and o[entry.key] == true or false
 end
-local function placed(entry) return not rowsOn() or rowOf(entry.key) ~= nil or (R.own(entry) and not R.ownOff(entry)) end
+local function placed(entry)
+	if not rowsOn() then return true end
+	-- Keep the saved row for switching back to an icon, but ignore it in an independent look.
+	if R.own(entry) then return not R.ownOff(entry) end
+	return rowOf(entry.key) ~= nil
+end
 
 local function defaultPos(entry)
 	local sv = SV()
