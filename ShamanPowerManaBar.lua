@@ -486,6 +486,58 @@ function MB.CastCost(spellID)
 	end
 	return nil
 end
+-- Only compare readable costs. A missing rank or a hidden cost is not a free cast.
+local function callMana(id)
+	if secret(id) or type(id) ~= "number" or id <= 0 then return end
+	local ok, cost = pcall(MB.CastCost, id)
+	if ok and not secret(cost) and type(cost) == "number" and cost >= 0 then return cost end
+end
+
+local function compareMoveCosts(self, now)
+	local total = 0
+	for element = 1, 4 do
+		local have, name, start, duration = self:GetElementTotemInfo(element)
+		if have then
+			if not secret(start) and not secret(duration) and type(start) == "number" and type(duration) == "number" and duration > 0 then
+				local expires = start + duration
+				if expires > now then self._moveUntil = math.min(self._moveUntil, expires) end
+			end
+			local entry = self.shadowTotems[element]
+			if not entry or entry.setPending or entry.name ~= name then return nil end
+			local cost = callMana(entry.spellID)
+			if not cost then return nil end
+			total = total + cost
+		end
+	end
+	if total == 0 then return false end
+	local call = callMana(437009)
+	-- Recall refunds a quarter. On a tie there is no saving.
+	if not call then return nil end
+	if call * 4 == total * 3 then return false end
+	if call * 4 < total * 3 then return 437009 end
+	return 36936
+end
+
+-- The cooldown bar and Ready Reminders ask for the same answer, sometimes four
+-- times in one pass. Cache ties and empty slots too. Player auras can change costs.
+function SP:TotemMoveSpell()
+	local now = GetTime()
+	local gen = self._totemInfoGen or 0
+	local aura = self.auraGen and self.auraGen.player
+	if self._moveGen == gen and self._moveAura == aura and now < self._moveUntil then
+		return self._moveChoice
+	end
+	-- A missed update gets another look on demand, without a separate ticker.
+	self._moveUntil = now + 2
+	local choice = compareMoveCosts(self, now)
+	if choice == nil then
+		-- An unconfirmed drop or a hidden cost may settle on the next pass.
+		self._moveUntil = math.min(self._moveUntil, now + 0.2)
+	end
+	self._moveGen, self._moveAura, self._moveChoice = gen, aura, choice or false
+	return self._moveChoice
+end
+
 function MB.CastStart(spellID)
 	local f = MB.f
 	if not f then return end

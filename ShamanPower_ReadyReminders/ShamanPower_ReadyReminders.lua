@@ -28,6 +28,7 @@ local DEFAULTS = {
 	                       -- | "flash": never on screen, only the Ready Flash
 	-- (3.0.9.20, the owner's ask: "say i wanna know when like riptide has like 3 seconds left on CD") Only When
 	-- Ready: the icon comes up this many seconds before it is ready, as it looks While On Cooldown (0 = when ready)
+	totemMoveText = "short",
 	showEarly = 0,
 	onlyInCombat = false,
 	-- D51: with Only In Combat on, the icon fades to fadeOpacity out of combat instead of
@@ -202,8 +203,9 @@ SP.ReadyReminderSpells = {
 		foreverOnly = true, proc = { buff = 16246, talent = 16164, map = { [16246] = true }, icon = 136170 } },   -- (136170: both spells' icon, the game's data)
 	-- (3.0.9.17, a CurseForge ask) Shield: shows while neither Lightning Shield nor Water Shield is on you, the way
 	-- Weapon Imbue shows while an imbue is missing, with the icon of the shield last on (SP.ReadyShield, below).
-	-- Last in the list, so no default spot before it moves
+	-- Append new spells here so existing default spots stay put.
 	{ key = "shield", name = "Shield", optName = "Shield (shows while it is missing)", ids = { 324 }, def = false, shield = true },
+	{ key = "recall", name = "Totemic Recall", ids = { 36936 }, def = false, foreverOnly = true },
 }
 
 local frames = {}
@@ -340,7 +342,7 @@ end
 -- answers are kept per icon until a setting changes (optGen), so an update pass
 -- reads plain fields and builds nothing.
 -- ---------------------------------------------------------------------------
-local ICON_KEYS = { "mode", "outOfRange", "readyEffect", "glowColor", "glowShape", "glowThick", "glowCombatOnly", "soundOnReady", "soundName",
+local ICON_KEYS = { "totemMoveText", "totemMoveBorder", "suggestTotemicCall", "suggestTotemicRecall", "mode", "outOfRange", "readyEffect", "glowColor", "glowShape", "glowThick", "glowCombatOnly", "soundOnReady", "soundName",
 	"onlyInCombat", "showCountdown", "iconSize", "iconShape", "countdownUnder", "flash",
 	"flashAnim", "flashSize", "flashHold", "flashEarly", "flashName",
 	-- D40: every setting the page had is the icon's own now (the page's saved value is
@@ -395,6 +397,9 @@ local function IconOpt(entry, key)
 		local ownMode
 		if own then ownMode = own.mode end
 		r.ownMode = ownMode
+		-- Keep the saved Show mode. Only a ready recommendation extends cooldown-only visibility.
+		r.moveAdvice = SPCompat.FOREVER and ((entry.key == "projection" and r.suggestTotemicCall == true)
+			or (entry.key == "recall" and r.suggestTotemicRecall ~= false))
 		-- its own cooling look (Gray Out / Opacity While On Cooldown) set (see coolingLook)
 		r.ownCoolLook = own ~= nil and (own.desaturate ~= nil or own.dimOpacity ~= nil)
 		r.gen = optGen
@@ -995,7 +1000,7 @@ local function layoutGrid(byCatalog)
 			local inList = f:IsShown() and f:GetParent() == UIParent   -- not while the settings preview has it
 			local vis = false
 			if inList then
-				if byCatalog or mode == "always" then vis = true
+				if byCatalog or mode == "always" or f.moveRecommended then vis = true
 				elseif mode == "ready" then vis = (f.gridReady or f.realDone == true or f.gridEarly) and true or false   -- realDone: the curve has lit it; gridEarly: Show Early
 				else vis = not f.gridReady and not f.realDone end                                         -- "cooldown": the curve has hidden it
 				if vis and not f.gridVis then gridSeq = gridSeq + 1; f.gridSeq = gridSeq end
@@ -1152,7 +1157,7 @@ local function layoutRows(byCatalog)
 			local inList = f:IsShown() and f:GetParent() == UIParent   -- not while the settings preview has it
 			local vis = false
 			if inList then
-				if byCatalog or mode == "always" then vis = true
+				if byCatalog or mode == "always" or f.moveRecommended then vis = true
 				elseif mode == "ready" then vis = (f.gridReady or f.realDone == true or f.gridEarly) and true or false
 				else vis = not f.gridReady and not f.realDone end
 			end
@@ -4507,7 +4512,7 @@ end
 -- switches the ticker off: it runs inside the core's walk over the active
 -- subsystems, and taking an entry out of that list mid-walk breaks the walk.
 local wakeFrame   -- made at login with the subsystem
-local WAKE_EVENTS = { "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "SPELLS_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
+local WAKE_EVENTS = { "PLAYER_TOTEM_UPDATE", "SPELL_UPDATE_COOLDOWN", "SPELL_UPDATE_CHARGES", "SPELLS_CHANGED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
 	"WEAPON_ENCHANT_CHANGED", "UNIT_INVENTORY_CHANGED", "PLAYER_EQUIPMENT_CHANGED", "GET_ITEM_INFO_RECEIVED" }   -- (the last four: Weapon Imbue, Weapon Set)
 local ticking = nil
 local function setTicking(on)
@@ -4572,6 +4577,9 @@ local function readyPass(self)
 		if want and not flashOnly and SP.TownHides and SP:TownHides("rr") then
 			if SP:TownFades() then faded = true; townFade = SP:TownFadeAlpha() else want = false end
 		end
+		-- Keep the countdown clear until the spell is ready.
+		local recall = entry.key == "recall"
+		local suggest = want and not flashOnly and (recall or entry.key == "projection") and IconOpt(entry, "moveAdvice")
 		if want and entry.stacks then
 			-- (3.0.9.2) Maelstrom Weapon: its stacks, drawn by ShamanPower_ReadyStacks.lua
 			if not f then f = self:CreateReadyReminderFrame(entry) end
@@ -4651,6 +4659,10 @@ local function readyPass(self)
 				and not entry.imbue and not entry.shield and not entry.weaponSet
 			f.gridEarly = early or nil
 			f.gridReady = ready
+			if recall or entry.key == "projection" then
+				f.moveRecommended = suggest and ready and self:TotemMoveSpell() == entry.ids[1]
+				self:SetTotemMoveLabel(f, f.moveRecommended, recall, SV().totemMoveText, false, SV().totemMoveBorder)
+			end
 			if ready then
 				-- faded (D51): quiet; it still counts as seen ready, so the pull plays nothing for it
 				if f.wasReady == false and not faded then
@@ -4663,7 +4675,7 @@ local function readyPass(self)
 					Reset.check(f)   -- (faded: quiet; the cast is spent all the same)
 				end
 				f.wasReady, f.flashedEarly = true, nil
-				if mode == "cooldown" or mode == "flash" then
+				if (mode == "cooldown" and not f.moveRecommended) or mode == "flash" then
 					-- "only while on cooldown" / "never" (Ready Flash only): a ready spell has nothing to show
 					if f:IsShown() then setReady(f, true); stopEffects(f); f:Hide() end
 				else
@@ -4902,6 +4914,7 @@ function SP:ReadyRemindersDemo(on)
 					local cycle = DEMO_CD + DEMO_READY
 					local t = (now - t0 + idx * 1.7) % cycle
 					local mode = IconOpt(entry, "mode") or "ready"
+					f.moveRecommended = nil
 					f.gridReady = t >= DEMO_CD
 					if entry.stacks then
 						-- (3.0.9.2) Maelstrom Weapon: its stacks count up 1 to 5 and hold, the time running down

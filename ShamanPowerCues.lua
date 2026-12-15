@@ -1389,7 +1389,10 @@ function SP:RunOutCooldown(btn, cooling, left)
 	-- Almost Ready look still shows at the game's own moment (the curve below)
 	local unknown = cooling and left == nil
 	local busy = false
-	if onlyRunningOut(btn) then
+	if btn.moveVisible ~= nil and not self:IsOff() then
+		-- Use the same layout and mouse handling as Only When Running Out.
+		setShown(btn, btn.moveVisible or showAll(btn) or poppedOut(btn))
+	elseif onlyRunningOut(btn) then
 		local want
 		if state == "almost" or unknown then
 			want = true

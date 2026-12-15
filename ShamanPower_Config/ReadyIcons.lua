@@ -1088,6 +1088,34 @@ local function MenuItems(key)
 	items[#items + 1] = { text = on and "Hide This Icon" or "Show This Icon",
 		onClick = function() SP:ReadyReminderSetSpell(key, not on); Row:Changed(false) end }
 	-- when it shows
+	if key == "recall" and SPCompat and SPCompat.FOREVER then
+		local suggest = OnOffRow(key, "Suggest Totemic Recall", "suggestTotemicRecall", true)
+		suggest.tip = "Mark Recall when ready and cheaper after the 25% refund. Only While On Cooldown also shows the ready icon while recommended."
+		items[#items + 1] = suggest
+	elseif key == "projection" and SPCompat and SPCompat.FOREVER then
+		local suggest = OnOffRow(key, "Suggest Totemic Call", "suggestTotemicCall")
+		suggest.tip = "Mark Call when ready and cheaper than recalling and replacing your totems. Only While On Cooldown also shows the ready icon while recommended."
+		items[#items + 1] = suggest
+	end
+	if (key == "recall" or key == "projection") and SPCompat and SPCompat.FOREVER then
+		items[#items + 1] = SharedRow("Recommendation Text", function()
+			return { short = "Short", detailed = "Detailed", icon = "Off" }, { "short", "detailed", "icon" }
+		end, function() return SP:ReadyReminderPageOpt("totemMoveText") or "short" end,
+			function(v)
+				if SP:ReadyReminderPageOpt("totemMoveBorder") == nil then
+					SP:ReadyReminderSetPageOpt("totemMoveBorder", SP:ReadyReminderPageOpt("totemMoveText") == "icon")
+				end
+				SP:ReadyReminderSetPageOpt("totemMoveText", v)
+			end, "Call and Recall")
+		items[#items + 1] = SharedRow("Recommendation Border", function()
+			return { [false] = "Off", [true] = "On" }, { false, true }
+		end, function()
+			local border = SP:ReadyReminderPageOpt("totemMoveBorder")
+			if border == nil then return SP:ReadyReminderPageOpt("totemMoveText") == "icon" end
+			return border
+		end, function(v) SP:ReadyReminderSetPageOpt("totemMoveBorder", v) end, "Call and Recall")
+	end
+	local advice = (key == "projection" or key == "recall") and Opt(key, "moveAdvice")
 	local stackShow
 	if entry.stacks then   -- (3.0.9.2) Maelstrom Weapon: by its stacks
 		stackShow = ChoiceRow(key, "Show", "stackShow", STACK_SHOWS, "stacks")
@@ -1106,7 +1134,7 @@ local function MenuItems(key)
 		or entry.shield and ShieldShowRow(key)   -- (3.0.9.17, A116)
 		or { text = "Show", words = "when the icon is on screen",
 		  value = function() return LabelOf(SHOW_CHOICES, SP:ReadyReminderShowOf(key)), false end,
-		  tip = "Only When Ready: the icon comes up when the spell is ready and goes while it cools. Only While On Cooldown: the other way round. While Ready And On Cooldown: always there, with the cooldown sweep and countdown over it; Dimmed: faded while it cools (While On Cooldown sets how).",
+		  tip = advice and "Only While On Cooldown also shows the ready icon when this spell saves mana. The other choices keep their usual behavior." or "Only When Ready: the icon comes up when the spell is ready and goes while it cools. Only While On Cooldown: the other way round. While Ready And On Cooldown: always there, with the cooldown sweep and countdown over it; Dimmed: faded while it cools (While On Cooldown sets how).",
 		  sub = function()
 			local cur = SP:ReadyReminderShowOf(key)
 			-- the pictures: the moment each shows (its Ready Effect, the cooldown sweep), dimmed as Opacity has it

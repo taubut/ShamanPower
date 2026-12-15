@@ -12931,6 +12931,111 @@ local function UpdateImbueHand(ctx, hasHand, expMS, imbueType, bg, bar, grey, in
 	end
 end
 
+-- Keep this separate from the ready effects, which can finish while Call still saves mana.
+function ShamanPower:UpdateCallSuggestion(btn, cooling)
+	local enabled = self.opt.suggestTotemicCall
+	if btn.spellID == 36936 then enabled = self.opt.suggestTotemicRecall end
+	local both = self.opt.bothOnCall
+	if btn.spellID == 36936 then both = self.opt.bothOnRecall end
+	local filter = btn.spellID == 36936 and self.opt.onlyCheaperRecall == true
+		or btn.spellID == 437009 and self.opt.onlyCheaperCall == true
+	local choice = (filter or (not cooling and (both or enabled))) and self:TotemMoveSpell()
+	-- nil leaves visibility to Show. Keep comparing during the countdown for the filter.
+	btn.moveVisible = nil
+	if filter then btn.moveVisible = choice == btn.spellID end
+	local show = not cooling and choice and (choice == btn.spellID or (both and not filter))
+	self:SetTotemMoveLabel(btn, show, choice == 36936, self.opt.totemMoveText, true, self.opt.totemMoveBorder)
+end
+
+-- The recommendation can change while the secure button keeps its original spell.
+function ShamanPower:SetTotemMoveLabel(btn, show, recall, style, onBar, useBorder)
+	local host = btn.countHost or btn
+	local r, g, b = 0.35, 1, 0.45
+	if recall then r, g, b = 0.9, 0.9, 0.9 end
+	if show and btn.moveRecall ~= recall then
+		btn.moveRecall = recall
+		btn.moveSize = nil   -- measure the new word before fitting it
+		if btn.callSuggestion then
+			btn.callSuggestion:SetText(recall and "RECALL" or "CALL")
+			btn.callSuggestion:SetTextColor(r, g, b)
+		end
+		if btn.moveDetail then btn.moveDetail:SetTextColor(r, g, b) end
+		if btn.moveEdges then
+			for _, edge in ipairs(btn.moveEdges) do edge:SetColorTexture(r, g, b, 1) end
+		end
+	end
+	-- Older profiles used "icon" for a border without text.
+	if useBorder == nil then useBorder = style == "icon" end
+	local border = show and useBorder
+	if border and not btn.moveEdges then
+		btn.moveEdges = {}
+		for _, side in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+			local edge = host:CreateTexture(nil, "OVERLAY", nil, 7)
+			edge:SetColorTexture(r, g, b, 1)
+			if side == "TOP" or side == "BOTTOM" then
+				edge:SetPoint(side .. "LEFT", btn, side .. "LEFT")
+				edge:SetPoint(side .. "RIGHT", btn, side .. "RIGHT")
+				edge:SetHeight(2)
+			else
+				edge:SetPoint("TOP" .. side, btn, "TOP" .. side)
+				edge:SetPoint("BOTTOM" .. side, btn, "BOTTOM" .. side)
+				edge:SetWidth(2)
+			end
+			btn.moveEdges[#btn.moveEdges + 1] = edge
+		end
+	end
+	if btn.moveEdges then
+		for _, edge in ipairs(btn.moveEdges) do edge:SetShown(border == true) end
+	end
+	local text = show and style ~= "icon"
+	local detail = text and style == "detailed"
+	if text and not btn.callSuggestion then
+		btn.callSuggestion = host:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		btn.callSuggestion:SetTextColor(r, g, b)
+		btn.callSuggestion:SetText(recall and "RECALL" or "CALL")
+	end
+	if detail and not btn.moveDetail then
+		btn.moveDetail = host:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+		btn.moveDetail:SetTextColor(r, g, b)
+		btn.moveDetail:SetText("CHEAPER")
+	end
+	local label, sub = btn.callSuggestion, btn.moveDetail
+	if label then label:SetShown(text == true) end
+	if sub then sub:SetShown(detail == true) end
+	if not text then return end
+	local scale = host:GetEffectiveScale()
+	local width, height = btn:GetWidth(), btn:GetHeight()
+	if scale <= 0 or width <= 4 or height <= 4 then return end
+	-- The cooldown bar often scales a small button up. A fixed inset there
+	-- costs both lines several screen pixels, especially on CHEAPER.
+	local unit = UIParent:GetEffectiveScale() / scale
+	local size = (onBar and 17 or 14) * unit
+	local room = width - (onBar and math.min(4, 2 * unit) or 4)
+	if btn.moveSize == size and btn.moveWidth == width and btn.moveHeight == height and btn.moveStyle == style then return end
+	btn.moveSize, btn.moveWidth, btn.moveHeight, btn.moveStyle = size, width, height, style
+	local function fit(line, target)
+		self:SetSPFont(line, "alerts", target, "OUTLINE")
+		local measured = line:GetStringWidth()
+		if measured > room then
+			target = target * room / measured
+			self:SetSPFont(line, "alerts", target, "OUTLINE")
+		end
+		return target
+	end
+	label:ClearAllPoints()
+	if detail then
+		local main = fit(label, math.min(size, (height - 4) / 2.2))
+		fit(sub, main * (onBar and 0.9 or 0.82))
+		sub:ClearAllPoints()
+		label:SetPoint("CENTER", btn, "CENTER", 0, sub:GetStringHeight() / 2)
+		sub:SetPoint("CENTER", btn, "CENTER", 0, -label:GetStringHeight() / 2)
+	else
+		fit(label, size)
+		label:SetPoint("CENTER", btn, "CENTER", 0, 0)
+	end
+end
+
+
 function ShamanPower:UpdateCooldownButtons()
 	-- Get display options (the per-item ones in the loop: ShamanPowerCdItems.lua)
 	local barPosition = self.opt.cdbarProgressPosition or "left"
@@ -13178,6 +13283,9 @@ function ShamanPower:UpdateCooldownButtons()
 			local cooling = start and start > 0 and duration > 1.5
 			local real   -- WoW: Forever: the game's own answer for the Ready cue too (nil: none)
 			if engine then cooling = self:EngineCooldownRunning(btn, btn.spellID, cooling); real = btn._cdReal end
+			if SPCompat.FOREVER and (btn.spellID == 437009 or btn.spellID == 36936) then
+				self:UpdateCallSuggestion(btn, cooling)
+			end
 			if self.CueCooldownCheck then self:CueCooldownCheck(btn, start, duration, real) end   -- "Cooldown Ready" effect
 			-- a cooldown in its last 10 minutes (seconds in its text, its end to catch for
 			-- the Ready cue), any cooldown the engine is drawing, or a Ready cue waiting
@@ -19277,6 +19385,7 @@ end
 
 -- Called when talents change (respec, dual spec switch, etc.)
 function ShamanPower:OnTalentsChanged()
+	self._moveGen = nil
 	if not isShaman then return end
 	if InCombatLockdown() then
 		-- Queue for after combat
@@ -19683,6 +19792,7 @@ function ShamanPower:RefreshAliasedTotemCasts()
 end
 
 function ShamanPower:SPELLS_CHANGED()
+	self._moveGen = nil
 	if not initialized then
 		ShamanPower:ScanSpells()
 		return
@@ -19712,6 +19822,7 @@ function ShamanPower:SPELLS_CHANGED()
 end
 
 function ShamanPower:PLAYER_ENTERING_WORLD()
+	self._moveGen = nil
 	ShamanPower.realm = GetNormalizedRealmName() --GetRealmName()
 
 	-- Validate assignments in case player respecced while logged out

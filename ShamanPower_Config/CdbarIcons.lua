@@ -663,6 +663,44 @@ local function MenuItems(item)
 		OptSet(I, SHOW_OPTION[t], not on)
 		MenuRow():Changed(false)
 	end }
+	if FOREVER and (t == 11 or t == RECALL) then
+		local option = t == RECALL and "suggestTotemicRecall" or "suggestTotemicCall"
+		local both = t == RECALL and "bothOnRecall" or "bothOnCall"
+		local filter = t == RECALL and "onlyCheaperRecall" or "onlyCheaperCall"
+		r[#r + 1] = Choice("Mana Recommendation", {
+			{ "off", "Off" }, { "own", "This Spell Only" },
+			{ "both", "Show Both Recommendations" }, { "filter", "Show Only When Cheaper" },
+		}, function()
+			-- Older profiles could have both switches on. The visibility filter took priority.
+			if SP.opt[filter] then return "filter" end
+			if SP.opt[both] then return "both" end
+			return SP.opt[option] and "own" or "off"
+		end, function(v)
+			SP.opt[option] = v == "own"
+			SP.opt[both] = v == "both"
+			SP.opt[filter] = v == "filter"
+			SP:UpdateCooldownButtons()
+			MenuRow():Changed(true)
+		end, "This Spell Only marks this spell when it saves mana. Show Both Recommendations marks the cheaper action on this icon. Clicking still casts the original spell. Show Only When Cheaper hides this button unless its spell saves mana, overriding Show. Green means Call, silver means Recall. Assumes the full 25% refund.")
+		r[#r + 1] = Choice("Recommendation Text", { { "short", "Short" }, { "detailed", "Detailed" }, { "icon", "Off" } },
+			function() return SP.opt.totemMoveText or "short" end,
+			function(v)
+				if SP.opt.totemMoveBorder == nil then SP.opt.totemMoveBorder = SP.opt.totemMoveText == "icon" end
+				SP.opt.totemMoveText = v
+				SP:UpdateCooldownButtons()
+				MenuRow():Changed(false)
+			end)
+		r[#r + 1] = Choice("Recommendation Border", { { false, "Off" }, { true, "On" } },
+			function()
+				if SP.opt.totemMoveBorder == nil then return SP.opt.totemMoveText == "icon" end
+				return SP.opt.totemMoveBorder
+			end,
+			function(v)
+				SP.opt.totemMoveBorder = v
+				SP:UpdateCooldownButtons()
+				MenuRow():Changed(false)
+			end)
+	end
 	-- when it shows
 	if IsShieldOrImbue(t) then
 		r[#r + 1] = Choice("Show", { { "always", "Always", nil, { kind = "sweep", frac = 0.8, text = "8m" } },
@@ -914,6 +952,7 @@ local RESET_SHARED = { "cdbarRunOutOnly", "cdbarRunOutReady", "cdbarRunOutSecs",
 	"cdbarCueAlmostStyle", "cdbarCueShield", "cdbarCueShieldStyle", "cdbarCueShieldMark", "cdbarCueImbue",
 	"cdbarCueImbueStyle", "cdbarCueImbueMark", "cdbarCueMarkStays", "cdbarCueMissing", "cdbarCueMissingGlow", "cdbarCueRunning", "cdbarCueRunningStyle",
 	"cdbarCueTimeColor", "cdbarCueTimeOnly", "cdbarFlyoutDirection", "cooldownFlyoutButtonSize", "cooldownFlyoutOpacity",
+	"suggestTotemicCall", "suggestTotemicRecall", "totemMoveText", "totemMoveBorder", "bothOnCall", "bothOnRecall", "onlyCheaperCall", "onlyCheaperRecall",
 	"cdbarShieldRightClickOther", "totemicCallOnTotemBar", "cooldownBarOrder" }
 local RESET_SHOWN = { "cdbarShowShields", "cdbarShowRecall", "cdbarShowReincarnation", "cdbarShowNS", "cdbarShowManaTide",
 	"cdbarShowBloodlust", "cdbarShowImbues", "cdbarShowShamanisticRage", "cdbarShowElementalMastery",
