@@ -38,6 +38,7 @@
 - **Shield Charges (WoW: Forever):** picking something that needs the Cooldown Manager (a While Shield Is Missing Effect, Show Only When Missing, or Shield Sound Volume under 100) turns on Set Up The Cooldown Manager, or opens its setup window once.
 - **Maelstrom Weapon's Sound (WoW: Forever):** on your own Cooldown Manager layout, turning it on adds Maelstrom Weapon to Tracked Buffs in the layout you use (after a reload), so the sound plays. Nothing else in your layout moves.
 - **Call Flyout on Drop All (WoW: Forever)** grays out while the extra totem bars show, and its tooltip says why.
+- **Reincarnation with Reagent Economy (WoW: Forever):** with the Legacy Perk Reagent Economy, Reincarnation needs no Ankh, so the Cooldown Bar no longer grays it out or shows an Ankh count.
 
 ### Fixes
 - **Expiring Alerts (WoW: Forever):** a totem could be called Destroyed, with an alert and a chat line, while it was still down: right after you dropped it, or after dropping one totem over another (Poison Cleansing over Mana Spring, Grounding over Grounding, Call of the Elements over four totems). It's only called Destroyed when it's really gone now, and totems that are down no longer get a stuck crack.
@@ -50,7 +51,7 @@
 
 ### Thanks
 - Thanks to Miska for Suggest Totemic Call or Totemic Recall.
-- Thanks to Diex1000, Darpriper, MozartXD, Doubt, isak, Dumb, Lambert, Turtle, Trevan, Joonetic, Roblock, denko, Raylan, splash, Sunnier, Soggy, Darth Whispers, Jodahllia2, Mravci, Kohi, corrado, Klown and 하랑 for the ideas and reports.
+- Thanks to Diex1000, Darpriper, MozartXD, Doubt, isak, Dumb, Lambert, Turtle, Trevan, Joonetic, Roblock, denko, Raylan, splash, Sunnier, Soggy, Darth Whispers, Jodahllia2, Mravci, Kohi, corrado, Klown, sAks and 하랑 for the ideas and reports.
 
 ## v3.0.9.23 (2026-12-07)
 

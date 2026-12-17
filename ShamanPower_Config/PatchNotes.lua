@@ -81,6 +81,7 @@ ns.PATCH_NOTES = {
 			"Totem bar Spacing goes down to -6.",
 			"Shield Charges (WoW: Forever): picking something that needs the Cooldown Manager turns on Set Up The Cooldown Manager.",
 			"Maelstrom Weapon's Sound (WoW: Forever): on your own Cooldown Manager layout, it adds Maelstrom Weapon to Tracked Buffs for you.",
+			"Cooldown Bar (WoW: Forever): with the Reagent Economy Legacy Perk, Reincarnation needs no Ankh, so it isn't grayed out and shows no Ankh count.",
 		},
 		fixes = {
 			"Expiring Alerts (WoW: Forever): a totem could be called Destroyed while it was still down, right after you dropped it or after dropping one over another. And no more stuck crack on totems that are down.",
@@ -90,7 +91,7 @@ ns.PATCH_NOTES = {
 			"Shield Charges: a While Shield Is Missing Effect never played with While Shield Is Active on. The shield drop sound follows Alert Volume.",
 			"Totem bar (TBC Anniversary): with Totemic Recall on the bar, the last button sat outside the bar's Unlock UI box.",
 		},
-		thanks = "Thanks to Miska for Suggest Totemic Call or Totemic Recall, and to Diex1000, Darpriper, MozartXD, Doubt, isak, Dumb, Lambert, Turtle, Trevan, Joonetic, Roblock, denko, Raylan, splash, Sunnier, Soggy, Darth Whispers, Jodahllia2, Mravci, Kohi, corrado and Klown for the ideas and reports.",
+		thanks = "Thanks to Miska for Suggest Totemic Call or Totemic Recall, and to Diex1000, Darpriper, MozartXD, Doubt, isak, Dumb, Lambert, Turtle, Trevan, Joonetic, Roblock, denko, Raylan, splash, Sunnier, Soggy, Darth Whispers, Jodahllia2, Mravci, Kohi, corrado, Klown and sAks for the ideas and reports.",
 	},
 	{
 		v = "3.0.9.23",
