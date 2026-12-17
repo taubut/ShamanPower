@@ -299,9 +299,40 @@ local function Keys(f)
 		end
 	end
 	for element, b in pairs(f.buttons) do
-		set(b, b.spSpell and SP:ButtonKeybindText(GetSpellInfo(b.spSpell), nil, element) or nil)
+		-- (3.0.9.24) its own key from Keybind Mode too (a CLICK key on the button)
+		set(b, SP:ButtonKeybindText(b.spSpell and GetSpellInfo(b.spSpell) or nil, "CLICK " .. b:GetName() .. ":LeftButton", element))
 	end
 	set(f.dropAll, SP:ButtonKeybindText(nil, BINDINGS[f.spPage]))
+end
+
+-- (3.0.9.24, Klown on Discord: "second won't let me keybind at all") Keybind Mode (ShamanPowerKeybindMode.lua): each
+-- shown extra bar's buttons and the key each takes. Drop All: its Call's own key (Key Bindings > ShamanPower > Call of
+-- the ...), which casts the same Call. A totem button, and each totem in its flyout: a key on the button itself, as
+-- Quick Totems have. { button, binding action, name in Keybind Mode }
+function SP:CallBarKeyButtons()
+	local out = {}
+	local cast = (SP.opt and SP.opt.swapFlyoutClickButtons) and "RightButton" or "LeftButton"   -- (FlyOne's cast click)
+	for page = 1, 3 do
+		local f = frames[page]
+		if f and f:IsShown() then
+			local call = SP:CallBarsName(page)
+			if f.dropAll and f.dropAll:IsShown() then out[#out + 1] = { f.dropAll, BINDINGS[page], call } end
+			for element = 1, 4 do
+				local b = f.buttons[element]
+				if b and b:IsShown() then
+					local spell = b.spSpell and GetSpellInfo(b.spSpell)
+					out[#out + 1] = { b, "CLICK " .. b:GetName() .. ":LeftButton", (spell or "Empty slot") .. " (" .. call .. " bar)" }
+					for idx, fb in pairs(b.spHolder and b.spHolder.spButtons or {}) do
+						local id = idx > 0 and SP:GetTotemSpell(element, idx)
+						if id and fb:GetName() then
+							out[#out + 1] = { fb, "CLICK " .. fb:GetName() .. ":" .. cast, (GetSpellInfo(id) or "Totem") .. " (" .. call .. " flyout)" }
+						end
+					end
+				end
+			end
+		end
+	end
+	return out
 end
 
 -- ---------------------------------------------------------------------------
@@ -535,7 +566,16 @@ local function PlaceTimes(b)
 		t.aboveBarText:SetPoint("BOTTOM", t.bg, "TOP", 0, 1)
 		t.belowBarText:SetPoint("TOP", t.bg, "BOTTOM", 0, -1)
 	end
-	if o.durationTextLocation == "inside_center" then   -- (Inside Bar (Center) is the Top text, at the bar's middle)
+	-- (3.0.9.24) None: no bar, so the time sits right under the button (Above Bar: right above it)
+	if pos == "none" then
+		t.bg:SetHeight(size); t.bg:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -1); t.bg:SetPoint("TOPRIGHT", b, "BOTTOMRIGHT", 0, -1)
+		t.bar:SetHeight(size); t.bar:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, -1)
+		for _, fs in ipairs({ t.insideTextTop, t.insideTextBottom, t.belowBarText }) do
+			fs:ClearAllPoints(); fs:SetPoint("TOP", b, "BOTTOM", 0, -1)
+		end
+		t.aboveBarText:ClearAllPoints(); t.aboveBarText:SetPoint("BOTTOM", b, "TOP", 0, 1)
+	end
+	if o.durationTextLocation == "inside_center" and pos ~= "none" then   -- (Inside Bar (Center) is the Top text, at the bar's middle)
 		t.insideTextTop:ClearAllPoints()
 		t.insideTextTop:SetPoint("CENTER", t.bg, "CENTER", 0, 0)
 	end
@@ -968,6 +1008,8 @@ function SP:SetCallBarTicked(page, on)
 	end
 	self.opt.callBarShown = next(t) ~= nil and t or nil
 	Refresh()
+	-- (3.0.9.24) SP_Ancestors / SP_Spirits follow the switches (made while their bar is on)
+	if self.UpdateSPMacros then self:UpdateSPMacros() end
 	return true
 end
 

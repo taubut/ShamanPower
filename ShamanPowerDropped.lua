@@ -316,8 +316,17 @@ local function PlaceDuration(p)
 		b.aboveBarText:SetPoint("BOTTOM", b.bg, "TOP", 0, 1)
 		b.belowBarText:SetPoint("TOP", b.bg, "BOTTOM", 0, -1)
 	end
+	-- (3.0.9.24) None: no bar, so the time sits right under the picture (Above Bar: right above it)
+	if pos == "none" then
+		b.bg:SetHeight(size); b.bg:SetPoint("TOPLEFT", p, "BOTTOMLEFT", 0, -1); b.bg:SetPoint("TOPRIGHT", p, "BOTTOMRIGHT", 0, -1)
+		b.bar:SetHeight(size); b.bar:SetPoint("TOPLEFT", p, "BOTTOMLEFT", 0, -1)
+		for _, fs in ipairs({ b.insideTextTop, b.insideTextBottom, b.belowBarText }) do
+			fs:ClearAllPoints(); fs:SetPoint("TOP", p, "BOTTOM", 0, -1)
+		end
+		b.aboveBarText:ClearAllPoints(); b.aboveBarText:SetPoint("BOTTOM", p, "TOP", 0, 1)
+	end
 	-- Time Left Position: Inside Bar (Center) is the Top text, at the middle of the bar
-	if SP.opt.durationTextLocation == "inside_center" then
+	if SP.opt.durationTextLocation == "inside_center" and pos ~= "none" then
 		b.insideTextTop:ClearAllPoints()
 		b.insideTextTop:SetPoint("CENTER", b.bg, "CENTER", 0, 0)
 	end

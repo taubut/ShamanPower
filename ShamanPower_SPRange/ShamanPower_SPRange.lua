@@ -465,14 +465,19 @@ function SP:SPRangeCheckTotem(totemData)
 	end
 end
 
+-- Our own totem of this kind is the one down for its element (the totem bar's own read: in a fight
+-- too). Also Exclude My Own Totem (3.0.9.24) below.
+function SP:SPRangeOwnTotemDown(totemData)
+	if not self.GetElementTotemInfo then return false end
+	local have, name = self:GetElementTotemInfo(totemData.element)
+	if issecretvalue(have) or issecretvalue(name) or not have or type(name) ~= "string" then return false end
+	return SPCompat.TotemNameMatches(name, totemData.spellID, totemData.fallbackName) and true or false
+end
 -- Our own totem of this kind, if it's the one down for its element: in range by
 -- distance from where we dropped it (see ShamanPower:TotemDropInRange).
 -- nil = not ours, or no position to measure from.
 function SP:SPRangeOwnTotemInRange(totemData)
-	if not self.TotemDropInRange or not self.GetElementTotemInfo then return nil end
-	local have, name = self:GetElementTotemInfo(totemData.element)
-	if issecretvalue(have) or issecretvalue(name) or not have or type(name) ~= "string" then return nil end
-	if not SPCompat.TotemNameMatches(name, totemData.spellID, totemData.fallbackName) then return nil end
+	if not self.TotemDropInRange or not self:SPRangeOwnTotemDown(totemData) then return nil end
 	return self:TotemDropInRange(totemData.element)
 end
 
@@ -734,7 +739,7 @@ SP.SPRANGE_ICON_DEFAULTS = {
 	opacity = 1, statusText = true,
 	inEffect = "none", inGlowColor = { r = 0.2, g = 1, b = 0.4 },
 	oorLook = "red", oorEffect = "none", oorGlowColor = { r = 1, g = 0.25, b = 0.25 },
-	missingLook = "gray",
+	missingLook = "gray", missingEffect = "none", missingGlowColor = { r = 1, g = 0.25, b = 0.25 },   -- (3.0.9.24: its Effect)
 }
 -- value, and true when it is the icon's own
 function SP:SPRangeIconOpt(id, key)
@@ -764,10 +769,11 @@ end
 if SP.ThemeSpotSettings then
 	local entries = {}
 	for _, t in ipairs(SP.TrackableTotems) do
-		for _, k in ipairs({ "inGlowColor", "oorGlowColor" }) do
+		for _, k in ipairs({ "inGlowColor", "oorGlowColor", "missingGlowColor" }) do
 			local id = t.id
 			entries[#entries + 1] = { key = k .. "." .. id,
-				label = (t.name or id) .. (k == "inGlowColor" and " In Range Glow Color" or " Out of Range Glow Color"),
+				label = (t.name or id) .. ((k == "inGlowColor" and " In Range Glow Color")
+					or (k == "oorGlowColor" and " Out of Range Glow Color") or " Missing Glow Color"),
 				mayBeColor = true,
 				get = function()
 					local rt = SP.opt and SP.opt.rangeTracker
@@ -792,7 +798,7 @@ if SP.ResetAllColorsToDefault and hooksecurefunc then
 		if not (rt and type(rt.icons) == "table") then return end
 		for id, own in pairs(rt.icons) do
 			if type(own) == "table" then
-				own.inGlowColor, own.oorGlowColor = nil, nil
+				own.inGlowColor, own.oorGlowColor, own.missingGlowColor = nil, nil, nil
 				if next(own) == nil then rt.icons[id] = nil end
 			end
 		end
@@ -881,14 +887,18 @@ function SP:SPRangePaint(btn, status)
 		btn.nameText:SetTextColor(0.8, 0.3, 0.3)
 		self:SPRangeEffect(btn, self:SPRangeIconOpt(id, "oorEffect"), (self:SPRangeIconOpt(id, "oorGlowColor")), "oorGlowShape")
 	else
-		-- Gray (as it always was); Dim: faded in color; None: full color
+		-- Gray (as it always was); Red (3.0.9.24): Out of Range's red, the border and text red too;
+		-- Dim: faded in color; None: full color
 		local look = self:SPRangeIconOpt(id, "missingLook")
-		btn:SetBackdropBorderColor(0.4, 0.4, 0.4, 1); btn.rangeOverlay:Hide()
-		btn.icon:SetDesaturated(look == "gray")
-		btn.icon:SetAlpha(look == "none" and 1 or 0.4)
-		btn.statusText:SetText("MISSING"); btn.statusText:SetTextColor(0.7, 0.7, 0.7); btn.statusText:SetShown(textOn)
-		btn.nameText:SetTextColor(0.5, 0.5, 0.5)
-		self:SPRangeEffect(btn, "none")
+		local red = look == "red"
+		if red then btn:SetBackdropBorderColor(0.8, 0, 0, 1) else btn:SetBackdropBorderColor(0.4, 0.4, 0.4, 1) end
+		btn.rangeOverlay:SetShown(red)
+		btn.icon:SetDesaturated(look == "gray" or red)
+		btn.icon:SetAlpha((look == "none" and 1) or (red and 0.6) or 0.4)
+		btn.statusText:SetText("MISSING"); btn.statusText:SetShown(textOn)
+		if red then btn.statusText:SetTextColor(1, 0.2, 0.2) else btn.statusText:SetTextColor(0.7, 0.7, 0.7) end
+		if red then btn.nameText:SetTextColor(0.8, 0.3, 0.3) else btn.nameText:SetTextColor(0.5, 0.5, 0.5) end
+		self:SPRangeEffect(btn, self:SPRangeIconOpt(id, "missingEffect"), (self:SPRangeIconOpt(id, "missingGlowColor")), "missingGlowShape")
 	end
 end
 
@@ -956,7 +966,8 @@ function SP:CreateSPRangeTotemButton(parent, totemData, index)
 
 	-- Status text (shows "OUT OF RANGE" or "MISSING")
 	local statusText = btn:CreateFontString(nil, "OVERLAY")
-	SP:SetSPFont(statusText, "labels", 7, "OUTLINE")
+	-- (3.0.9.24) icons over 60 (the old most) get bigger text to match; 60 and under as always
+	SP:SetSPFont(statusText, "labels", math.floor(7 * math.max(1, iconSize / 60) + 0.5), "OUTLINE")
 	statusText:SetPoint("CENTER", btn, "CENTER", 0, 0)
 	statusText:SetTextColor(1, 0.2, 0.2)  -- Red text
 	statusText:SetShadowColor(0, 0, 0, 1)
@@ -1050,6 +1061,10 @@ end
 -- status the mode hides keeps its status reads (UpdateSPRangeStatus) so it can come back.
 local function SPRangeShownByMode(btn)
 	if SP.sprangeDemoActive then return true end   -- the preview shows every icon
+	-- (3.0.9.24, the owner, from a shaman on Discord: "I know my totems and my range, I just want to track the
+	-- other shamans' totems") Exclude My Own Totem, each totem's own: hidden while you have it down yourself
+	if SP:SPRangeIconOpt(btn.totemData and btn.totemData.id, "excludeOwn") == true and btn.totemData
+		and SP:SPRangeOwnTotemDown(btn.totemData) then return false end
 	local mode = SP:SPRangeIconOpt(btn.totemData and btn.totemData.id, "showMode")   -- (3.0.9.2: each icon's own)
 	if not mode or mode == "always" then return true end
 	local status = btn.status

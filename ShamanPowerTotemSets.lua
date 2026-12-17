@@ -1568,7 +1568,7 @@ function SP:DropAllTotemSetsTooltip(button)
 	end
 	GameTooltip:AddLine("/spl set <2|3> <loadout> sends a loadout to a set", 0.5, 0.5, 0.5)
 	if self.opt.enableMiddleClickPopOut ~= false then
-		GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out", 1, 1, 1)
+		GameTooltip:AddLine("|cff00ccff" .. self:PopOutClickText() .. ":|r Pop out", 1, 1, 1)   -- (3.0.9.24, #24: or its key)
 	end
 	GameTooltip:Show()
 end

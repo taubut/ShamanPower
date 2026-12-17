@@ -26,6 +26,14 @@ BINDING_NAME_SHAMANPOWER_SHIELD_LINE = "Cast Your Shield (Compact Shield Line)"
 BINDING_NAME_SHAMANPOWER_TOTEMIC_CALL = (GetSpellInfo(36936) or "Totemic Call") .. " (Recall Totems)"
 -- (3.0.9.20) a key that does nothing by itself: a totem flyout button binds it to itself while the mouse is over it
 BINDING_NAME_SHAMANPOWER_FLYOUT_HOVER = "Drop the Flyout Totem Under the Mouse"
+-- (3.0.9.24, #24, the owner's name) the key that does a middle-click's pop-out on the button under the mouse; set, it
+-- takes over from middle-click (ShamanPower:PopOutKey)
+BINDING_NAME_SHAMANPOWER_POPOUT_HOVER = "Rebind Middle-Click Pop-Out"
+-- (3.0.9.24, #42) Totem Wheels (ShamanPowerWheel.lua): hold to open, let go to pick
+BINDING_NAME_SHAMANPOWER_WHEEL1 = "Totem Wheel 1"
+BINDING_NAME_SHAMANPOWER_WHEEL2 = "Totem Wheel 2"
+BINDING_NAME_SHAMANPOWER_WHEEL3 = "Totem Wheel 3"
+BINDING_NAME_SHAMANPOWER_WHEEL4 = "Totem Wheel 4"
 -- (3.0.9.20, A120) opens or closes the Windfury Log (Windfury Proc's Fight Log, WoW: Forever only)
 BINDING_NAME_SHAMANPOWER_WINDFURY_LOG = "Open Windfury Log" .. ((SPCompat and SPCompat.FOREVER) and "" or " (not in this game)")
 
@@ -47,6 +55,7 @@ do
 	BINDING_NAME_SHAMANPOWER_CD_RAGE_OF_THE_FARSEER = SPCompat.SpellLabel(425336, "Rage of the Farseer") .. off
 	BINDING_NAME_SHAMANPOWER_CD_TOTEMIC_PROJECTION = SPCompat.SpellLabel(437009, "Totemic Call") .. off
 	BINDING_NAME_SHAMANPOWER_CD_RIPTIDE = SPCompat.SpellLabel(408521, "Riptide") .. off   -- (3.0.9.21)
+	BINDING_NAME_SHAMANPOWER_CD_GROUNDING = SPCompat.SpellLabel(8177, "Grounding Totem")   -- (3.0.9.24, both games)
 end
 
 -- Flyout keybindings (open a flyout from the keyboard, in or out of combat)
@@ -234,6 +243,7 @@ SHAMANPOWER_DEFAULT_VALUES = {
         enableESFlyout = false,  -- Enable Earth Shield flyout menu (disabled by default for performance)
         cooldownBarOrder = {1, 2, 3, 4, 5, 6, 7, 8},  -- Order of cooldown bar items (ShamanPower.CooldownTypeLabels): 1=Shield, 2=Recall, 3=Ankh, 4=NS, 5=ManaTide, 6=BL/Hero, 7=Imbues, 8=ShamanisticRage; 9-11 and 13 (Elemental / Lightning Mastery, Rage of the Farseer, Totemic Call, Riptide) follow unless the order places them (GetCooldownBarOrder)
         cdbarShowRiptide = false,  -- (3.0.9.21) Riptide on the Cooldown Bar (WoW: Forever): off until it is turned on
+        cdbarShowGrounding = false,  -- (3.0.9.24) Grounding Totem on the Cooldown Bar (item 14): off until it is turned on
         -- Pop-out tracker settings
         -- Keys: "totem_earth", "totem_fire", "totem_water", "totem_air" (element with flyout)
         --       "single_1_3" (element 1, totem index 3 = Tremor Totem)
@@ -329,6 +339,13 @@ SHAMANPOWER_DEFAULT_VALUES = {
         -- Party Strip (Party Buff Tracker > Party Strip, ShamanPower_PartyRange):
         -- one marker per party spot for each totem buff picked, on screen with or
         -- without that totem down. Off to start.
+        -- (3.0.9.24, #38, MozartXD on Discord) your totems' buffs on friendly players' nameplates, out in the world
+        -- (ShamanPower_PartyRange.lua SP.PlateBuffs)
+        plateBuffs = {
+            enabled = false,           -- Show Your Totem Buffs On Friendly Nameplates
+            position = "above",        -- "above" (above the name), "left" / "right" (of the health bar)
+            size = 18,                 -- Icon Size
+        },
         partyStrip = {
             enabled = false,           -- Show Party Strip
             buff = "4:1",              -- the old Buff to Watch: "element:totem index" (4:1 = Windfury Totem), the first pick

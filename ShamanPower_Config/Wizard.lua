@@ -1856,6 +1856,12 @@ function SP.Wizard.BuildDurationBarsStep(card, inner, y)
 			s.txt.inside_top:SetPoint("TOP", s.dbg, "TOP", 0, -1); s.txt.inside_bottom:SetPoint("BOTTOM", s.dbg, "BOTTOM", 0, 1)
 			s.txt.inside_center:SetPoint("CENTER", s.dbg, "CENTER", 0, 0)
 			s.txt.above:SetPoint("BOTTOM", s.dbg, "TOP", 0, 1); s.txt.below:SetPoint("TOP", s.dbg, "BOTTOM", 0, -1)
+			if dp == "none" then   -- (3.0.9.24, as the totem bar: no bar, the time right under the icon, Above Bar right above it)
+				for _, k in ipairs({ "inside_top", "inside_bottom", "inside_center", "below" }) do
+					s.txt[k]:ClearAllPoints(); s.txt[k]:SetPoint("TOP", b, "BOTTOM", 0, -1)
+				end
+				s.txt.above:ClearAllPoints(); s.txt.above:SetPoint("BOTTOM", b, "TOP", 0, 1)
+			end
 			-- pulse wipe geometry (same anchors as PositionPulseWipe)
 			if s.wf then
 				local wf, w = s.wf, s.wipe
@@ -1913,7 +1919,7 @@ function SP.Wizard.BuildDurationBarsStep(card, inner, y)
 				if s.vert then s.dbar:SetHeight(math.max(1, SIZE * pct)) else s.dbar:SetWidth(math.max(1, SIZE * pct)) end
 			end
 			for k, t in pairs(s.txt) do
-				local on = active and tl == k and (SP.ICON_TEXT_SIDE[k] or dp ~= "none")
+				local on = active and tl == k   -- (3.0.9.24: with the bar on None too)
 				t:SetShown(on)
 				if on then
 					if t._spSize ~= ts then SP:SetSPFont(t, "timers", ts, "OUTLINE"); t._spSize = ts end   -- not every frame
@@ -3066,7 +3072,9 @@ function SP.Wizard.BuildReadyRemindersStep(card, inner, y)
 			row("Toggle", { label = entry.optName or entry.name, disabled = off,
 				get = function() return SP.ReadyReminderOn(entry) end,
 				set = function(v)
-					sv().spells = sv().spells or {}; sv().spells[entry.key] = v; upd("UpdateReadyReminders")
+					sv().spells = sv().spells or {}; sv().spells[entry.key] = v
+					if v and SP.ReadyRowOnTurnOn then SP.ReadyRowOnTurnOn(entry.key) end   -- (3.0.9.24) Rows: on the last row, so it shows
+					upd("UpdateReadyReminders")
 					if v and entry.combo and SP.ReadyShocksTurnedOn then SP.ReadyShocksTurnedOn() end   -- Shocks: hide the three singles?
 				end })
 		end

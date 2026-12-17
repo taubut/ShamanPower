@@ -1,8 +1,9 @@
 -- client: both
 -- regime: aurasounds
 -- (3.0.9.9) Shield Charges > Sound > Shield Sound Volume (a Discord ask: "Lightning Shield is super loud").
--- Until it is moved, as before: WoW: Forever, the game plays the drop (full volume); Anniversary, Expiring
--- Alerts' Alert Volume. Below 100 on WoW: Forever: ShamanPower plays it at that volume when the Cooldown
+-- Until it is moved: Expiring Alerts' Alert Volume, on both games (3.0.9.24, ghetto on Discord: Alert Volume
+-- lowered, the shield still deafening; before, WoW: Forever kept the game's own full-volume sound until Shield
+-- Sound Volume was moved). Below 100 on WoW: Forever: ShamanPower plays it at that volume when the Cooldown
 -- Manager's hook says the shield went (in a fight too) and the game's sound is not registered for that
 -- shield; a shield the Cooldown Manager has no item for keeps the game's sound. A refresh is no drop.
 -- Earth Shield's sound stays on Expiring Alerts' Alert Volume.
@@ -27,8 +28,11 @@ SP.PlaySoundWithVolume = function(_, _, vol) plays[#plays + 1] = vol end
 local has = { true, true }
 local hookHas = SP.ShieldHookHas
 SP.ShieldHookHas = function(_, w) return has[w] == true end
+ea.soundVolume = 100
 SP:UpdateShieldSounds()
-if FOREVER then check("the game's aura sounds are here (the regime)", next(A.auraSounds) ~= nil) end
+if FOREVER then check("the game's aura sounds are here (the regime; Alert Volume 100)", next(A.auraSounds) ~= nil) end
+ea.soundVolume = 70
+SP:UpdateShieldSounds()
 
 local LS = {}
 for _, id in ipairs(SP.ShieldAuraSets[1].ids) do LS[id] = true end
@@ -47,9 +51,9 @@ local function drop(back)
 	return v
 end
 
-checkEq("until moved: the volume as before", SP:ShieldSoundVolume(), FOREVER and 100 or 70)
+checkEq("until moved: Alert Volume", SP:ShieldSoundVolume(), 70)
 SP:TestShieldSound("LS")
-checkEq("Test Sound at it", plays[#plays], FOREVER and 100 or 70)
+checkEq("Test Sound at it", plays[#plays], 70)
 
 SP:SetShieldSoundVolume(40)
 checkEq("moved to 40", SP:ShieldSoundVolume(), 40)
@@ -60,8 +64,12 @@ checkEq("Earth Shield's at Expiring Alerts' Alert Volume", plays[#plays], 70)
 
 if FOREVER then
 	SP:SetShieldSoundVolume(nil)
-	check("until moved: the game plays Lightning Shield's drop", gameSoundLS())
+	check("until moved, Alert Volume 70: the game's sound is gone for it", not gameSoundLS())
+	checkEq("until moved: ShamanPower plays the drop at Alert Volume", drop(), 70)
+	ea.soundVolume = 100; SP:UpdateShieldSounds()
+	check("Alert Volume 100, not moved: the game's sound, as before", gameSoundLS())
 	check("and ShamanPower plays none", drop() == nil)
+	ea.soundVolume = 70; SP:UpdateShieldSounds()
 
 	SP:SetShieldSoundVolume(40)
 	check("40: the game's sound is gone for it", not gameSoundLS())

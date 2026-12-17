@@ -38,6 +38,7 @@ end
 
 local function iconFile(e)
 	local id = e.proc.buff
+	if not id then return e.proc.icon or 134400 end   -- (3.0.9.24) a Custom Reminder's buff added by name, never seen on you
 	local t = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)
 	return t or (GetSpellTexture and GetSpellTexture(id)) or e.proc.icon or 136170   -- (Spell_Shadow_ManaBurn: Clearcasting's own)
 end
@@ -177,6 +178,9 @@ end
 
 local function buildEngine(f, st, e)
 	dropEngine(st)
+	-- (3.0.9.24) a Custom Reminder's buff added by name, never seen on you: no ID for the slot yet (one with none
+	-- would take every buff)
+	if next(e.proc.map) == nil then return false end
 	local holder = CreateFrame("Frame", nil, f)
 	holder:SetAllPoints(f); holder:EnableMouse(false)
 	holder:SetFrameLevel(f:GetFrameLevel() + 1)
@@ -279,6 +283,7 @@ end
 
 -- out of a fight: is the buff on you? (nil: the game would not say)
 local function present(e)
+	if e.byName then return SP.ReadyCustom and SP.ReadyCustom.SeenByName(e) end   -- (3.0.9.24) a Custom Reminder's buff added by name
 	local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
 	if not get then return nil end
 	local ok, a = pcall(get, e.proc.buff)
@@ -293,10 +298,14 @@ function P.Pass(f, inCombat)
 	if not st.want then P.Appearance(f) end
 	if st.demo then st.demo:Hide() end
 	local visible = true
-	if engineOK() then
+	if e.byName and inCombat and next(e.proc.map) == nil then
+		visible = false   -- (3.0.9.24) a buff added by name, never seen on you out of a fight: nothing the game can draw in one
+	elseif engineOK() then
+		-- (read before the game's part is made: a buff added by name learns its ID here, and the part is made with it)
+		local on
+		if not inCombat then on = present(e) end
 		ensureEngine(f, st, e)
 		if not inCombat then
-			local on = present(e)
 			if on ~= nil then
 				visible = on
 				if on and st.was == false then   -- (in a fight: the mark's OnShow)
@@ -352,6 +361,7 @@ function P.Prepare(f)
 	if InCombatLockdown() or not engineOK() then return end
 	local st = stateOf(f)
 	if not st.want then P.Appearance(f) end
+	if f.entry.byName then present(f.entry) end   -- (3.0.9.24) a buff added by name learns its ID out of a fight here too
 	ensureEngine(f, st, f.entry)
 end
 

@@ -11,7 +11,7 @@
 -- 5 Mana Tide, 6 Bloodlust / Heroism, 7 Weapon Imbue, 8 Shamanistic Rage, 9 Elemental
 -- Mastery (Lightning Mastery on Forever), 10 Rage of the Farseer, 11 Totemic Call (Forever's
 -- Totemic Projection until the November 2 notes), 13 Riptide (3.0.9.21, WoW: Forever; 12 is
--- Earth Shield's slot, below). "cooldowns" = 2-6, 8-11, 13.
+-- Earth Shield's slot, below), 14 Grounding Totem (3.0.9.24). "cooldowns" = 2-6, 8-11, 13, 14.
 --
 -- NAME             VALUE                                     SHARED KEY (today)                       ITEMS
 -- [show]
@@ -19,6 +19,8 @@
 --   runOutReady    "hide" | "keep"                           cdbarRunOutReady ("hide")                 cooldowns
 --   runOutSecs     seconds                                   cdbarRunOutSecs (60)                      1, 7
 --   almostSecs     seconds (0 allowed)                       cdbarAlmostSecs (5)                       cooldowns
+--   missingOnly    boolean (with runOutOnly: shown only while (none: off)                            7   (3.0.9.24)
+--                  it's gone, in full color)
 -- [look]  (theme-able looks)
 --   buttonStyle    "mirror" | a CDBAR_STYLE key              cdbarOwnStyle + cdbarStyle ("mirror")     1, 7
 --   sweep          "none" | "greys" | "fills" | "radial"     cdbarShowColorSweep + cdbarSweepStyle     all (imbue: radial draws as greys)
@@ -51,6 +53,7 @@
 --   rightClickOther boolean                                  cdbarShieldRightClickOther (false)        1
 -- [where]
 --   onTotemBar      boolean                                  totemicCallOnTotemBar (Forever true)      2
+--                                                            (11, Totemic Call: false; 3.0.9.24)        11
 --
 -- Type 12 = Earth Shield (TBC Anniversary: its button on the totem bar). Not a cooldown bar item
 -- (no icon in the Items row, never copied by "all"): a data slot of its own, so Lightning / Water /
@@ -67,18 +70,19 @@ local SP = ShamanPower
 if not SP then return end
 
 local SHIELD, IMBUE = 1, 7
-local ALL = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true }
-local CDS = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true }
+-- (14: Grounding Totem, 3.0.9.24)
+local ALL = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true, [14] = true }
+local CDS = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true, [14] = true }
 local SI = { [SHIELD] = true, [IMBUE] = true }
-local CDS_IMBUE = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true }
+local CDS_IMBUE = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true, [14] = true }
 local EARTH = 12   -- Earth Shield's own slot (see the top)
 -- every Cooldown Bar item, for "all" (Earth Shield's slot is not one)
-local BAR_ITEMS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 }
+local BAR_ITEMS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 }
 SP.CDBAR_ITEM_TYPES = BAR_ITEMS
 local SI_ES = { [SHIELD] = true, [IMBUE] = true, [EARTH] = true }
 
 local GROUPS = {
-	show    = { "runOutOnly", "runOutReady", "runOutSecs", "almostSecs" },
+	show    = { "runOutOnly", "runOutReady", "runOutSecs", "almostSecs", "missingOnly" },
 	look    = { "buttonStyle", "sweep", "sweepDirection", "progressBar", "progressColor", "timeOnIcon", "ankhCount" },
 	charges = { "chargeCount", "colorCount", "chargeSpot", "chargeBar" },
 	effects = { "cueReady", "cueReadyStyle", "cueAlmost", "cueAlmostStyle", "cueGone", "cueGoneStyle", "cueMark", "cueMarkStays",
@@ -91,7 +95,7 @@ local GROUP_ORDER = { "show", "look", "charges", "effects", "flyout", "clicks", 
 
 -- which items a name means something on
 local APPLIES = {
-	runOutOnly = ALL, runOutReady = CDS, runOutSecs = SI_ES, almostSecs = CDS,
+	runOutOnly = ALL, runOutReady = CDS, runOutSecs = SI_ES, almostSecs = CDS, missingOnly = { [IMBUE] = true },
 	buttonStyle = SI, sweep = ALL, sweepDirection = ALL, progressBar = ALL, progressColor = ALL,
 	timeOnIcon = CDS_IMBUE, ankhCount = { [3] = true },
 	chargeCount = { [SHIELD] = true }, colorCount = { [SHIELD] = true }, chargeBar = { [SHIELD] = true },
@@ -100,7 +104,7 @@ local APPLIES = {
 	cueGone = SI, cueGoneStyle = SI, cueMark = SI, cueMarkStays = SI, cueMissing = SI, cueMissingGlow = SI, cueRunning = SI_ES, cueRunningStyle = SI_ES,
 	cueTimeColor = ALL, cueTimeOnly = { [SHIELD] = true },
 	flyoutShow = SI, flyoutDirection = SI, flyoutIconSize = SI, flyoutOpacity = SI,
-	rightClickOther = { [SHIELD] = true }, onTotemBar = { [2] = true },
+	rightClickOther = { [SHIELD] = true }, onTotemBar = { [2] = true, [11] = true },   -- (11: 3.0.9.24, Totemic Call, WoW: Forever)
 }
 
 -- The shared key a name inherits on an item (a string; nil for the two built from two keys,
@@ -124,6 +128,7 @@ local FALLBACK = {
 	runOutReady = function(o) return (o.cdbarRunOutReady == "keep") and "keep" or "hide" end,
 	runOutSecs  = function(o) return o.cdbarRunOutSecs or 60 end,
 	almostSecs  = function(o) local s = o.cdbarAlmostSecs if s == nil then s = 5 end return s end,
+	missingOnly = function() return false end,   -- (3.0.9.24, splash: the imbue only while it's gone)
 	buttonStyle = function(o)
 		local s = o.cdbarStyle
 		if o.cdbarOwnStyle and s and SP.CDBAR_STYLE and SP.CDBAR_STYLE[s] then return s end
@@ -172,7 +177,8 @@ local FALLBACK = {
 	flyoutIconSize  = function(o) return o.cooldownFlyoutButtonSize or 22 end,
 	flyoutOpacity   = function(o) return o.cooldownFlyoutOpacity or 1.0 end,
 	rightClickOther = function(o) return truthy(o.cdbarShieldRightClickOther) end,
-	onTotemBar      = function(o) return truthy(o.totemicCallOnTotemBar) end,
+	-- (3.0.9.24, #41) WoW: Forever's Totemic Call (11): off to start, never Totemic Recall's old shared key
+	onTotemBar      = function(o, t) if t == 11 then return false end return truthy(o.totemicCallOnTotemBar) end,
 	cueMarkStays    = function(o) return truthy(o.cdbarCueMarkStays) end,   -- Keep the Red X Until You Recast (3.0.9.1)
 }
 
@@ -371,7 +377,7 @@ function SP:CdItemChanged(t, name)
 		-- Reset / Copy / the button style / where Totemic Call sits: made again (RecreateCooldownBar
 		-- also builds the shield's game-drawn display and the flyouts afresh)
 		if self.RecreateCooldownBar then self:RecreateCooldownBar() end
-		if (t == nil or t == 2) and self.UpdateMiniTotemBar then self:UpdateMiniTotemBar() end
+		if (t == nil or t == 2 or t == 11) and self.UpdateMiniTotemBar then self:UpdateMiniTotemBar() end   -- (11: 3.0.9.24)
 	else
 		if t == SHIELD and SHIELD_DISPLAY[name] and self.RebuildShieldChargeContainer then self:RebuildShieldChargeContainer() end
 		if name == "flyoutIconSize" then

@@ -451,6 +451,9 @@ shieldView = function(which)
 	local hide = SHOW_HIDE[s[k.show]] or SHOW_HIDE.up
 	if hide[3] and which == 3 then hide = SHOW_HIDE.up end   -- (Only When Missing: not Earth Shield's)
 	v.hideOutOfCombat, v.hideNoShields, v.onlyMissing = hide[1], hide[2], hide[3] == true
+	-- (3.0.9.24, Kohi's #25 and corrado's #48) While Shield Is Active with a While Shield Is Missing Effect picked: the
+	-- display stays while the shield is missing, so the Effect plays (no Effect: it goes, as before)
+	if v.hideNoShields and (s[k.goneEffect] or "none") ~= "none" then v.hideNoShields = false end
 	local lk, ak, ck = LOOK_KEY[which], ANIM_KEY[which], CHARGE_COLOR_KEY[which]
 	v[lk], v[ak], v[ck] = s[lk], s[ak], s[ck]
 	v.barLook, v.orbLook, v.locked = s.barLook, s.orbLook, s.locked
@@ -557,6 +560,12 @@ function SP:SetShieldOpt(shield, name, v)
 	self:EnsureProfileTable("shieldChargeDisplay")
 	rawSet(self, which, name, v)
 	self:ShieldChanged(shield, name)
+	-- (3.0.9.24, #43) Lightning or Water Shield: a Missing Effect, or Show Only When Missing, turns on Set Up The
+	-- Cooldown Manager (SP:ShieldCdmAuto, below)
+	if which ~= 3 and self.ShieldCdmAuto and ((name == "goneEffect" and v ~= nil and v ~= "none")
+		or (name == "show" and (v == "missing" or v == "fightsMissing"))) then
+		self:ShieldCdmAuto()
+	end
 end
 
 -- a value as it starts (for the blue corner): the profile's default, else the table above
@@ -1914,6 +1923,26 @@ function SP:ShieldGoneOffer()
 	goneHook.asked = true
 	self:ShieldGoneAsk()
 end
+-- (3.0.9.24, #43; the owner to Kohi on Discord: "default that on as soon as somebody turns on anything with shield
+-- charges") A setting that needs the Cooldown Manager in fights (a While Shield Is Missing Effect, Show Only When
+-- Missing, Shield Sound Volume under 100) turns on Set Up The Cooldown Manager: at once when the Cooldown Manager has
+-- your shields already, else its setup window (Set It Up and Reload), once per session
+function SP:ShieldCdmAuto()
+	if not (SPCompat and SPCompat.FOREVER) or InCombatLockdown() then return end
+	if not self.opt or self.opt.cdmHideShieldIcon == true then return end
+	if self:ShieldGoneCdmReady() then
+		self.opt.cdmHideShieldIcon = true
+		self:ShieldGoneBindQueue()
+		if LibStub then
+			local reg = LibStub("AceConfigRegistry-3.0", true)
+			if reg then reg:NotifyChange("ShamanPower") end
+		end
+		return
+	end
+	if goneHook.autoAsked then return end
+	goneHook.autoAsked = true
+	self:ShieldGoneOffer()
+end
 
 -- ---------------------------------------------------------------------------
 -- The Cooldown Manager's saved layout string (an owner experiment, 2026-10-10; G's report
@@ -2268,13 +2297,21 @@ local function mwLayout()
 	local tag = cdmTag()
 	local layouts = type(data[3][tag]) == "table" and data[3][tag] or nil
 	if not layouts then return nil, "no layouts for this class and spec (" .. tostring(tag) .. ")" end
-	local id
-	for lid, name in pairs(data[4]) do
-		if name == "ShamanPower" and type(lid) == "number" and type(layouts[lid]) == "table" then id = lid break end
+	-- (3.0.9.24, 하랑 on Discord: the sound was silent until they moved Maelstrom into Tracked Buffs themselves) the
+	-- layout the player is using for this class and spec, theirs or ShamanPower's; only with none saved as active,
+	-- ShamanPower's (as before). Before, only ShamanPower's was ever looked at, so a player on their own layout never
+	-- got Maelstrom, and the popup took it as done.
+	local id = type(data[2]) == "table" and data[2][tag] or nil
+	if not (type(id) == "number" and type(layouts[id]) == "table") then
+		id = nil
+		for lid, name in pairs(data[4]) do
+			if name == "ShamanPower" and type(lid) == "number" and type(layouts[lid]) == "table" then id = lid break end
+		end
 	end
+	if id and data[4][id] ~= "ShamanPower" and type(layouts[id][2]) ~= "table" then layouts[id][2] = {} end   -- (theirs, no lists saved yet)
 	local lists = id and layouts[id][2]
 	if type(lists) ~= "table" then return nil, "no ShamanPower layout for this class and spec" end
-	return data, lists, mw
+	return data, lists, mw, data[4][id] ~= "ShamanPower"
 end
 -- Maelstrom in Tracked Buffs in ShamanPower's saved layout (no word on it at all: the game's default, Tracked Buffs);
 -- false: not; nil: no ShamanPower layout
@@ -2345,14 +2382,17 @@ function SP:CdmMaelstromAsk()
 	if not (SPCompat and SPCompat.FOREVER) or InCombatLockdown() or not self.ShowSPDialog then return end
 	local tracked = mwTracked()
 	if tracked == true then return end   -- (in Tracked Buffs already)
+	local own = tracked ~= nil and select(4, mwLayout()) == true   -- (3.0.9.24) the player's own layout is the one in use
+	local hides = tracked == nil or (self.opt and self.opt.cdmHideShieldIcon == true)
 	self:ShowSPDialog({
 		key = "cdmMaelstrom",
 		title = "Maelstrom Weapon Sound in Fights",
 		text = "During a fight, WoW hides your Maelstrom Weapon stacks from addons, so ShamanPower can't tell when you reach 5 and play your sound. WoW's own Cooldown Manager can still see them, so ShamanPower can count them through it and play your sound at 5 stacks, even mid-fight."
 			.. "\n\nThe |cff3FA9F5Set It Up|r Button does this once for you:"
 			.. ((tracked == nil) and "\n\226\128\162 Adds a ShamanPower layout to Cooldown Manager that tracks Lightning Shield, Water Shield and Maelstrom Weapon"
+				or own and "\n\226\128\162 Adds Maelstrom Weapon to Tracked Buffs in the Cooldown Manager layout you use. Nothing else in it changes"
 				or "\n\226\128\162 Adds Maelstrom Weapon to your ShamanPower layout in Cooldown Manager")
-			.. "\n\226\128\162 Hides WoW's own Maelstrom Weapon icon, so you don't see it twice"
+			.. (hides and "\n\226\128\162 Hides WoW's own Maelstrom Weapon icon, so you don't see it twice" or "")
 			.. "\n\226\128\162 Reloads your UI",
 		buttons = {
 			{ text = "Set It Up and Reload", onClick = function()

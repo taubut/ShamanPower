@@ -1392,9 +1392,9 @@ function ShamanPower:CreateEarthShieldMacro()
 
 	-- Check if we have room for a new macro
 	local numGlobal, numPerChar = GetNumMacros()
-	if numGlobal >= MAX_ACCOUNT_MACROS then
+	if numGlobal >= SPCompat.MAX_ACCOUNT_MACROS then   -- (3.0.9.24: the game's real limits, SPCompat.lua)
 		-- Try character-specific macros
-		if numPerChar >= MAX_CHARACTER_MACROS then
+		if numPerChar >= SPCompat.MAX_CHARACTER_MACROS then
 			-- No room, silently fail (user can manually create it)
 			return
 		end
@@ -2572,6 +2572,9 @@ function ShamanPower:ShadowTotemCast(unit, spellID)
 		-- still follows, it comes with this cast (the same frame) and confirms the
 		-- binding rather than retiring it
 		if pending.element then entry.boundEarlyAt = now end
+		-- (3.0.9.24, Roblock) that update came first, when this element still read empty, so the bar's Effects
+		-- never took the red X / crack off: the new totem is down now, it goes
+		if totemsSecretNow() and self.TotemMarkClear then self:TotemMarkClear(element) end
 	else
 		shadowPendingCast = { element = element, at = now }
 	end
@@ -2610,6 +2613,8 @@ function ShamanPower:ShadowTotemSetCast(spells)
 				pendingGone[slot] = nil
 				if shadowPendingSlot and shadowPendingSlot.slot == slot then shadowPendingSlot = nil end
 				self:RecordTotemDrop(element)   -- placed for sure
+				-- (3.0.9.24) its update came first, so nothing took the red X / crack off: it goes now
+				if totemsSecretNow() and self.TotemMarkClear then self:TotemMarkClear(element) end
 			end
 			placed = true
 		end
@@ -2630,6 +2635,22 @@ function ShamanPower:ShadowTotemSetCast(spells)
 	end)
 end
 
+-- (3.0.9.24, the owner's recording 12-17) Blizzard's totem frame keeps one button per standing totem with its slot on it,
+-- up to date in fights too (WoW: Forever, measured in a fight 12-17: "true 4 4+ 3+ 1+ 2+", the four slots listed).
+-- true: that slot has a totem; false: it has none; nil: not known (no such frame here, as on Anniversary, or another
+-- addon has stopped its updates).
+function ShamanPower:TotemFrameHasSlot(slot)
+	local tf = _G.TotemFrame
+	local pool = tf and tf.totemPool
+	if not (pool and pool.EnumerateActive and tf.IsEventRegistered and tf:IsEventRegistered("PLAYER_TOTEM_UPDATE")) then
+		return nil
+	end
+	for b in pool:EnumerateActive() do
+		if b.slot == slot and b:IsShown() then return true end
+	end
+	return false
+end
+
 function ShamanPower:ShadowTotemSlotUpdate(slot)
 	if type(slot) ~= "number" then return end
 	local now = GetTime()
@@ -2639,6 +2660,7 @@ function ShamanPower:ShadowTotemSlotUpdate(slot)
 	for element, entry in pairs(self.shadowTotems) do
 		if entry.setPending and entry.slot == slot and now - entry.setAt <= SET_CONFIRM_WINDOW then
 			entry.setPending = nil
+			entry.boundEarlyAt = now   -- (3.0.9.24, denko) a second update in this same frame confirms it too, never retires it
 			self:RecordTotemDrop(element)   -- the summon really placed this one
 			-- Put Your Usual Totem Back (ShamanPowerUsualTotem.lua): that totem landed
 			if self.UsualTotemSetPlaced then self:UsualTotemSetPlaced(element, entry) end
@@ -2647,7 +2669,9 @@ function ShamanPower:ShadowTotemSlotUpdate(slot)
 	end
 	if shadowPendingCast and now - shadowPendingCast.at <= SHADOW_BIND_WINDOW then
 		local entry = self.shadowTotems[shadowPendingCast.element]
-		if entry then entry.slot = slot end
+		-- (3.0.9.24, denko: "Poison Cleansing ... instantly says it" went) a second update for this slot in this
+		-- same frame is the same drop, not the totem going: stamped so the check below takes it as a confirm
+		if entry then entry.slot = slot; entry.boundEarlyAt = now end
 		shadowPendingCast = nil
 		return
 	end
@@ -2678,16 +2702,23 @@ function ShamanPower:ShadowTotemSlotUpdate(slot)
 		end
 	end
 	-- no cast behind this update: the totem that lived in the slot is gone
+	-- (3.0.9.24, the owner's recording 12-17: in a fight a second update came for a slot 0.06 s after its drop, and the totem
+	-- stood on; "Grounding Totem Destroyed!" was raised all the same, on any totem.) Blizzard's totem frame still lists
+	-- each standing totem by slot in a fight (TotemFrameHasSlot): while it lists this slot the totem stays, and it is
+	-- asked again before anything is announced. Not known (no frame to ask): as before.
 	local retiredElement
 	for element, entry in pairs(self.shadowTotems) do
 		if entry.slot == slot then
-			self.shadowTotems[element] = nil
+			local secret = totemsSecretNow()
+			local standing = secret and self:TotemFrameHasSlot(slot) == true
+			if not standing then self.shadowTotems[element] = nil end
 			retiredElement = element
 			-- While the game hides totem data (combat on Forever) this is the only way to
 			-- know a totem went: tell whoever listens (Expiring Alerts, the bar's
 			-- Effects) why, as best we can.
-			if (self.OnShadowTotemGone or (self.TotemCuesWanted and self:TotemCuesWanted())
-				or (self.UsualTotemWanted and self:UsualTotemWanted())) and totemsSecretNow() then
+			local announce = (self.OnShadowTotemGone or (self.TotemCuesWanted and self:TotemCuesWanted())
+				or (self.UsualTotemWanted and self:UsualTotemWanted())) and secret
+			if announce or standing then
 				-- announced one bind window later: a cast that arrives just after its own
 				-- slot updates (a totem set, or a re-drop of this element) claims the slot
 				-- and cancels this. The reason is worked out then too, so a Totemic Recall
@@ -2698,6 +2729,17 @@ function ShamanPower:ShadowTotemSlotUpdate(slot)
 				C_Timer.After(SHADOW_BIND_WINDOW, function()
 					if pendingGone[slot] ~= rec then return end   -- claimed by a cast, or replaced
 					pendingGone[slot] = nil
+					-- (3.0.9.24, Roblock) that element has a totem again (cast after this one went, in any slot):
+					-- it was replaced, not killed. The readable verdicts make the same check
+					local cur = self.shadowTotems[rec.element]
+					if cur and cur ~= rec.entry then return end
+					-- (3.0.9.24) Blizzard's totem frame still lists the slot: the totem stands, nothing went
+					if self:TotemFrameHasSlot(slot) == true then
+						if cur == nil then self.shadowTotems[rec.element] = rec.entry; self:InvalidateTotemInfo() end
+						return
+					end
+					if cur == rec.entry then self.shadowTotems[rec.element] = nil; self:InvalidateTotemInfo() end   -- (kept a moment: it goes now)
+					if not announce then return end
 					local e, at = rec.entry, rec.at
 					local recall, dismissed = self._totemRecallAt, self._totemDismissedAt[slot]
 					local why
@@ -4451,9 +4493,21 @@ function ShamanPower:UpdateTotemProgressBarPositions()
 				if bars.insideTextBottom then bars.insideTextBottom:SetPoint("BOTTOM", bars.bg, "BOTTOM", 0, 1) end
 				if bars.aboveBarText then bars.aboveBarText:SetPoint("LEFT", bars.bg, "RIGHT", 1, 0) end
 				if bars.belowBarText then bars.belowBarText:SetPoint("RIGHT", bars.bg, "LEFT", -1, 0) end
+			else
+				-- (3.0.9.24, Joonetic) None: no bar, so the time sits right under the icon (Above Bar: right above
+				-- it). Before, the texts had no spot at all and never showed.
+				bars.bg:SetHeight(barSize)
+				bars.bg:SetPoint("TOPLEFT", totemButton, "BOTTOMLEFT", 0, -(1 + padB))
+				bars.bg:SetPoint("TOPRIGHT", totemButton, "BOTTOMRIGHT", 0, -(1 + padB))
+				bars.bar:SetHeight(barSize)
+				bars.bar:SetPoint("TOPLEFT", totemButton, "BOTTOMLEFT", 0, -(1 + padB))
+				if bars.insideTextTop then bars.insideTextTop:SetPoint("TOP", totemButton, "BOTTOM", 0, -(1 + padB)) end
+				if bars.insideTextBottom then bars.insideTextBottom:SetPoint("TOP", totemButton, "BOTTOM", 0, -(1 + padB)) end
+				if bars.aboveBarText then bars.aboveBarText:SetPoint("BOTTOM", totemButton, "TOP", 0, 1 + padT) end
+				if bars.belowBarText then bars.belowBarText:SetPoint("TOP", totemButton, "BOTTOM", 0, -(1 + padB)) end
 			end
 			-- Time Left Position: Inside Bar (Center) is the Top text, at the middle of the bar
-			if self.opt.durationTextLocation == "inside_center" and bars.insideTextTop then
+			if self.opt.durationTextLocation == "inside_center" and bars.insideTextTop and barPosition ~= "none" then
 				bars.insideTextTop:ClearAllPoints()
 				bars.insideTextTop:SetPoint("CENTER", bars.bg, "CENTER", 0, 0)
 			end
@@ -4510,6 +4564,7 @@ ShamanPower.FormatDuration = FormatDuration   -- the Coverage cells' time left r
 -- Update progress bars based on totem duration
 function ShamanPower:UpdateTotemProgressBars()
 	if self.GridActive and self:GridActive() then
+		self:TotemTimeSweepsOff()   -- (3.0.9.24: Time Left Sweep is the icon bar's)
 		self:UpdateGridTotems()
 		self:UpdatePoppedOutProgressBars()
 		self:UpdateActiveTotemOverlaysIfDue()
@@ -4518,6 +4573,7 @@ function ShamanPower:UpdateTotemProgressBars()
 	-- Native hosts use this existing driver; the engine animates their lifetime
 	-- widgets between model changes. Do not draw hidden custom duration bars.
 	if self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar() then
+		self:TotemTimeSweepsOff()
 		self:UpdateBlizzardTotemOverlays()
 		self:UpdatePoppedOutProgressBars()
 		self:UpdateActiveTotemOverlaysIfDue()
@@ -4537,6 +4593,7 @@ function ShamanPower:UpdateTotemProgressBars()
 
 	-- Compact style draws duration itself: keep the icon-style bars hidden
 	if self:CompactActive() then
+		self:TotemTimeSweepsOff()
 		for element = 1, 4 do
 			local bars = self.totemProgressBars[element]
 			if bars then
@@ -4575,6 +4632,10 @@ function ShamanPower:UpdateTotemProgressBars()
 				end
 			end
 
+			-- (3.0.9.24) Time Left Sweep: while this totem's time runs on its icon here
+			local sweepOn = not totemIsPoppedOut and haveTotem and duration and duration > 0
+				and (startTime + duration) > GetTime() and (startTime + duration) - GetTime() <= duration
+			self:TotemTimeSweep(element, sweepOn and startTime or nil, sweepOn and duration or nil)
 			-- If totem is popped out, hide main bar and let pop-out handle it
 			if totemIsPoppedOut then
 				bars.bg:Hide()
@@ -4679,6 +4740,41 @@ function ShamanPower:UpdateTotemProgressBars()
 	self:UpdateActiveTotemOverlaysIfDue()
 end
 
+-- (3.0.9.24, Doubt and isak on Discord: "the basic cooldown style clock sweep effect for duration instead of a bar")
+-- Time Left Sweep (opt.durationSweep: nil = none, "dark" = the icon darkens as the totem runs out, "light" = it starts
+-- dark and clears): a totem's time left as a clock sweep on its icon on the totem bar. Its own Cooldown widget, under
+-- the spell cooldown's; the totem model's plain numbers (UpdateTotemProgressBars: readable in fights too).
+function ShamanPower:TotemTimeSweep(element, start, duration)
+	local btn = self.totemButtons and self.totemButtons[element]
+	if not btn then return end
+	local style = self.opt and self.opt.durationSweep
+	local sw = btn.spTimeSweep
+	if not ((style == "dark" or style == "light") and type(start) == "number" and type(duration) == "number" and duration > 0) then
+		if sw and sw.spStart then sw:Clear(); sw:Hide(); sw.spStart, sw.spDur, sw.spRev = nil, nil, nil end
+		return
+	end
+	if not sw then
+		sw = CreateFrame("Cooldown", nil, btn, "CooldownFrameTemplate")
+		sw:SetAllPoints(btn.icon or btn)
+		sw:SetDrawEdge(false)
+		if sw.SetDrawBling then sw:SetDrawBling(false) end
+		sw:SetHideCountdownNumbers(true)
+		sw:SetSwipeColor(0, 0, 0, 0.7)
+		if btn.cooldown then sw:SetFrameLevel(math.max(btn:GetFrameLevel(), btn.cooldown:GetFrameLevel() - 1)) end
+		btn.spTimeSweep = sw
+	end
+	local rev = style == "dark"
+	if sw.spStart ~= start or sw.spDur ~= duration or sw.spRev ~= rev then
+		sw.spStart, sw.spDur, sw.spRev = start, duration, rev
+		sw:SetReverse(rev)
+		sw:SetCooldown(start, duration)
+	end
+	sw:Show()
+end
+function ShamanPower:TotemTimeSweepsOff()
+	for element = 1, 4 do self:TotemTimeSweep(element, nil) end
+end
+
 -- Format cooldown time for display
 local function FormatCooldownTime(seconds)
 	if seconds >= 60 then
@@ -4720,9 +4816,23 @@ function ShamanPower:PaintVerticalSweep(texture, anchor, fraction, height, fromT
 	texture:Show()
 end
 
--- Totem cooldown visual: radial swipe, growing gray, or returning color.
-function ShamanPower:ApplyTotemCooldownVisual(btn, start, duration)
-	local style = self.opt.totemCooldownSweep or "radial"
+-- (3.0.9.24) The cooldown settings a button is drawn with: the Totem Bar's (look nil), or a look of its own (the Totem
+-- Wheel's Show Totem Cooldown Timers: { style = "radial" | "vertical" | "reverse" | "none", direction, edge, text }).
+-- Returns style, direction, edge (on/off), text (on/off).
+function ShamanPower:TotemCooldownLook(look)
+	if look then return look.style or "radial", look.direction, look.edge ~= false, look.text ~= false end
+	local o = self.opt
+	return o.totemCooldownSweep or "radial", o.totemCooldownSweepDirection, o.totemCooldownEdge ~= false, o.totemCooldownText ~= false
+end
+
+-- Totem cooldown visual: radial swipe, growing gray, or returning color (look: TotemCooldownLook; "none": no sweep).
+function ShamanPower:ApplyTotemCooldownVisual(btn, start, duration, look)
+	local style, direction, edge = self:TotemCooldownLook(look)
+	if style == "none" then
+		btn.cooldown:Clear()
+		if btn.cdSweep then btn.cdSweep:Hide() end
+		return
+	end
 	if style == "vertical" or style == "reverse" then
 		btn.cooldown:Clear()
 		local icon = btn.icon
@@ -4741,11 +4851,11 @@ function ShamanPower:ApplyTotemCooldownVisual(btn, start, duration)
 			local depleted = (style == "reverse") and frac or (1 - frac)   -- reverse: grey shrinks as time runs down
 			btn.cdSweep:SetTexture(icon:GetTexture())
 			self:PaintVerticalSweep(btn.cdSweep, icon, depleted, icon:GetHeight(),
-				self:SweepGrayFromTop(style, self.opt.totemCooldownSweepDirection), 0.08, 0.92)
+				self:SweepGrayFromTop(style, direction), 0.08, 0.92)
 		end
 	else
 		if btn.cdSweep then btn.cdSweep:Hide() end
-		btn.cooldown:SetDrawEdge(self.opt.totemCooldownEdge ~= false)
+		btn.cooldown:SetDrawEdge(edge)
 		btn.cooldown:SetCooldown(start, duration)
 	end
 end
@@ -4817,10 +4927,11 @@ local function EngineTextChanged(self)
 	return true
 end
 
--- One Cooldown widget styled like the addon's own text.
-function ShamanPower:StyleEngineCooldown(cd)
+-- One Cooldown widget styled like the addon's own text (look: TotemCooldownLook, for its Show Cooldown Time).
+function ShamanPower:StyleEngineCooldown(cd, look)
 	if not (cd and self:EngineCooldownsOn()) then return end
-	cd:SetHideCountdownNumbers(self.opt.totemCooldownText == false or self:CountdownOn("totem"))   -- (Countdown Colors: the binding writes the text)
+	local _, _, _, text = self:TotemCooldownLook(look)
+	cd:SetHideCountdownNumbers(not text or self:CountdownOn("totem"))   -- (Countdown Colors: the binding writes the text)
 	pcall(cd.SetMinimumCountdownDuration, cd, 2000)        -- the global cooldown stays numberless
 	pcall(cd.SetCountdownMillisecondsThreshold, cd, 10)    -- tenths under 10 s, like the addon's text
 	pcall(cd.SetCountdownFont, cd, "GameFontNormalSmall")
@@ -4960,13 +5071,14 @@ end
 
 -- Hand the engine a button's cooldown. Called from the cooldown pass with
 -- the answer to "is one running" (EngineCooldownRunning); only does anything
--- when that, the spell or the style changed since the last call.
-function ShamanPower:FeedEngineCooldown(btn, spellID, running)
+-- when that, the spell or the style changed since the last call. look:
+-- TotemCooldownLook (nil: the Totem Bar's settings; "none": no sweep, the numbers only).
+function ShamanPower:FeedEngineCooldown(btn, spellID, running, look)
 	local cd = btn.cooldown
 	if not cd then return end
 	if EngineTextChanged(self) then self:RestyleEngineCooldowns() end
-	local style = self.opt.totemCooldownSweep or "radial"
-	local fromTop = self:SweepGrayFromTop(style, self.opt.totemCooldownSweepDirection)
+	local style, direction, edge, text = self:TotemCooldownLook(look)
+	local fromTop = self:SweepGrayFromTop(style, direction)
 	-- ShamanPower Minimal draws the sweep as a flat dark band (ShamanPowerThemeBoxes.lua): a band has no
 	-- picture to stretch, so it fills from the chosen edge itself, with no gray copy under it
 	local band = (self.ThemeMinimal and self:ThemeMinimal("tb.sweep")) and true or false
@@ -4993,9 +5105,13 @@ function ShamanPower:FeedEngineCooldown(btn, spellID, running)
 		btn._engineCDKey = nil   -- ask again next pass
 		return
 	end
-	if style == "radial" then
+	if style == "none" then
+		cd:SetDrawSwipe(false)   -- (the Totem Wheel's None: the numbers only)
+		cd:SetDrawEdge(false)
+		if btn.cdBar then btn.cdBar:Hide() end
+	elseif style == "radial" then
 		cd:SetDrawSwipe(true)
-		cd:SetDrawEdge(self.opt.totemCooldownEdge ~= false)
+		cd:SetDrawEdge(edge)
 		if btn.cdBar then btn.cdBar:Hide() end
 	else
 		cd:SetDrawSwipe(false)   -- the numbers stay; the sweep is the bar
@@ -5021,7 +5137,7 @@ function ShamanPower:FeedEngineCooldown(btn, spellID, running)
 	-- Countdown Colors (ShamanPowerCountdown.lua): the game writes the time into the addon's own text,
 	-- colored by what is left; off: that text stays hidden and the widget's numbers show as before
 	if btn.cooldownText then
-		if self:CountdownOn("totem") and self.opt.totemCooldownText ~= false and self:CountdownBind(btn.cooldownText, d, "totem") then
+		if self:CountdownOn("totem") and text and self:CountdownBind(btn.cooldownText, d, "totem") then
 			btn.cooldownText:Show()
 		else
 			self:CountdownUnbind(btn.cooldownText)
@@ -5294,6 +5410,47 @@ function ShamanPower:UpdateTotemCooldowns()
 			end
 		end
 	end	self._totemCdShown = drawing
+end
+
+-- (3.0.9.24) One button's totem cooldown drawn with a look of its own (TotemCooldownLook: the Totem Wheel's Show
+-- Totem Cooldown Timers), as a flyout button's is drawn above: on WoW: Forever the engine's (secret-safe in fights),
+-- elsewhere the addon's own sweep and text. demoStart / demoDur (the live preview and the page's pictures): that
+-- cooldown in plain numbers, the addon's own drawing on both games. The button: .cooldown (a Cooldown widget, its
+-- child), .icon, .cooldownText. True while the addon's own drawing runs (the caller ticks it).
+function ShamanPower:PaintTotemCooldownLook(btn, spellID, look, demoStart, demoDur)
+	if not (btn and btn.cooldown) then return false end
+	local start, duration, enabled
+	if demoStart then
+		if btn._engineCDKey or (btn.cdBar and btn.cdBar:IsShown()) then self:ClearTotemCooldownVisual(btn) end
+		btn.cooldown:SetDrawSwipe(true)
+		btn.cooldown:SetHideCountdownNumbers(true)   -- (the text below shows the time)
+		start, duration, enabled = demoStart, demoDur, 1
+	elseif spellID then
+		start, duration, enabled = GetSpellCooldown(spellID)
+		if self:EngineCooldownsOn() then
+			local estimate = start and duration and duration > 1.5 and enabled == 1
+			self:FeedEngineCooldown(btn, spellID, self:EngineCooldownRunning(btn, spellID, estimate), look)
+			return false
+		end
+	end
+	local _, _, _, text = self:TotemCooldownLook(look)
+	if start and duration and duration > 1.5 and enabled == 1 then
+		local remaining = (start + duration) - GetTime()
+		if remaining > 0 then
+			self:ApplyTotemCooldownVisual(btn, start, duration, look)
+			if btn.cooldownText and text then
+				btn.cooldownText:SetText(FormatCooldownTime(remaining))
+				self:CountdownPaint(btn.cooldownText, "totem", remaining, duration)   -- Countdown Colors
+				btn.cooldownText:Show()
+			elseif btn.cooldownText then
+				btn.cooldownText:Hide()
+			end
+			return true
+		end
+	end
+	self:ClearTotemCooldownVisual(btn)
+	if btn.cooldownText then btn.cooldownText:Hide() end
+	return false
 end
 
 -- Update progress bars on popped-out single totems
@@ -6863,14 +7020,17 @@ function ShamanPower:CreatePopOutFrame(key, buttonSize, title)
 		ShamanPower.opt.poppedOutPositions[key] = ShamanPower:SavePositionRecord(self)
 	end)
 
-	-- Middle-click on frame to return to bar
+	-- Middle-click on frame to return to bar (3.0.9.24, #24: or the Rebind Middle-Click Pop-Out key, ShamanPower:PopOutKey)
+	frame.spPopOutClick = function(self)
+		if InCombatLockdown() then
+			print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
+			return
+		end
+		ShamanPower:ReturnPopOutToBar(key)
+	end
 	frame:SetScript("OnMouseUp", function(self, button)
-		if button == "MiddleButton" then
-			if InCombatLockdown() then
-				print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
-				return
-			end
-			ShamanPower:ReturnPopOutToBar(key)
+		if ShamanPower:PopOutMiddleClick(button) then
+			self.spPopOutClick(self)
 		elseif button == "RightButton" and ShamanPower:PopOutSettingsButton(key) ~= "always" then
 			-- (3.0.9.20) the Settings Button not always there: a right-click on the frame opens its settings
 			ShamanPower:ShowPopOutSettingsPanel(key, self)
@@ -7063,8 +7223,8 @@ function ShamanPower:PopOutSingleTotem(element, totemIndex)
 			GameTooltip:SetSpellByID(SPCompat.TotemTooltipID(spellID) or spellID)   -- (3.0.9.17: its picked rank)
 		end
 		GameTooltip:AddLine(" ")
-		GameTooltip:AddLine("|cff00ff00Middle-click:|r Return to bar", 1, 1, 1)
-		GameTooltip:AddLine("|cff00ff00SHIFT+Middle-click:|r Settings", 1, 1, 1)
+		GameTooltip:AddLine("|cff00ff00" .. ShamanPower:PopOutClickText() .. ":|r Return to bar", 1, 1, 1)
+		GameTooltip:AddLine("|cff00ff00SHIFT+" .. ShamanPower:PopOutClickText() .. ":|r Settings", 1, 1, 1)
 		GameTooltip:AddLine("|cff00ff00ALT+drag:|r Move (when only the icon is shown)", 1, 1, 1)
 		GameTooltip:Show()
 	end)
@@ -7072,21 +7232,22 @@ function ShamanPower:PopOutSingleTotem(element, totemIndex)
 		GameTooltip:Hide()
 	end)
 
-	-- Middle-click handler on button (SHIFT = settings, plain = return to bar)
-	btn:HookScript("OnClick", function(self, button)
-		if button == "MiddleButton" then
-			if IsShiftKeyDown() then
-				-- SHIFT+Middle-click opens settings
-				ShamanPower:ShowPopOutSettingsPanel(key, frame)
-			else
-				-- Plain middle-click returns to bar
-				if InCombatLockdown() then
-					print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
-					return
-				end
-				ShamanPower:ReturnPopOutToBar(key)
+	-- Middle-click handler on button (SHIFT = settings, plain = return to bar; 3.0.9.24, #24: or the key)
+	btn.spPopOutClick = function(self)
+		if IsShiftKeyDown() then
+			-- SHIFT+Middle-click opens settings
+			ShamanPower:ShowPopOutSettingsPanel(key, frame)
+		else
+			-- Plain middle-click returns to bar
+			if InCombatLockdown() then
+				print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
+				return
 			end
+			ShamanPower:ReturnPopOutToBar(key)
 		end
+	end
+	btn:HookScript("OnClick", function(self, button)
+		if ShamanPower:PopOutMiddleClick(button) then self.spPopOutClick(self) end
 	end)
 
 	-- ALT+drag on button to move frame (works when frame is hidden)
@@ -7310,6 +7471,7 @@ local CooldownTypeNames = {
 	[10] = SPCompat.SpellLabel(425336, "Rage of the Farseer"),
 	[11] = SPCompat.SpellLabel(437009, "Totemic Call"),
 	[13] = SPCompat.SpellLabel(408521, "Riptide"),   -- (12 is Earth Shield's settings slot, ShamanPowerCdItems.lua)
+	[14] = SPCompat.SpellLabel(8177, "Grounding Totem"),   -- (3.0.9.24)
 }
 
 -- Pop out a cooldown bar item
@@ -7834,45 +7996,47 @@ function ShamanPower:CreateTotemButtons()
 			GameTooltip:Hide()
 		end)
 
-		-- Middle-click to pop out element with flyout (or SHIFT+Middle-click for settings when popped out)
-		btn:HookScript("OnClick", function(self, button)
-			if button == "MiddleButton" then
-				-- Check if pop-out is enabled
-				if ShamanPower.opt.enableMiddleClickPopOut == false then return end
+		-- Middle-click to pop out element with flyout (or SHIFT+Middle-click for settings when popped out; 3.0.9.24, #24:
+		-- or the Rebind Middle-Click Pop-Out key, ShamanPower:PopOutKey)
+		btn.spPopOutClick = function(self)
+			-- Check if pop-out is enabled
+			if ShamanPower.opt.enableMiddleClickPopOut == false then return end
 
-				-- Debounce to prevent double-firing on down+up (same button is reparented)
-				local now = GetTime()
-				if ShamanPower.lastElementPopOutTime and (now - ShamanPower.lastElementPopOutTime) < 0.3 then
-					return
-				end
-				ShamanPower.lastElementPopOutTime = now
+			-- Debounce to prevent double-firing on down+up (same button is reparented)
+			local now = GetTime()
+			if ShamanPower.lastElementPopOutTime and (now - ShamanPower.lastElementPopOutTime) < 0.3 then
+				return
+			end
+			ShamanPower.lastElementPopOutTime = now
 
-				local elem = self.element
-				local elementName = ShamanPower.Elements[elem]:lower()
-				local key = "totem_" .. elementName
+			local elem = self.element
+			local elementName = ShamanPower.Elements[elem]:lower()
+			local key = "totem_" .. elementName
 
-				-- If popped out and SHIFT is held, open settings instead of returning
-				if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
-					if IsShiftKeyDown() then
-						local frame = ShamanPower.poppedOutFrames[key]
-						if frame then
-							ShamanPower:ShowPopOutSettingsPanel(key, frame)
-						end
-					else
-						if InCombatLockdown() then
-							print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
-							return
-						end
-						ShamanPower:ReturnPopOutToBar(key)
+			-- If popped out and SHIFT is held, open settings instead of returning
+			if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
+				if IsShiftKeyDown() then
+					local frame = ShamanPower.poppedOutFrames[key]
+					if frame then
+						ShamanPower:ShowPopOutSettingsPanel(key, frame)
 					end
 				else
 					if InCombatLockdown() then
-						print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+						print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
 						return
 					end
-					ShamanPower:PopOutElementWithFlyout(elem)
+					ShamanPower:ReturnPopOutToBar(key)
 				end
+			else
+				if InCombatLockdown() then
+					print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+					return
+				end
+				ShamanPower:PopOutElementWithFlyout(elem)
 			end
+		end
+		btn:HookScript("OnClick", function(self, button)
+			if ShamanPower:PopOutMiddleClick(button) then self.spPopOutClick(self) end
 		end)
 
 		btn:Show()
@@ -8949,7 +9113,44 @@ ShamanPower.FLYOUT_HOVER_ENTER = [[
 ]]
 ShamanPower.FLYOUT_HOVER_CLEAR = [[
 	self:ClearBindings()
+	self:SetAttribute("sp-numcur", nil)
 ]]
+-- (3.0.9.24, #51, Dumb on Discord: "get the flyout menu open and then press 1->4 depending on what totem I need to
+-- drop") Number Keys In Open Flyouts (opt.flyoutNumberKeys, off to start; General > Keybinds): while a flyout is open
+-- its totems take 1, 2, 3... (up to 9), in the order they sit out from the bar, the same keys in every flyout; in
+-- fights too (bound here, in the secure environment, as the hover key is). The Empty choice takes none. Each totem
+-- button counts the totems shown before it (as the relayout does) and binds that number to its own cast click; a
+-- relayout binds it again, closing gives every key back (FLYOUT_HOVER_CLEAR). "sp-numon" rides on the totem buttons
+-- (UpdateFlyoutHoverKeys, out of combat).
+ShamanPower.FLYOUT_NUM_BIND = [[
+	local cur = self:GetAttribute("sp-numcur")
+	if cur then self:ClearBinding(cur); self:SetAttribute("sp-numcur", nil) end
+	if self:GetAttribute("sp-numon") and self:IsShown() and not self:GetAttribute("isCurrentAssignment")
+		and not self:GetAttribute("flyoutHidden") then
+		local myIndex = self:GetAttribute("myTotemIndex") or 0
+		local before = 0
+		local sibs = newtable(self:GetParent():GetChildren())
+		for i = 1, #sibs do
+			local s = sibs[i]
+			if s:GetAttribute("sp-numon") and (s:GetAttribute("myTotemIndex") or 0) < myIndex
+				and not s:GetAttribute("isCurrentAssignment") and not s:GetAttribute("flyoutHidden") then
+				before = before + 1
+			end
+		end
+		if before < 9 then
+			local key = "" .. (before + 1)
+			self:SetBindingClick(true, key, self, self:GetAttribute("sp-hovermouse") or "LeftButton")
+			self:SetAttribute("sp-numcur", key)
+		end
+	end
+]]
+-- leaving a flyout button gives back only the hover key(s); its number stays while the flyout is open
+ShamanPower.FLYOUT_HOVER_LEAVE = [[
+	local k = self:GetAttribute("sp-hoverkey1")
+	if k then self:ClearBinding(k) end
+	k = self:GetAttribute("sp-hoverkey2")
+	if k then self:ClearBinding(k) end
+]] .. ShamanPower.FLYOUT_NUM_BIND
 
 -- The totem flyout buttons' secure handlers, shared by every totem button and
 -- the "Empty" choice. The parent broadcasts them with ChildUpdate: "show" opens
@@ -8965,7 +9166,7 @@ local SP_FLYOUT_CHILD_SHOW = [[
 		else
 			self:Hide()
 		end
-	]]
+	]] .. "\nif message then\n" .. ShamanPower.FLYOUT_NUM_BIND .. "\nend\n"   -- (3.0.9.24) Number Keys In Open Flyouts
 local SP_FLYOUT_CHILD_ASSIGNMENT = [[
 		-- a popped-out totem is shown on its own button, never in the flyout
 		if self:GetAttribute("spPoppedOut") then
@@ -9024,7 +9225,7 @@ local SP_FLYOUT_CHILD_RELAYOUT = [[
 				self:SetPoint("BOTTOM", parent, "TOP", 0, lead + visibleBefore * (buttonSize + spacing))
 			end
 		end
-	]]
+	]] .. ShamanPower.FLYOUT_NUM_BIND   -- (3.0.9.24) its number again, at its new place
 
 -- SPFU<element>: pressed last by a hover flyout's assign macro, after SPFS/SPFN
 -- has written the totem button's spell. It re-sorts the open flyout around the
@@ -9219,7 +9420,7 @@ function ShamanPower:CreateTotemFlyout(element)
 
 			-- SECURE HANDLER: Check parent on leave (WORKS IN COMBAT)
 			-- (3.0.9.20) giving the hover key back first (Drop the Flyout Totem Under the Mouse)
-			ShamanPower:SetSnippet(btn, "_onleave", ShamanPower.FLYOUT_HOVER_CLEAR .. SP_SECURE_ONLEAVE_PARENT)
+			ShamanPower:SetSnippet(btn, "_onleave", ShamanPower.FLYOUT_HOVER_LEAVE .. SP_SECURE_ONLEAVE_PARENT)   -- (3.0.9.24: its number stays)
 			-- (3.0.9.20) the hover key: bound on entering, given back when the flyout closes. Not with Blizzard-Style
 			-- Flyout Arrows (box mode: no secure code there, and SetSnippet would wire a host's hover for "_onenter")
 			if ShamanPower:FlyoutBoxMode() then
@@ -9339,7 +9540,7 @@ function ShamanPower:CreateTotemFlyout(element)
 					GameTooltip:AddLine("|cffffcc00Right-click:|r Set as assigned totem", 1, 1, 1)
 				end
 				if ShamanPower.opt.enableMiddleClickPopOut ~= false then
-					GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out element", 1, 1, 1)
+					GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out element", 1, 1, 1)
 				end
 				GameTooltip:Show()
 			end)
@@ -9403,23 +9604,24 @@ function ShamanPower:CreateTotemFlyout(element)
 				end
 			end)
 
-			-- Middle-click to pop out single totem
-			btn:HookScript("OnClick", function(self, button)
-				if button == "MiddleButton" then
-					if InCombatLockdown() then
-						print("|cff0070ddShamanPower:|r Cannot pop out during combat")
-						return
-					end
-					local elem = element
-					local totemIdx = self.totemIndex
-					local key = "single_" .. elem .. "_" .. totemIdx
-
-					if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
-						ShamanPower:ReturnPopOutToBar(key)
-					else
-						ShamanPower:PopOutSingleTotem(elem, totemIdx)
-					end
+			-- Middle-click to pop out single totem (3.0.9.24, #24: or the Rebind Middle-Click Pop-Out key)
+			btn.spPopOutClick = function(self)
+				if InCombatLockdown() then
+					print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+					return
 				end
+				local elem = element
+				local totemIdx = self.totemIndex
+				local key = "single_" .. elem .. "_" .. totemIdx
+
+				if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
+					ShamanPower:ReturnPopOutToBar(key)
+				else
+					ShamanPower:PopOutSingleTotem(elem, totemIdx)
+				end
+			end
+			btn:HookScript("OnClick", function(self, button)
+				if ShamanPower:PopOutMiddleClick(button) then self.spPopOutClick(self) end
 			end)
 
 			btn.totemIndex = totemIndex
@@ -10624,10 +10826,12 @@ ShamanPower.CooldownTypeLabels = {
 	[7] = "Weapon Imbue", [8] = SPCompat.SpellLabel(30823, "Shamanistic Rage"), [9] = SPCompat.SpellLabel(16166, "Elemental Mastery"),
 	[10] = SPCompat.SpellLabel(425336, "Rage of the Farseer"), [11] = SPCompat.SpellLabel(437009, "Totemic Call"),
 	[13] = SPCompat.SpellLabel(408521, "Riptide"),
+	[14] = SPCompat.SpellLabel(8177, "Grounding Totem"),
 }
 -- (3.0.9.21) 13 = Riptide (WoW: Forever). 12 is Earth Shield's settings slot (ShamanPowerCdItems.lua), never a
--- bar item: no TrackedCooldowns entry, so CooldownTypeExists(12) is false and the order skips it
-ShamanPower.COOLDOWN_TYPE_COUNT = 13
+-- bar item: no TrackedCooldowns entry, so CooldownTypeExists(12) is false and the order skips it.
+-- (3.0.9.24) 14 = Grounding Totem
+ShamanPower.COOLDOWN_TYPE_COUNT = 14
 
 function ShamanPower:CooldownTypeExists(cooldownType)
 	if cooldownType == 1 or cooldownType == 7 then return true end   -- a shield and an imbue exist everywhere
@@ -11130,7 +11334,9 @@ function ShamanPower:UpdatePlayerTotemRange()
 			look = self:TotemCueOpt(spell, "totemRangeLook") or "gray"
 		end
 		local outOfRange = haveTotem and hasTrackableRange and not hasBuff
-		local gray = (outOfRange and (look == "gray" or look == "both")) or engineIdx ~= nil   -- (the game covers it while in range)
+		-- (3.0.9.24, Joonetic) Red / Red + Glow: the gray with a red film over it (the Totem Range Tracker's Red)
+		local red = look == "red" or look == "redboth"
+		local gray = (outOfRange and (look == "gray" or look == "both" or red)) or engineIdx ~= nil   -- (the game covers it while in range)
 
 		if updateMainIcon and iconTexture then
 			if haveTotem then
@@ -11144,8 +11350,13 @@ function ShamanPower:UpdatePlayerTotemRange()
 				iconTexture:SetDesaturated(false)
 			end
 		end
+		self:TotemRangeRedFilm(totemBtn, updateMainIcon and iconTexture and haveTotem and hasTrackableRange and gray and red)
+		if updateOverlayIcon and activeOverlay and activeOverlay.icon and haveTotem and hasTrackableRange and red then
+			local o = (engineIdx ~= nil) or not hasBuff
+			activeOverlay.icon:SetVertexColor(1, o and 0.35 or 1, o and 0.35 or 1)
+		end
 		local glowHost = (updateOverlayIcon and activeOverlay and activeOverlay.frame) or totemBtn
-		self:TotemRangeGlow(element, glowHost, outOfRange and (look == "glow" or look == "both"), spell)
+		self:TotemRangeGlow(element, glowHost, outOfRange and (look == "glow" or look == "both" or look == "redboth"), spell)
 	end
 end
 
@@ -11162,12 +11373,31 @@ function ShamanPower:SetupPlayerTotemRange()
 	self:EnableUpdateSubsystem("playerTotemRange")
 end
 
--- (3.0.9.2) does the totem down on an element gray out when out of range (its own look: Gray or Gray + Glow)
+-- (3.0.9.2) does the totem down on an element gray out when out of range (its own look: Gray or Gray + Glow;
+-- 3.0.9.24: Red and Red + Glow are the gray with a red film)
 function ShamanPower:TotemRangeGrays(element)
 	if not self.TotemCueOpt then return true end
 	local _, name = self:GetElementTotemInfo(element)
 	local look = self:TotemCueOpt(self.CueTotemOf and self.CueTotemOf(element, name), "totemRangeLook") or "gray"
-	return look == "gray" or look == "both"
+	return look == "gray" or look == "both" or look == "red" or look == "redboth"
+end
+
+-- (3.0.9.24) the Red look's film over a totem button's icon: just above the icon, under its texts and borders, and
+-- (WoW: Forever in a fight) under the game's own cover, so it shows exactly where the gray would
+function ShamanPower:TotemRangeRedFilm(btn, on)
+	if not btn then return end
+	local f = btn.spRangeRed
+	if not on then
+		if f then f:Hide() end
+		return
+	end
+	if not f then
+		f = btn:CreateTexture(nil, "ARTWORK", nil, 7)
+		f:SetAllPoints(btn.icon or btn)
+		f:SetColorTexture(0.75, 0, 0, 0.5)
+		btn.spRangeRed = f
+	end
+	f:Show()
 end
 
 -- (3.0.9.2) a totem's Out of Range glow: in its own Glow Shape (Proc Glow too) and color, on the
@@ -11241,7 +11471,30 @@ ShamanPower.TrackedCooldowns = {
 	-- (SPCompat.KnowsSpellID), the button casts it by name (the highest rank). Off until it is turned on
 	-- (cdbarShowRiptide = false in the defaults: an update adds nothing to anyone's bar)
 	{408521, "Riptide", "cooldown", "cdbarShowRiptide", 13},
+	-- (3.0.9.24, a CurseForge ask) Grounding Totem's cooldown, both games: the button drops it. Off until it is
+	-- turned on (cdbarShowGrounding = false in the defaults)
+	{8177, "Grounding Totem", "cooldown", "cdbarShowGrounding", 14},
 }
+
+-- (3.0.9.24, sAks on CurseForge) WoW: Forever's Legacy Perk "Reagent Economy" (1225503): class abilities need no
+-- vendor reagents, so Reincarnation needs no Ankh (its shaman part is the hidden aura 1262643, per the game's
+-- data). Then the Cooldown Bar doesn't gray Reincarnation or count Ankhs. The perk is read from the spellbook, else
+-- from its aura out of a fight (kept for the fight)
+function ShamanPower:AnkhNotNeeded()
+	if not SPCompat.FOREVER then return false end
+	if SPCompat.KnowsSpellID and SPCompat.KnowsSpellID(1225503) then return true end
+	if not InCombatLockdown() then
+		local now = GetTime()
+		if not self._ankhAuraAt or now - self._ankhAuraAt > 5 then
+			self._ankhAuraAt = now
+			local get = C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID
+			local ok, a = false, nil
+			if get then ok, a = pcall(get, 1262643) end
+			self._ankhAura = ok and a ~= nil and not (issecretvalue and issecretvalue(a))
+		end
+	end
+	return self._ankhAura == true
+end
 
 -- Spell colors for progress bars (used when cdbarSpellColors is enabled)
 ShamanPower.SpellBarColors = {
@@ -11260,6 +11513,7 @@ ShamanPower.SpellBarColors = {
 	[425336] = {0.8, 0.1, 0.1},  -- Rage of the Farseer (Forever) - red, the Bloodlust slot
 	[437009] = {0.6, 0.4, 0.2},  -- Totemic Call (Forever, was Totemic Projection) - earthy brown
 	[408521] = {0.2, 0.8, 0.8},  -- Riptide (Forever) - teal
+	[8177] = {0.7, 0.85, 1.0},   -- Grounding Totem - air white-blue (3.0.9.24)
 }
 
 -- Weapon imbue colors (by imbue type index)
@@ -11708,7 +11962,7 @@ function ShamanPower:CreateCooldownBar()
 						end
 					end
 					if ShamanPower.opt.enableMiddleClickPopOut ~= false then
-						GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out", 1, 1, 1)
+						GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 					end
 					GameTooltip:Show()
 				end)
@@ -11722,7 +11976,7 @@ function ShamanPower:CreateCooldownBar()
 					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 					GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(self.spellID) or self.spellID)
 					if ShamanPower.opt.enableMiddleClickPopOut ~= false then
-						GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out", 1, 1, 1)
+						GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 					end
 					GameTooltip:Show()
 				end)
@@ -11731,40 +11985,42 @@ function ShamanPower:CreateCooldownBar()
 				end)
 			end
 
-			-- Middle-click to pop out cooldown item (or return/settings if already popped)
-			btn:HookScript("OnClick", function(self, button)
-				if button == "MiddleButton" then
-					-- Check if pop-out is enabled
-					if ShamanPower.opt.enableMiddleClickPopOut == false then return end
+			-- Middle-click to pop out cooldown item (or return/settings if already popped; 3.0.9.24, #24: or the Rebind
+			-- Middle-Click Pop-Out key)
+			btn.spPopOutClick = function(self)
+				-- Check if pop-out is enabled
+				if ShamanPower.opt.enableMiddleClickPopOut == false then return end
 
-					local cdType = self.cooldownType
-					local key = "cd_" .. cdType
+				local cdType = self.cooldownType
+				local key = "cd_" .. cdType
 
-					if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
-						-- Already popped out
-						if IsShiftKeyDown() then
-							-- SHIFT+middle-click opens settings
-							local frame = ShamanPower.poppedOutFrames[key]
-							if frame then
-								ShamanPower:ShowPopOutSettingsPanel(key, frame)
-							end
-						else
-							-- Plain middle-click returns to bar
-							if InCombatLockdown() then
-								print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
-								return
-							end
-							ShamanPower:ReturnPopOutToBar(key)
+				if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
+					-- Already popped out
+					if IsShiftKeyDown() then
+						-- SHIFT+middle-click opens settings
+						local frame = ShamanPower.poppedOutFrames[key]
+						if frame then
+							ShamanPower:ShowPopOutSettingsPanel(key, frame)
 						end
 					else
-						-- Not popped out, pop it out
+						-- Plain middle-click returns to bar
 						if InCombatLockdown() then
-							print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+							print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
 							return
 						end
-						ShamanPower:PopOutCooldownItem(cdType)
+						ShamanPower:ReturnPopOutToBar(key)
 					end
+				else
+					-- Not popped out, pop it out
+					if InCombatLockdown() then
+						print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+						return
+					end
+					ShamanPower:PopOutCooldownItem(cdType)
 				end
+			end
+			btn:HookScript("OnClick", function(self, button)
+				if ShamanPower:PopOutMiddleClick(button) then self.spPopOutClick(self) end
 			end)
 
 			-- Track if button is hidden in options (still functional but not shown)
@@ -12167,11 +12423,25 @@ function ShamanPower:UpdateCooldownBarLayout()
 	-- their order, so one that comes into sight in a fight (where nothing can move) has a spot
 	-- there; the fight's end lays the bar out again (3.0.9, a user's ask: a gap mid-bar)
 	local visibleButtons, parkedButtons = {}, {}
+	local tbCall = self:TotemBarCall()   -- (3.0.9.24, #41) Totemic Call on the totem bar: UpdateMiniTotemBar places it
 	for _, btn in ipairs(self.cooldownButtons) do
 		local isPoppedOut = self:IsCooldownPoppedOut(btn.cooldownType)
-		if not btn.isHiddenInOptions and not isPoppedOut then
+		if btn.spOnTotemBar and btn ~= tbCall and not isPoppedOut then   -- back from the totem bar
+			btn.spOnTotemBar = nil
+			btn:SetParent(bar)
+			btn:SetSize(buttonSize, buttonSize)
+		end
+		if not btn.isHiddenInOptions and not isPoppedOut and btn ~= tbCall then
 			table.insert(btn._roHidden and parkedButtons or visibleButtons, btn)
 		end
+	end
+	-- (the totem bar laid out before this bar's buttons were made, at login: its spot there, a frame later)
+	if tbCall and not tbCall.spOnTotemBar and not self._tbCallPlacing and C_Timer then
+		self._tbCallPlacing = true
+		C_Timer.After(0, function()
+			ShamanPower._tbCallPlacing = nil
+			if not InCombatLockdown() and ShamanPower.UpdateMiniTotemBar then ShamanPower:UpdateMiniTotemBar() end
+		end)
 	end
 	local numButtons = #visibleButtons
 	for _, btn in ipairs(parkedButtons) do table.insert(visibleButtons, btn) end   -- (laid out past the end)
@@ -13410,10 +13680,11 @@ function ShamanPower:UpdateCooldownButtons()
 				-- Special case: Reincarnation - grey out if no Ankhs, show count if enabled
 				if btn.spellID == 20608 then
 					local ankhCount = GetItemCount(17030)  -- Ankh item ID
-					btn.icon:SetDesaturated(ankhCount == 0)
+					local free = self:AnkhNotNeeded()   -- (3.0.9.24: Reagent Economy, WoW: Forever)
+					btn.icon:SetDesaturated(ankhCount == 0 and not free)
 					-- Show Ankh count if option enabled
 					if btn.ankhCountText then
-						if self:CdItemOpt(ct, "ankhCount") then
+						if self:CdItemOpt(ct, "ankhCount") and not free then
 							btn.ankhCountText:SetText(ankhCount > 0 and tostring(ankhCount) or "0")
 							-- Color based on count
 							if ankhCount == 0 then
@@ -13563,9 +13834,11 @@ function ShamanPower:UpdateCooldownButtons()
 				btn.icon:ClearAllPoints()
 				btn.icon:SetAllPoints()
 				btn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-				btn.icon:SetDesaturated(true)
+				-- (3.0.9.24) Only When Missing: it's up because it's gone, so in full color (a reminder, not a dim icon)
+				local full = self:CdItemOpt(ct, "missingOnly") and self:CdItemOpt(ct, "runOutOnly")
+				btn.icon:SetDesaturated(not full)
 				btn.icon2:Hide()
-				btn.darkOverlay:Show()
+				btn.darkOverlay:SetShown(not full)
 				if btn.progressBarMain then btn.progressBarMain:Hide() end
 				if btn.progressBarOff then btn.progressBarOff:Hide() end
 				if btn.bgBarMain then btn.bgBarMain:Hide() end
@@ -13721,6 +13994,10 @@ function ShamanPower:RecreateCooldownBar()
 		self.cooldownBar:Hide()
 		self.cooldownBar:SetParent(nil)
 		self.cooldownBar = nil
+	end
+	-- (3.0.9.24, #41) Totemic Call on the totem bar is parented there: it goes with the old bar too
+	for _, b in ipairs(self.cooldownButtons or {}) do
+		if b.spOnTotemBar then b.spOnTotemBar = nil; b:Hide(); b:SetParent(nil) end
 	end
 	self.cooldownButtons = {}
 
@@ -16597,20 +16874,32 @@ end
 -- the end (the owner: "so its just the drop all, and recal stays where it was"). The room Drop All takes there,
 -- along the bar; 0 at the end, as always. The icon styles laid out here only (Compact, Grid, Dropped Totems and
 -- Blizzard's bar keep theirs).
+-- (3.0.9.24, the owner: "make it so both totemic recall and totemic call can be dragged around the same way the drop all
+-- button can be") Totemic Recall and WoW: Forever's Totemic Call too, each on its own (opt.recallFirst, opt.callFirst):
+-- the ones dragged to the start go before the totems in this order, Drop All, Totemic Recall, Totemic Call, with the
+-- separator after them; the rest stay at the end. Second answer: how many are at the start. Square: they sit in a
+-- column, a third beside the second, so the room is one or two buttons wide.
 function ShamanPower:TotemBarExtrasLead()
 	local o = self.opt
-	if not (o and o.dropAllFirst) then return 0 end
+	if not (o and (o.dropAllFirst or o.recallFirst or o.callFirst)) then return 0, 0 end
 	if (self.CompactActive and self:CompactActive()) or (self.GridActive and self:GridActive())
 		or (self.DroppedHidesBar and self:DroppedHidesBar()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
-		return 0
+		return 0, 0
 	end
-	if not (self:ShowsDropAllButton() and not self:IsDropAllPoppedOut()) then return 0 end
+	local anyTotem = false
 	for e = 1, 4 do
-		if self:IsElementShown(e) and not self:IsElementPoppedOut(e) then
-			return 26 + 12   -- (the button and the separator's gap: UpdateMiniTotemBar's sizes)
-		end
+		if self:IsElementShown(e) and not self:IsElementPoppedOut(e) then anyTotem = true break end
 	end
-	return 0   -- (no totems: Drop All alone, from the start, as always)
+	if not anyTotem then return 0, 0 end   -- (no totems: the buttons alone, from the start, as always)
+	local n = 0
+	if o.dropAllFirst and self:ShowsDropAllButton() and not self:IsDropAllPoppedOut() then n = n + 1 end
+	if o.recallFirst and self:CdItemOpt(2, "onTotemBar") and o.cdbarShowRecall ~= false then n = n + 1 end
+	if o.callFirst and self:TotemBarCall() then n = n + 1 end
+	if n == 0 then return 0, 0 end
+	local cols = n
+	if self:TotemBarSquare() then cols = (n >= 3) and 2 or 1 end
+	-- (the buttons and the separator's gap: UpdateMiniTotemBar's sizes)
+	return cols * 26 + (cols - 1) * self:TotemBarSpacing() + 12, n
 end
 
 function ShamanPower:UpdateMiniTotemBar()
@@ -16648,6 +16937,9 @@ function ShamanPower:UpdateMiniTotemBar()
 	local dropAllPoppedOut = self:IsDropAllPoppedOut()
 	-- Show Totemic Call on totem bar if option is enabled (spell knowledge is validated by CD bar settings)
 	local showTotemicCall = self:CdItemOpt(2, "onTotemBar") and self.opt.cdbarShowRecall ~= false
+	-- (3.0.9.24, #41) WoW: Forever's Totemic Call, the Cooldown Bar's button, after Totemic Recall at the end
+	local callBtn = self:TotemBarCall()
+	local showCall = callBtn ~= nil
 
 	-- Check which totem buttons should be visible (not hidden in options and not popped out)
 	local elementVisible = {
@@ -16672,8 +16964,17 @@ function ShamanPower:UpdateMiniTotemBar()
 	local extraButtonCount = 0
 	if includeDropAll then extraButtonCount = extraButtonCount + 1 end
 	if showTotemicCall then extraButtonCount = extraButtonCount + 1 end
-	-- (3.0.9.14) Drop All at the start, Totemic Call at the end: a separator on each side of the totems
-	local splitExtra = (self:TotemBarExtrasLead() > 0 and showTotemicCall) and (separatorSize - spacing) or 0
+	if showCall then extraButtonCount = extraButtonCount + 1 end   -- (3.0.9.24, #41)
+	-- (3.0.9.14 Drop All; 3.0.9.24 Totemic Recall and Totemic Call too) the ones dragged to the start, in this order, and
+	-- the rest at the end (TotemBarExtrasLead)
+	local extrasLead = self:TotemBarExtrasLead()
+	local leadKinds, endKinds = {}, {}
+	if includeDropAll then local t = (extrasLead > 0 and self.opt.dropAllFirst) and leadKinds or endKinds; t[#t + 1] = "dropall" end
+	if showTotemicCall then local t = (extrasLead > 0 and self.opt.recallFirst) and leadKinds or endKinds; t[#t + 1] = "recall" end
+	if showCall then local t = (extrasLead > 0 and self.opt.callFirst) and leadKinds or endKinds; t[#t + 1] = "call" end
+	local endCount = #endKinds
+	-- some at the start, some at the end: a separator on each side of the totems
+	local splitExtra = (extrasLead > 0 and endCount > 0) and (separatorSize - spacing) or 0
 	-- (3.0.9.20, mockup A118 B) Compact: Drop All, the other Calls and Totemic Call in one slim strip, one slot along the
 	-- bar after the separator (ShamanPowerCompact.lua SP:LayoutCompactStrip); nil in the icon styles
 	local stripList = visibleCount > 0 and self.CompactStripList and self:CompactStripList(includeDropAll, showTotemicCall) or nil
@@ -16690,17 +16991,15 @@ function ShamanPower:UpdateMiniTotemBar()
 	if square and visibleCount > 0 then
 		-- the square, plus a column for the extras: after it, or (Drop All dragged to the start) Drop All's before it
 		-- and Totemic Call's after it
-		local totalWidth = squareW + (padding * 2)
+		-- (each side's column: a third beside the second, 3.0.9.24 #41, so it stays the square's two rows)
+		local totalWidth = squareW + (padding * 2) + extrasLead
 		local columnH = 0
-		if extraButtonCount > 0 then
-			if self:TotemBarExtrasLead() > 0 and showTotemicCall then   -- (extrasLead is set further down)
-				totalWidth = totalWidth + 2 * (separatorSize + buttonSize)
-				columnH = buttonSize
-			else
-				totalWidth = totalWidth + separatorSize + buttonSize
-				columnH = buttonSize + (extraButtonCount - 1) * extraPitch
-			end
+		if endCount > 0 then
+			local cols = (endCount >= 3) and 2 or 1
+			totalWidth = totalWidth + separatorSize + cols * buttonSize + (cols - 1) * spacing
 		end
+		local rows = math.max(math.min(#leadKinds, 2), math.min(endCount, 2))
+		if rows > 0 then columnH = buttonSize + (rows - 1) * extraPitch end
 		self.autoButton:SetSize(totalWidth, math.max(squareH, columnH) + (padding * 2))
 	elseif isHorizontal then
 		-- Horizontal: wide and short
@@ -16737,7 +17036,7 @@ function ShamanPower:UpdateMiniTotemBar()
 
 	-- Get the order to display totem buttons
 	local totemOrder = self.opt.totemBarOrder or {1, 2, 3, 4}
-	local extrasLead = self:TotemBarExtrasLead()   -- (3.0.9.14) Drop All first: the totems after it
+	-- (extrasLead, above: the buttons dragged to the start, the totems after them)
 
 	local visiblePosition = 0  -- Track position of visible buttons
 	for position = 1, 4 do
@@ -16871,32 +17170,46 @@ function ShamanPower:UpdateMiniTotemBar()
 	if totemicCallButton and showTotemicCall then
 		self:SetupTotemicCallButton()
 	end
+	-- one of the three at x, y on the bar ("dropall", "recall": Totemic Recall's button, "call": WoW: Forever's Totemic Call)
+	local function putExtra(kind, x, y)
+		if kind == "call" then self:PlaceTotemBarCall(callBtn, x, y, buttonSize) return end
+		local b = (kind == "dropall") and dropAllButton or totemicCallButton
+		if b then
+			b:ClearAllPoints()
+			b:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x, y)
+			b:Show()
+		end
+	end
 
 	-- Calculate how many extra buttons will be shown (after separator)
 	local showDropAllHere = showDropAll and not dropAllPoppedOut
 	local extraButtonsShown = 0
 	if showDropAllHere then extraButtonsShown = extraButtonsShown + 1 end
 	if showTotemicCall then extraButtonsShown = extraButtonsShown + 1 end
+	if showCall then extraButtonsShown = extraButtonsShown + 1 end   -- (3.0.9.24, #41)
 
 	-- Position extra buttons (Drop All and Totemic Call)
 	-- a second separator: before Totemic Call at the end, while Drop All is at the start (made the first time)
 	local separator2 = _G["ShamanPowerAutoSeparator2"]
 	if separator2 then separator2:Hide() end
 	if square and extraButtonsShown > 0 and visibleCount > 0 then
-		-- (3.0.9.20, mockup A121 A) Square: a line down the side of the square, then Drop All and Totemic Call in a
-		-- column, one beside each row. Drop All dragged to the start: Drop All, a line, the square, a line, Totemic Call.
+		-- (3.0.9.20, mockup A121 A) Square: a line down the side of the square, then Drop All, Totemic Recall and Totemic
+		-- Call in a column, one beside each row (a third beside the second). The ones dragged to the start (3.0.9.14 Drop
+		-- All; 3.0.9.24 Totemic Recall and Totemic Call): their column, a line, the square, a line, the rest's column.
 		local squareX = padding + extrasLead
 		local afterX = squareX + squareW + separatorSize
+		local function column(kinds, x0)
+			for i, kind in ipairs(kinds) do
+				if i <= 2 then putExtra(kind, x0, -padding - (i - 1) * extraPitch)
+				else putExtra(kind, x0 + buttonSize + spacing, -padding - extraPitch) end
+			end
+		end
 		separator:ClearAllPoints()
 		separator:SetSize(2, squareH)
 		if extrasLead > 0 then
-			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + buttonSize + (separatorSize / 2) - 1, -padding)
-			if dropAllButton then
-				dropAllButton:ClearAllPoints()
-				dropAllButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -padding)
-				dropAllButton:Show()
-			end
-			if showTotemicCall and totemicCallButton then
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + (extrasLead - separatorSize) + (separatorSize / 2) - 1, -padding)
+			column(leadKinds, padding)
+			if endCount > 0 then
 				if not separator2 then
 					separator2 = self.autoButton:CreateTexture("ShamanPowerAutoSeparator2", "ARTWORK")
 					separator2:SetColorTexture(0.5, 0.5, 0.5, 0.8)  -- (as the first)
@@ -16905,70 +17218,54 @@ function ShamanPower:UpdateMiniTotemBar()
 				separator2:SetSize(2, squareH)
 				separator2:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", squareX + squareW + (separatorSize / 2) - 1, -padding)
 				separator2:Show()
-				totemicCallButton:ClearAllPoints()
-				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", afterX, -padding)
-				totemicCallButton:Show()
-			elseif totemicCallButton then
-				totemicCallButton:Hide()
 			end
 		else
 			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", squareX + squareW + (separatorSize / 2) - 1, -padding)
-			local row = 0
-			if showDropAllHere and dropAllButton then
-				dropAllButton:ClearAllPoints()
-				dropAllButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", afterX, -padding)
-				dropAllButton:Show()
-				row = 1
-			elseif dropAllButton and not dropAllPoppedOut then   -- (a popped-out Drop All is its pop-out's)
-				dropAllButton:Hide()
-			end
-			if showTotemicCall and totemicCallButton then
-				totemicCallButton:ClearAllPoints()
-				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", afterX, -padding - row * extraPitch)
-				totemicCallButton:Show()
-			elseif totemicCallButton then
-				totemicCallButton:Hide()
-			end
 		end
+		column(endKinds, afterX)
+		if dropAllButton and not showDropAllHere and not dropAllPoppedOut then dropAllButton:Hide() end   -- (a popped-out Drop All is its pop-out's)
+		if totemicCallButton and not showTotemicCall then totemicCallButton:Hide() end
 		separator:Show()
 	elseif extraButtonsShown > 0 and visibleCount > 0 and extrasLead > 0 then
-		-- (3.0.9.14) dragged to the start: Drop All, the separator, the totems; Totemic Call stays at the end
+		-- (3.0.9.14 Drop All; 3.0.9.24 Totemic Recall and Totemic Call too) the ones dragged to the start, the separator,
+		-- the totems; the rest at the end, after a second separator
+		local step = buttonSize + spacing
 		local totemsEnd = padding + extrasLead + (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1))
+		local leadLine = padding + (extrasLead - separatorSize) + (separatorSize / 2) - 1
 		separator:ClearAllPoints()
 		if isHorizontal then
 			separator:SetSize(2, slotCross)
-			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding + buttonSize + (separatorSize / 2) - 1, -padding)
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", leadLine, -padding)
 		else
 			separator:SetSize(slotCross, 2)
-			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -padding - buttonSize - (separatorSize / 2) + 1)
+			separator:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -leadLine)
 		end
 		separator:Show()
-		if dropAllButton then
-			dropAllButton:ClearAllPoints()
-			dropAllButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -padding)
-			dropAllButton:Show()
+		for i, kind in ipairs(leadKinds) do
+			local along = padding + (i - 1) * step
+			if isHorizontal then putExtra(kind, along, -padding) else putExtra(kind, padding, -along) end
 		end
-		if showTotemicCall and totemicCallButton then
+		if endCount > 0 then
 			if not separator2 then
 				separator2 = self.autoButton:CreateTexture("ShamanPowerAutoSeparator2", "ARTWORK")
 				separator2:SetColorTexture(0.5, 0.5, 0.5, 0.8)  -- (as the first)
 			end
 			separator2:ClearAllPoints()
-			totemicCallButton:ClearAllPoints()
 			if isHorizontal then
 				separator2:SetSize(2, slotCross)
 				separator2:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", totemsEnd + (separatorSize / 2) - 1, -padding)
-				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", totemsEnd + separatorSize, -padding)
 			else
 				separator2:SetSize(slotCross, 2)
 				separator2:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -totemsEnd - (separatorSize / 2) + 1)
-				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -totemsEnd - separatorSize)
 			end
 			separator2:Show()
-			totemicCallButton:Show()
-		elseif totemicCallButton then
-			totemicCallButton:Hide()
 		end
+		for i, kind in ipairs(endKinds) do
+			local along = totemsEnd + separatorSize + (i - 1) * step
+			if isHorizontal then putExtra(kind, along, -padding) else putExtra(kind, padding, -along) end
+		end
+		if dropAllButton and not showDropAllHere and not dropAllPoppedOut then dropAllButton:Hide() end
+		if totemicCallButton and not showTotemicCall then totemicCallButton:Hide() end
 	elseif stripList then
 		-- (3.0.9.20, mockup A118 B) Compact: the separator, then the slim strip (ShamanPowerCompact.lua)
 		local stripAt = (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1))
@@ -17030,8 +17327,15 @@ function ShamanPower:UpdateMiniTotemBar()
 				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, tcY)
 			end
 			totemicCallButton:Show()
+			extraPos = extraPos + 1
 		elseif totemicCallButton then
 			totemicCallButton:Hide()
+		end
+		-- (3.0.9.24, #41) WoW: Forever's Totemic Call, after it
+		if showCall then
+			local along = (startOff + slotAlong * visibleCount) + (spacing * math.max(0, visibleCount - 1)) + separatorSize + (extraPos * (buttonSize + spacing))
+			if isHorizontal then self:PlaceTotemBarCall(callBtn, padding + along, -padding, buttonSize)
+			else self:PlaceTotemBarCall(callBtn, padding, -padding - along, buttonSize) end
 		end
 
 	elseif extraButtonsShown > 0 and visibleCount == 0 then
@@ -17060,8 +17364,13 @@ function ShamanPower:UpdateMiniTotemBar()
 				totemicCallButton:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", padding, -padding - (extraPos * (buttonSize + spacing)))
 			end
 			totemicCallButton:Show()
+			extraPos = extraPos + 1
 		elseif totemicCallButton then
 			totemicCallButton:Hide()
+		end
+		if showCall then   -- (3.0.9.24, #41)
+			if isHorizontal then self:PlaceTotemBarCall(callBtn, padding + (extraPos * (buttonSize + spacing)), -padding, buttonSize)
+			else self:PlaceTotemBarCall(callBtn, padding, -padding - (extraPos * (buttonSize + spacing)), buttonSize) end
 		end
 	else
 		-- Hide separator and extra buttons
@@ -17253,7 +17562,7 @@ function ShamanPower:TotemBarTooltip(button, element)
 	end
 	-- (not in Totem Rows: every row already moves on its own)
 	if self.opt.enableMiddleClickPopOut ~= false and not (self.RowsActive and self:RowsActive()) then
-		GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out", 1, 1, 1)
+		GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 	end
 	GameTooltip:Show()
 end
@@ -17387,7 +17696,7 @@ function ShamanPower:CreateEarthShieldButton()
 			GameTooltip:AddLine("Click to cast on current target", 0.7, 0.7, 0.7)
 		end
 		if ShamanPower.opt.enableMiddleClickPopOut ~= false then
-			GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out", 1, 1, 1)
+			GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 		end
 		GameTooltip:Show()
 	end)
@@ -17457,45 +17766,46 @@ function ShamanPower:CreateEarthShieldButton()
 
 	esBtn:RegisterForClicks("AnyUp", "AnyDown")
 
-	-- Middle-click to pop out (or return/settings if already popped)
-	esBtn:HookScript("OnClick", function(self, button)
-		if button == "MiddleButton" then
-			-- Check if pop-out is enabled
-			if ShamanPower.opt.enableMiddleClickPopOut == false then return end
+	-- Middle-click to pop out (or return/settings if already popped; 3.0.9.24, #24: or the Rebind Middle-Click Pop-Out key)
+	esBtn.spPopOutClick = function(self)
+		-- Check if pop-out is enabled
+		if ShamanPower.opt.enableMiddleClickPopOut == false then return end
 
-			-- Debounce
-			local now = GetTime()
-			if ShamanPower.lastESPopOutTime and (now - ShamanPower.lastESPopOutTime) < 0.3 then
-				return
-			end
-			ShamanPower.lastESPopOutTime = now
+		-- Debounce
+		local now = GetTime()
+		if ShamanPower.lastESPopOutTime and (now - ShamanPower.lastESPopOutTime) < 0.3 then
+			return
+		end
+		ShamanPower.lastESPopOutTime = now
 
-			local key = "earthshield"
-			if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
-				-- Already popped out
-				if IsShiftKeyDown() then
-					-- SHIFT+middle-click opens settings
-					local frame = ShamanPower.poppedOutFrames[key]
-					if frame then
-						ShamanPower:ShowPopOutSettingsPanel(key, frame)
-					end
-				else
-					-- Plain middle-click returns to bar
-					if InCombatLockdown() then
-						print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
-						return
-					end
-					ShamanPower:ReturnPopOutToBar(key)
+		local key = "earthshield"
+		if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
+			-- Already popped out
+			if IsShiftKeyDown() then
+				-- SHIFT+middle-click opens settings
+				local frame = ShamanPower.poppedOutFrames[key]
+				if frame then
+					ShamanPower:ShowPopOutSettingsPanel(key, frame)
 				end
 			else
-				-- Not popped out, so pop it out
+				-- Plain middle-click returns to bar
 				if InCombatLockdown() then
-					print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+					print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
 					return
 				end
-				ShamanPower:PopOutEarthShield()
+				ShamanPower:ReturnPopOutToBar(key)
 			end
+		else
+			-- Not popped out, so pop it out
+			if InCombatLockdown() then
+				print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+				return
+			end
+			ShamanPower:PopOutEarthShield()
 		end
+	end
+	esBtn:HookScript("OnClick", function(self, button)
+		if ShamanPower:PopOutMiddleClick(button) then self.spPopOutClick(self) end
 	end)
 end
 
@@ -18574,10 +18884,14 @@ function ShamanPower:RepositionEarthShieldButton()
 	local dropAllBtn = _G["ShamanPowerAutoDropAll"]
 
 	-- First check Totemic Call (it's positioned after Drop All)
-	local extrasFirst = self:TotemBarExtrasLead() > 0   -- (3.0.9.14) Drop All at the start: the bar ends with Totemic Call or a totem
-	if showTotemicCall and totemicCallBtn and totemicCallBtn:IsShown() then
+	-- (3.0.9.14 Drop All; 3.0.9.24 Totemic Recall and Totemic Call) the ones dragged to the start don't end the bar
+	local extrasFirst = self:TotemBarExtrasLead() > 0
+	local callBtn = self:TotemBarCall()   -- (3.0.9.24, #41) WoW: Forever's Totemic Call ends the bar when it's there
+	if callBtn and callBtn.spOnTotemBar and callBtn:IsShown() and not (extrasFirst and self.opt.callFirst) then
+		anchorFrame = callBtn
+	elseif showTotemicCall and totemicCallBtn and totemicCallBtn:IsShown() and not (extrasFirst and self.opt.recallFirst) then
 		anchorFrame = totemicCallBtn
-	elseif showDropAll and dropAllBtn and dropAllBtn:IsShown() and not dropAllPoppedOut and not extrasFirst then
+	elseif showDropAll and dropAllBtn and dropAllBtn:IsShown() and not dropAllPoppedOut and not (extrasFirst and self.opt.dropAllFirst) then
 		-- Anchor to Drop All button (only if not popped out)
 		anchorFrame = dropAllBtn
 	else
@@ -18659,44 +18973,48 @@ function ShamanPower:UpdateAutoButtonSize()
 		-- then Earth Shield beside the last of them; the height stays the square's
 		local squareW = self:TotemSquareSize(visibleCount, sw, sh, spacing)
 		local showTC = self:CdItemOpt(2, "onTotemBar") and self.opt.cdbarShowRecall ~= false
-		local extras = (showDropAll and 1 or 0) + (showTC and 1 or 0)
-		local totalWidth = padding * 2 + squareW
-		if extras > 0 then
-			totalWidth = totalWidth + ((self:TotemBarExtrasLead() > 0 and showTC) and 2 or 1) * (12 + buttonSize)   -- (12: the line's gap)
+		local showCall = self:TotemBarCall() ~= nil   -- (3.0.9.24, #41: in the same column, under Totemic Recall)
+		local extras = (showDropAll and 1 or 0) + (showTC and 1 or 0) + (showCall and 1 or 0)
+		-- (3.0.9.24) the ones dragged to the start, their column; the rest's column after the square (a third beside the
+		-- second; 12: the line's gap)
+		local leadW, leadN = self:TotemBarExtrasLead()
+		local totalWidth = padding * 2 + squareW + leadW
+		local endN = extras - leadN
+		if endN > 0 then
+			local cols = (endN >= 3) and 2 or 1
+			totalWidth = totalWidth + 12 + cols * buttonSize + (cols - 1) * spacing
 		end
 		if showES then totalWidth = totalWidth + spacing + buttonSize end
 		self.autoButton:SetWidth(totalWidth)
 		return
 	end
 
+	-- (3.0.9.24, the owner: "fix the anniversary issue") the same sums UpdateMiniTotemBar lays the bar out with: the
+	-- separator line, then Drop All, Totemic Recall (Anniversary: Totemic Call) and WoW: Forever's Totemic Call; a second
+	-- line when some of them sit at the start; Compact's slim strip in one slot. Before, Totemic Recall and the line were
+	-- left out, so with Earth Shield's button up the bar's frame ended short of the last buttons.
+	local separatorSize = 12
+	local showTC = self:CdItemOpt(2, "onTotemBar") and self.opt.cdbarShowRecall ~= false
+	local extras = (showDropAll and 1 or 0) + (showTC and 1 or 0) + (self:TotemBarCall() and 1 or 0)
+	local strip = visibleCount > 0 and self.CompactStripList and self:CompactStripList(showDropAll, showTC) or nil
+	local along = padding * 2 + ((visibleCount > 0) and baseSize or 0)
+	if strip and #strip > 0 then
+		along = along + separatorSize + slotAlong
+	elseif extras > 0 and visibleCount > 0 then
+		local leadW, leadN = self:TotemBarExtrasLead()
+		along = along + separatorSize + extras * buttonSize + (extras - 1) * spacing
+			+ ((leadW > 0 and extras - leadN > 0) and (separatorSize - spacing) or 0)
+	elseif extras > 0 then
+		along = along + extras * buttonSize + (extras - 1) * spacing
+	end
+	if showES then
+		along = along + spacing + (self:CompactActive() and slotAlong or buttonSize)
+	end
+	along = math.max(along, buttonSize + padding * 2)
 	if isHorizontal then
-		local totalWidth = padding * 2
-		if visibleCount > 0 then
-			totalWidth = totalWidth + baseSize
-		end
-		if showDropAll and visibleCount > 0 then
-			totalWidth = totalWidth + spacing + buttonSize
-		elseif showDropAll then
-			totalWidth = totalWidth + buttonSize
-		end
-		if showES then
-			totalWidth = totalWidth + spacing + (self:CompactActive() and slotAlong or buttonSize)
-		end
-		self.autoButton:SetWidth(math.max(totalWidth, buttonSize + padding * 2))
+		self.autoButton:SetWidth(along)
 	else
-		local totalHeight = padding * 2
-		if visibleCount > 0 then
-			totalHeight = totalHeight + baseSize
-		end
-		if showDropAll and visibleCount > 0 then
-			totalHeight = totalHeight + spacing + buttonSize
-		elseif showDropAll then
-			totalHeight = totalHeight + buttonSize
-		end
-		if showES then
-			totalHeight = totalHeight + spacing + (self:CompactActive() and slotAlong or buttonSize)
-		end
-		self.autoButton:SetHeight(math.max(totalHeight, buttonSize + padding * 2))
+		self.autoButton:SetHeight(along)
 	end
 end
 
@@ -18722,47 +19040,49 @@ function ShamanPower:UpdateDropAllButton()
 	local dropAllBtn = _G["ShamanPowerAutoDropAll"]
 	if not dropAllBtn then return end
 
-	-- One-time setup: Add middle-click handler for pop-out (or return/settings if already popped)
+	-- One-time setup: Add middle-click handler for pop-out (or return/settings if already popped; 3.0.9.24, #24: or the
+	-- Rebind Middle-Click Pop-Out key)
 	if not self.dropAllMiddleClickHooked then
 		self.dropAllMiddleClickHooked = true
-		dropAllBtn:HookScript("OnClick", function(self, button)
-			if button == "MiddleButton" then
-				-- Check if pop-out is enabled
-				if ShamanPower.opt.enableMiddleClickPopOut == false then return end
+		dropAllBtn.spPopOutClick = function(self)
+			-- Check if pop-out is enabled
+			if ShamanPower.opt.enableMiddleClickPopOut == false then return end
 
-				-- Debounce
-				local now = GetTime()
-				if ShamanPower.lastDropAllPopOutTime and (now - ShamanPower.lastDropAllPopOutTime) < 0.3 then
-					return
-				end
-				ShamanPower.lastDropAllPopOutTime = now
+			-- Debounce
+			local now = GetTime()
+			if ShamanPower.lastDropAllPopOutTime and (now - ShamanPower.lastDropAllPopOutTime) < 0.3 then
+				return
+			end
+			ShamanPower.lastDropAllPopOutTime = now
 
-				local key = "dropall"
-				if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
-					-- Already popped out
-					if IsShiftKeyDown() then
-						-- SHIFT+middle-click opens settings
-						local frame = ShamanPower.poppedOutFrames[key]
-						if frame then
-							ShamanPower:ShowPopOutSettingsPanel(key, frame)
-						end
-					else
-						-- Plain middle-click returns to bar
-						if InCombatLockdown() then
-							print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
-							return
-						end
-						ShamanPower:ReturnPopOutToBar(key)
+			local key = "dropall"
+			if ShamanPower.opt.poppedOut and ShamanPower.opt.poppedOut[key] then
+				-- Already popped out
+				if IsShiftKeyDown() then
+					-- SHIFT+middle-click opens settings
+					local frame = ShamanPower.poppedOutFrames[key]
+					if frame then
+						ShamanPower:ShowPopOutSettingsPanel(key, frame)
 					end
 				else
-					-- Not popped out, so pop it out
+					-- Plain middle-click returns to bar
 					if InCombatLockdown() then
-						print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+						print("|cff0070ddShamanPower:|r Cannot modify pop-outs during combat")
 						return
 					end
-					ShamanPower:PopOutDropAll()
+					ShamanPower:ReturnPopOutToBar(key)
 				end
+			else
+				-- Not popped out, so pop it out
+				if InCombatLockdown() then
+					print("|cff0070ddShamanPower:|r Cannot pop out during combat")
+					return
+				end
+				ShamanPower:PopOutDropAll()
 			end
+		end
+		dropAllBtn:HookScript("OnClick", function(self, button)
+			if ShamanPower:PopOutMiddleClick(button) then self.spPopOutClick(self) end
 		end)
 	end
 
@@ -19068,7 +19388,7 @@ function ShamanPower:DropAllTooltip(button)
 	GameTooltip:AddLine("Starts over after the last totem, when combat ends, or "
 		.. self:DropAllResetSeconds() .. " seconds after your last press", 0.5, 0.5, 0.5, true)
 	if self.opt.enableMiddleClickPopOut ~= false then
-		GameTooltip:AddLine("|cff00ccffMiddle-click:|r Pop out", 1, 1, 1)
+		GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 	end
 	GameTooltip:Show()
 end
@@ -19104,6 +19424,33 @@ function ShamanPower:SetupTotemicCallButton()
 			iconTexture:SetTexture(icon)
 		end
 	end
+end
+
+-- (3.0.9.24, #41, Lambert on Discord: "the totemic call right side to move them") WoW: Forever's Totemic Call on the
+-- totem bar (its Bar choice in its Cooldown Bar menu, item 11): the Cooldown Bar's own button, moved to the end of the
+-- totem bar after Totemic Recall, so it keeps its cast, cooldown, key, look and settings. nil while it stays on the
+-- Cooldown Bar: not picked, hidden there, popped out, or the Compact, Grid, Dropped Totems or Blizzard bar styles.
+function ShamanPower:TotemBarCall()
+	if not (SPCompat.FOREVER and self.CdItemOpt and self:CdItemOpt(11, "onTotemBar")) then return nil end
+	if self.opt.cdbarShowTotemicProjection == false or self:IsCooldownPoppedOut(11) then return nil end
+	if (self.CompactActive and self:CompactActive()) or (self.GridActive and self:GridActive())
+		or (self.DroppedActive and self:DroppedActive()) or (self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar()) then
+		return nil
+	end
+	for _, b in ipairs(self.cooldownButtons or {}) do
+		if b.cooldownType == 11 and not b.isHiddenInOptions then return b end
+	end
+	return nil
+end
+-- the button onto the totem bar at x, y (the bar's TOPLEFT), at the totem bar's button size; out of combat
+function ShamanPower:PlaceTotemBarCall(btn, x, y, size)
+	if not btn or InCombatLockdown() then return end
+	btn:SetParent(self.autoButton)
+	btn:SetSize(size, size)
+	btn:ClearAllPoints()
+	btn:SetPoint("TOPLEFT", self.autoButton, "TOPLEFT", x, y)
+	btn.spOnTotemBar = true
+	btn:Show()
 end
 
 -- Update Totemic Call button opacity based on whether totems are active
@@ -21559,6 +21906,7 @@ ShamanPower.CooldownBarKeybinds = {
 	["SHAMANPOWER_CD_RAGE_OF_THE_FARSEER"] = 10,
 	["SHAMANPOWER_CD_TOTEMIC_PROJECTION"] = 11,
 	["SHAMANPOWER_CD_RIPTIDE"] = 13,   -- (3.0.9.21, WoW: Forever)
+	["SHAMANPOWER_CD_GROUNDING"] = 14,   -- (3.0.9.24)
 }
 
 -- Find a cooldown button by its cooldownType
@@ -21769,6 +22117,8 @@ ShamanPower.MacroNames = {
 	Air = "SP_Air",
 	DropAll = "SP_DropAll",
 	TotemicCall = "SP_Recall",
+	Ancestors = "SP_Ancestors",   -- (3.0.9.24, WoW: Forever) the extra bars' Drop All: Call of the Ancestors
+	Spirits = "SP_Spirits",       -- (3.0.9.24) and Call of the Spirits
 }
 
 -- (3.0.9.21, bronka on Discord 11-26: "Every time I log in, the addon creates SP_ macros" and "it's erasing the macros
@@ -21779,7 +22129,8 @@ ShamanPower.MacroNames = {
 --    (after WoW has saved the player's edit), as it waits for a fight to end.
 -- 2) Remove ShamanPower Macros (Totem Bar > Macros): deletes ShamanPower's macros on this character and stops making
 --    them (db.char.noMacros); Create or Update Macros (or /spmacros) turns them back on.
-ShamanPower.MacroAllNames = { "SP_Earth", "SP_Fire", "SP_Water", "SP_Air", "SP_DropAll", "SP_Recall", "AC EarthShield" }
+ShamanPower.MacroAllNames = { "SP_Earth", "SP_Fire", "SP_Water", "SP_Air", "SP_DropAll", "SP_Recall", "AC EarthShield",
+	"SP_Ancestors", "SP_Spirits" }   -- (3.0.9.24: the extra bars' Calls)
 
 function ShamanPower:MacrosOff()
 	return (self.db and self.db.char and self.db.char.noMacros == true) and true or false
@@ -21911,9 +22262,11 @@ function ShamanPower:CreateOrUpdateMacro(name, icon, body)
 	end
 	-- Create new macro (character-specific)
 	local numGlobal, numChar = GetNumMacros()
-	if numChar < MAX_CHARACTER_MACROS then
+	-- (3.0.9.24, the owner: "make sure we use the real limits") the game's own numbers (SPCompat.lua): WoW: Forever's
+	-- character list holds 30, not the old Classic 18
+	if numChar < SPCompat.MAX_CHARACTER_MACROS then
 		CreateMacro(name, icon, body, true)  -- true = per-character
-	elseif numGlobal < MAX_ACCOUNT_MACROS then
+	elseif numGlobal < SPCompat.MAX_ACCOUNT_MACROS then
 		-- Try global macros if character slots full
 		CreateMacro(name, icon, body, false)
 	end
@@ -22034,7 +22387,12 @@ function ShamanPower:UpdateSPMacros()
 	end
 
 	local dropAllBody = "#showtooltip\n"
-	if #totemSpells > 0 then
+	-- (3.0.9.24, Mravci on CurseForge) SP_DropAll Macro: Hold Shift to Recall Totems (Totem Bar > Macros, off to start)
+	local recall = self.opt.dropAllShiftRecall == true and GetSpellInfo(36936) or nil
+	if #totemSpells > 0 and recall then
+		dropAllBody = dropAllBody .. "/cast [mod:shift] " .. recall .. "\n/castsequence [nomod:shift] " .. self:DropAllResetPrefix() .. " "
+			.. table.concat(totemSpells, ", ")
+	elseif #totemSpells > 0 then
 		dropAllBody = dropAllBody .. "/castsequence " .. self:DropAllResetPrefix() .. " " .. table.concat(totemSpells, ", ")
 	else
 		dropAllBody = dropAllBody .. "/cast -- No totems assigned"
@@ -22046,6 +22404,17 @@ function ShamanPower:UpdateSPMacros()
 	if tcSpellName then
 		local tcBody = "#showtooltip\n/cast " .. tcSpellName
 		track(self.MacroNames.TotemicCall, self:CreateOrUpdateMacro(self.MacroNames.TotemicCall, "INV_Misc_QuestionMark", tcBody))
+	end
+
+	-- (3.0.9.24, Turtle on Discord: "I can't find the drop all button for Ancestors and Spirits") WoW: Forever, Show
+	-- Extra Totem Bars: a macro for each extra bar's Drop All, casting its Call as the button does. Made only while that
+	-- bar is switched on and the Call is learned, so nobody gets new macros they didn't ask for.
+	for _, c in ipairs({ { self.MacroNames.Ancestors, 66843, 2 }, { self.MacroNames.Spirits, 66844, 3 } }) do
+		local callName = SPCompat.FOREVER and SPCompat.KnowsSpellID(c[2]) and self.CallBarTicked and self:CallBarTicked(c[3])
+			and GetSpellInfo(c[2]) or nil
+		if callName then
+			track(c[1], self:CreateOrUpdateMacro(c[1], "INV_Misc_QuestionMark", "#showtooltip\n/cast " .. callName))
+		end
 	end
 
 	self.macroUpdatePending = false
@@ -22072,6 +22441,7 @@ SlashCmdList["SPMACROS"] = function()
 	print("  SP_Earth, SP_Fire, SP_Water, SP_Air - Cast assigned totem")
 	print("  SP_DropAll - Cast all totems in sequence")
 	print("  SP_Recall - " .. (GetSpellInfo(36936) or "Totemic Call"))
+	if SPCompat.FOREVER then print("  SP_Ancestors, SP_Spirits - their Call, while that extra totem bar is on") end   -- (3.0.9.24)
 	print("Drag them to your action bar - they auto-update when you change assignments!")
 end
 
@@ -22128,6 +22498,15 @@ local function GetSpellNameFromActionSlot(slot)
 			if spellName then ShamanPower.barMacroSpells[spellName] = true end
 			return spellName, macroSpell
 		end
+		-- (3.0.9.24) a macro that uses an item: the item's name (Ready Reminders' Show Keybind on a Custom Reminder's item)
+		local itemName = GetMacroItem and GetMacroItem(id)
+		if type(itemName) == "string" and not issecretvalue(itemName) and itemName ~= "" then return itemName, nil end
+	elseif actionType == "item" and id then
+		-- (3.0.9.24, the owner: "SHOW KEYBINDS ON ALL READY REMINDERS THAT HAVE A KEYBIND") an item on the bars: its
+		-- name, so Ready Reminders' Show Keybind finds a Custom Reminder's item. Not a spell: kept out of barPlainSpells
+		local getItem = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+		local itemName = getItem and getItem(id)
+		if type(itemName) == "string" and not issecretvalue(itemName) and itemName ~= "" then return itemName, nil end
 	end
 	return nil, nil
 end
@@ -22358,6 +22737,7 @@ function ShamanPower:ScanActionBarKeybinds()
 	-- (3.0.8: each alert has its own Show Spell Keybind: any of them)
 	local rtKeys = type(rt) == "table" and rt.showSpellKeybind
 	if type(rt) == "table" and self.ReactiveAnyKeybind then rtKeys = self:ReactiveAnyKeybind() end
+	if not rtKeys and self.ReadyAnyKeybind then rtKeys = self.ReadyAnyKeybind() end   -- (3.0.9.24) Ready Reminders' Show Keybind
 	if rtKeys then
 		self.scanSkipSPMacros = true
 		self.actionBarExactKeybinds = self:ScanActionBarKeybindsPass()
@@ -22435,6 +22815,8 @@ function ShamanPower:GetSpellNameForButton(buttonType, element)
 		return GetSpellInfo(437009)  -- Totemic Call (WoW: Forever)
 	elseif buttonType == "riptide" then
 		return GetSpellInfo(408521)  -- Riptide (WoW: Forever)
+	elseif buttonType == "grounding" then
+		return GetSpellInfo(8177)  -- Grounding Totem (3.0.9.24)
 	elseif buttonType == "bloodlust" then
 		-- Check faction for Bloodlust vs Heroism
 		local faction = UnitFactionGroup("player")
@@ -22542,6 +22924,7 @@ ShamanPower.CooldownTypeToButtonType = {
 	[10] = "farseer",
 	[11] = "projection",
 	[13] = "riptide",
+	[14] = "grounding",   -- (3.0.9.24)
 }
 
 -- Update keybind text on all buttons (totem bar + cooldown bar)
@@ -22769,7 +23152,12 @@ function ShamanPower:SetupKeybindings()
 	for bindingName, buttonName in pairs(self.KeybindButtons) do
 		-- its icon turned off (a Totem Bar button): its key works only with Keybinds Still Work ... > Totem Bar
 		local sw = self.KeyIconSwitch[buttonName]
-		if not (sw and self.opt[sw] == false and not self:KeysWhenOff("TotemBar")) then
+		local off = sw and self.opt[sw] == false
+		-- (3.0.9.24) Dropped Totems puts Drop All away by itself (its own switch kept in droppedSaved): the key
+		-- still works there, as it always should have. Only Drop All turned off by the player blocks it
+		local saved = self.opt.droppedSaved
+		if off and sw == "showDropAllButton" and type(saved) == "table" and saved.dropAll ~= false then off = false end
+		if not (off and not self:KeysWhenOff("TotemBar")) then
 			local key1, key2 = GetBindingKey(bindingName)
 			local mouse = self:KeyMouseButton(buttonName)
 			if key1 then
@@ -22856,6 +23244,9 @@ function ShamanPower:UpdateFlyoutHoverKeys()
 	if InCombatLockdown() then return end
 	local k1, k2 = GetBindingKey("SHAMANPOWER_FLYOUT_HOVER")
 	local mouse = (self.opt and self.opt.swapFlyoutClickButtons) and "RightButton" or "LeftButton"   -- (the cast click)
+	-- (3.0.9.24, #51) Number Keys In Open Flyouts: the totem buttons that take a number (FLYOUT_NUM_BIND); not in box
+	-- mode (no secure code there)
+	local numOn = (self.opt and self.opt.flyoutNumberKeys == true and not self:FlyoutBoxMode()) or nil
 	for element = 1, 4 do
 		local fl = self.totemFlyouts and self.totemFlyouts[element]
 		for _, btn in ipairs(fl and (fl.allButtons or fl.buttons) or {}) do
@@ -22863,13 +23254,76 @@ function ShamanPower:UpdateFlyoutHoverKeys()
 				btn:SetAttribute("sp-hoverkey1", k1)
 				btn:SetAttribute("sp-hoverkey2", k2)
 				btn:SetAttribute("sp-hovermouse", mouse)
+				btn:SetAttribute("sp-numon", numOn)
+				if not btn.spNumHooked then
+					btn.spNumHooked = true
+					btn:HookScript("OnShow", function(b) ShamanPower:FlyoutNumberLabel(b) end)
+				end
+				self:FlyoutNumberLabel(btn)
 			end
 		end
 	end
 end
+-- (3.0.9.24, #51) the number a flyout totem takes while its flyout is open, top left in gold (the mockup): counted as
+-- the secure code counts it (FLYOUT_NUM_BIND), each time the button shows
+function ShamanPower:FlyoutNumberLabel(btn)
+	local t = btn.spNumText
+	local n
+	if btn:GetAttribute("sp-numon") and not btn:GetAttribute("isCurrentAssignment") and not btn:GetAttribute("flyoutHidden") then
+		local myIndex = btn:GetAttribute("myTotemIndex") or 0
+		local before = 0
+		local p = btn:GetParent()
+		for _, s in ipairs(p and { p:GetChildren() } or {}) do
+			if s.GetAttribute and s:GetAttribute("sp-numon") and (s:GetAttribute("myTotemIndex") or 0) < myIndex
+				and not s:GetAttribute("isCurrentAssignment") and not s:GetAttribute("flyoutHidden") then
+				before = before + 1
+			end
+		end
+		if before < 9 then n = before + 1 end
+	end
+	if not n then
+		if t then t:Hide() end
+		return
+	end
+	if not t then
+		local host = btn.cooldownText and btn.cooldownText:GetParent() or btn   -- (above a cooldown's sweep)
+		t = host:CreateFontString(nil, "OVERLAY")
+		t:SetPoint("TOPLEFT", btn, "TOPLEFT", 2, -1)
+		t:SetTextColor(1, 0.82, 0)
+		btn.spNumText = t
+	end
+	self:SetSPFont(t, "labels", math.max(10, math.floor((btn:GetWidth() or 28) * 0.42 + 0.5)), "OUTLINE")
+	t:SetText(n)
+	t:Show()
+end
 -- after every key setup (bindings changed, login, a fight's end, Click Swap) and every flyout rebuild
 hooksecurefunc(ShamanPower, "SetupKeybindings", function(self) self:UpdateFlyoutHoverKeys() end)
 hooksecurefunc(ShamanPower, "SetupTotemFlyouts", function(self) self:UpdateFlyoutHoverKeys() end)
+
+-- (3.0.9.24, #24, the owner's ask 12-09: "allow a keybind for it. Keep middle click the default"; "once they pick a
+-- different key middle-click should stop doing it") Rebind Middle-Click Pop-Out (General > Keybinds): a key set on
+-- SHAMANPOWER_POPOUT_HOVER (Bindings.xml runs PopOutKey) does on the button under the mouse what a middle-click does
+-- there: each button's middle-click is its spPopOutClick, run by either. With a key set, middle-click pops nothing out.
+function ShamanPower:PopOutKeySet()
+	return GetBindingKey("SHAMANPOWER_POPOUT_HOVER") ~= nil
+end
+-- a click that pops out: middle-click, while no key is set
+function ShamanPower:PopOutMiddleClick(button)
+	return button == "MiddleButton" and not self:PopOutKeySet()
+end
+-- the tooltips' name for it: "Middle-click", or the key
+function ShamanPower:PopOutClickText()
+	return GetBindingKey("SHAMANPOWER_POPOUT_HOVER") or "Middle-click"
+end
+-- the key: the frame under the mouse (the one a click would go to), as a middle-click on it
+function ShamanPower:PopOutKey()
+	local focus = rawget(_G, "GetMouseFocus")   -- (the older clients' one)
+	local list = (GetMouseFoci and GetMouseFoci()) or { focus and focus() }
+	local f = list and list[1]
+	if type(f) == "table" and type(f.spPopOutClick) == "function" and f.IsVisible and f:IsVisible() then
+		f.spPopOutClick(f)
+	end
+end
 
 -- Register for binding updates
 local keybindEventFrame = CreateFrame("Frame")

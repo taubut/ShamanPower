@@ -162,13 +162,13 @@ local function EAVolume()
 	return type(v) == "number" and v or 100
 end
 -- How loud: Shield Charges > Sound > Shield Sound Volume (3.0.9.9, a Discord ask: "Lightning
--- Shield is super loud") once it is moved. Until then as before: the game's own sound (WoW:
--- Forever) has no volume; on Anniversary it keeps the Expiring Alerts shared volume it always
--- played at, while that module is there.
+-- Shield is super loud") once it is moved. Until then Expiring Alerts' Alert Volume, which says
+-- it is for shields too (3.0.9.24, ghetto on Discord: "lowered them from 100 to 25'ish and
+-- they're still deafening... just the shield one"); 100 without that module. Before 3.0.9.24
+-- WoW: Forever kept the game's own full-volume sound until Shield Sound Volume was moved.
 local function Volume()
 	local own = SP.opt and SP.opt.shieldSoundVolume
 	if type(own) == "number" then return own end
-	if ENGINE then return 100 end
 	return EAVolume()
 end
 function SP.ShieldSoundVolume() return Volume() end
@@ -176,17 +176,19 @@ function SP.ShieldSoundEarthVolume() return EAVolume() end
 function SP:SetShieldSoundVolume(v)
 	self.opt.shieldSoundVolume = v
 	self:UpdateShieldSounds()   -- (WoW: Forever: below 100, ShamanPower plays it; at 100, the game again)
+	-- (3.0.9.24, #43) below 100 needs the Cooldown Manager: Set Up The Cooldown Manager turned on (ShieldCharges)
+	if type(v) == "number" and v < 100 and self.ShieldCdmAuto then self:ShieldCdmAuto() end
 end
 
 -- (3.0.9.9) WoW: Forever, Shield Sound Volume below 100: the game's own sound has no volume, so
 -- ShamanPower plays Lightning / Water Shield's drop itself, at that volume, when the game's
 -- Cooldown Manager says the shield went (Shield Charges' hook, in a fight too: SP:ShieldSoundHook
 -- below). A shield the Cooldown Manager has no item for keeps the game's sound (full volume), so
--- it never goes quiet. At 100, and until the slider is moved: the game's sound, as before.
+-- it never goes quiet. At 100: the game's sound, as before. (3.0.9.24: the volume in use, so Alert
+-- Volume below 100 counts too while Shield Sound Volume was never moved.)
 local function HookPlays(kind)
 	if not ENGINE then return false end
-	local own = SP.opt and SP.opt.shieldSoundVolume
-	if type(own) ~= "number" or own >= 100 then return false end
+	if Volume() >= 100 then return false end
 	return SP.ShieldHookHas ~= nil and SP:ShieldHookHas(kind) == true
 end
 

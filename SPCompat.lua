@@ -945,8 +945,18 @@ local function defaultGlobal(name, value)
 	if rawget(_G, name) == nil then _G[name] = value end
 end
 
-defaultGlobal("MAX_ACCOUNT_MACROS", 120)
-defaultGlobal("MAX_CHARACTER_MACROS", 18)
+-- (3.0.9.24, the owner: "make sure we use the real limits please") how many macros each list holds: the client's own
+-- constants table first (WoW: Forever keeps them in Constants.MacroConsts: 120 account, 30 per character, not as
+-- globals), then the globals, then the old Classic numbers. The old 18 sent new macros to General while a character
+-- with 25 macros still had room.
+do
+	local consts = rawget(_G, "Constants")
+	local mc = type(consts) == "table" and consts.MacroConsts or nil
+	SPCompat.MAX_ACCOUNT_MACROS = (mc and mc.MAX_ACCOUNT_MACROS) or rawget(_G, "MAX_ACCOUNT_MACROS") or 120
+	SPCompat.MAX_CHARACTER_MACROS = (mc and mc.MAX_CHARACTER_MACROS) or rawget(_G, "MAX_CHARACTER_MACROS") or 18
+end
+defaultGlobal("MAX_ACCOUNT_MACROS", SPCompat.MAX_ACCOUNT_MACROS)
+defaultGlobal("MAX_CHARACTER_MACROS", SPCompat.MAX_CHARACTER_MACROS)
 defaultGlobal("MAX_PARTY_MEMBERS", 4)
 defaultGlobal("MAX_RAID_MEMBERS", 40)
 defaultGlobal("LE_PARTY_CATEGORY_HOME", 1)

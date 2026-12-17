@@ -75,5 +75,27 @@ check("Wings: Position and Size", sub(rows, "Position") ~= nil and sub(rows, "Si
 
 SP:ReadyReminderResetIcon("stormstrike")
 Buff.Layout(entry)
+
+-- (3.0.9.24, a CurseForge ask: Elemental Mastery's 15-second buff) Lightning Mastery's Buff Display has Wings too
+local em
+for _, x in ipairs(SP.ReadyReminderSpells) do if x.key == "elemastery" then em = x end end
+if em and em.buff then
+	local wasID = em.clientID
+	em.clientID = 16166   -- (the sim's spell data has no 16166; the game's has it)
+	local emInfo = SP:ReadyReminderBuffInfo("elemastery")
+	check("Lightning Mastery's Buff Display offers Wings", emInfo and emInfo.wings == true)
+	SP:ReadyReminderSetIconOpt("elemastery", "buffLook", "wings")
+	Buff.Layout(em)
+	local EB = Buff.of.elemastery
+	check("Lightning Mastery: Wings laid out, the emblem shown", EB ~= nil and EB.look == "wings" and EB.P and EB.P.wings:IsShown())
+	local emMenu = SP.ReadyIconsRow.def.menu({ key = "elemastery" })
+	local emGroup = sub(emMenu, (emInfo and emInfo.name or "Lightning Mastery") .. " Buff")
+	local emRows = emGroup and emGroup.sub and emGroup.sub() or {}
+	local emDisp = sub(emRows, "Buff Display")
+	check("its menu: Buff Display has Wings", sub(emDisp and emDisp.sub and emDisp.sub() or {}, "Wings") ~= nil)
+	SP:ReadyReminderResetIcon("elemastery")
+	Buff.Layout(em)
+	em.clientID = wasID
+end
 SP:SetReadyRemindersEnabled(wasOn ~= false)
 finish()

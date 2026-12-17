@@ -618,6 +618,18 @@ function ShamanPower:RecallOnTotemBarPage()
 	if NativeTotemBarSelected() then return false end
 	return self.CdItemOpt and self:CdItemOpt(2, "onTotemBar") and true or false
 end
+-- (3.0.9.24, #41, the owner: "move the icon in the settings JUST LIKE HOW TOTEMIC RECALL works") WoW: Forever's Totemic
+-- Call (item 11) set to sit on the totem bar: the same, while a style that carries it is in use (ShamanPower.lua
+-- TotemBarCall: not Compact, Grid or Dropped Totems, where it stays on the Cooldown Bar)
+function ShamanPower:CallOnTotemBarPage()
+	if not SPCompat.FOREVER or NativeTotemBarSelected() then return false end
+	if not (self.CdItemOpt and self:CdItemOpt(11, "onTotemBar")) then return false end
+	if (self.CompactActive and self:CompactActive()) or (self.GridActive and self:GridActive())
+		or (self.DroppedActive and self:DroppedActive()) then
+		return false
+	end
+	return true
+end
 local function CompactOn()
 	if NativeTotemBarSelected() then return false end
 	return ShamanPower.CompactActive and ShamanPower:CompactActive() or false
@@ -2475,7 +2487,8 @@ ShamanPower.options = {
 							order = 1,
 							type = "execute",
 							name = "Create or Update Macros",
-							desc = "Creates or updates the following macros:\nSP_Earth, SP_Fire, SP_Water, SP_Air - Cast assigned totem\nSP_DropAll - Cast all totems in sequence\nSP_Recall - Totemic Call",
+							desc = "Creates or updates the following macros:\nSP_Earth, SP_Fire, SP_Water, SP_Air - Cast assigned totem\nSP_DropAll - Cast all totems in sequence\nSP_Recall - Totemic Call"
+								.. (SPCompat.FOREVER and "\nSP_Ancestors, SP_Spirits - Call of the Ancestors / Spirits, while that extra totem bar is on" or ""),
 							width = 1.3,
 							func = function()
 								if InCombatLockdown() then
@@ -2494,6 +2507,21 @@ ShamanPower.options = {
 								if not ShamanPower:ReportMacroResult(ShamanPower:UpdateSPMacros(), "click Create/Update Macros again") then return end
 								print("ShamanPower: Macros created! Check your macro panel (Esc -> Macros)")
 							end
+						},
+						-- (3.0.9.24, Mravci on CurseForge: a Shift-key Totemic Recall in the castsequence macro) off to start
+						dropall_shift_recall = {
+							order = 1.5,
+							type = "toggle",
+							width = "full",
+							name = "SP_DropAll Macro: Hold Shift to Recall Totems",   -- (the owner's pick, 12-17)
+							desc = "Hold Shift when you press your SP_DropAll macro to cast " .. SPCompat.SpellLabel(36936, "Totemic Recall")
+								.. " instead of the next totem.",
+							disabled = function() return ShamanPower:MacrosOff() end,
+							get = function() return ShamanPower.opt.dropAllShiftRecall == true end,
+							set = function(_, v)
+								ShamanPower.opt.dropAllShiftRecall = v and true or nil
+								ShamanPower:UpdateSPMacros()   -- (waits for a fight or the Macros window by itself)
+							end,
 						},
 						-- (3.0.9.21, bronka on Discord: "how to get the addon to stop creating SP_ macros?") this character only
 						macros_off_note = {
@@ -3472,10 +3500,10 @@ ShamanPower.options = {
 						totemBarPadding = {
 							order = 1,
 							name = "Totem Bar Padding",
-							desc = "Adjust the spacing between totem bar buttons (in pixels)",
+							desc = "Adjust the spacing between totem bar buttons (in pixels). Below 0 the buttons overlap, so their borders meet.",
 							type = "range",
 							width = 1.5,
-							min = 0,
+							min = -6,   -- (3.0.9.24, Raylan: below 0, no double borders between buttons)
 							max = 20,
 							step = 1,
 							disabled = function(info)
@@ -7428,6 +7456,8 @@ ShamanPower.options = {
 								if ShamanPowerExpiringAlertsDB then
 									ShamanPowerExpiringAlertsDB.soundVolume = val
 								end
+								-- (3.0.9.24) Lightning / Water Shield follow it until Shield Sound Volume is moved
+								if ShamanPower.UpdateShieldSounds then ShamanPower:UpdateShieldSounds() end
 							end
 						},
 						alerts_sound_volume_note = {
@@ -8634,6 +8664,23 @@ ShamanPower.options = {
 								ShamanPower:ApplyDurationBarOpacity()
 							end
 						},
+						-- (3.0.9.24, Doubt and isak on Discord) the time left as a clock sweep on each totem's icon
+						duration_sweep = {
+							disabled = function(info) return (CompactOn()) and true or false end,
+							order = 2.07,
+							type = "select",
+							name = "Time Left Sweep",
+							desc = "A clock sweep on each totem's icon for its time left. Works with or without the bar.",
+							width = 1.1,
+							values = { none = "None", dark = "Darkens As It Runs Out", light = "Clears As It Runs Out" },
+							sorting = { "none", "dark", "light" },
+							get = function() return ShamanPower.opt.durationSweep or "none" end,
+							set = function(_, val)
+								if val == "none" then val = nil end
+								ShamanPower.opt.durationSweep = val
+								ShamanPower:UpdateTotemProgressBars()
+							end
+						},
 						show_duration_text = {
 							disabled = function(info) return (CompactOn()) and true or false end,
 							order = 3,
@@ -9328,6 +9375,22 @@ ShamanPower.options = {
 							end,
 							set = function(info, val)
 								ShamanPower.opt.cdbarShowRiptide = val
+								ShamanPower:RecreateCooldownBar()   -- waits for the end of combat by itself
+							end
+						},
+						-- (3.0.9.24, a CurseForge ask) off until turned on (cdbarShowGrounding = false in the defaults)
+						cdbar_show_grounding = {
+							order = 10.4,
+							type = "toggle",
+							name = SPCompat.SpellLabel(8177, "Grounding Totem"),
+							desc = "Show the Grounding Totem cooldown on the cooldown bar",
+							width = "full",
+							hidden = function() return not ShamanPower.opt.showCooldownBar or not SPCompat.SpellExists(8177) end,
+							get = function(info)
+								return ShamanPower.opt.cdbarShowGrounding ~= false
+							end,
+							set = function(info, val)
+								ShamanPower.opt.cdbarShowGrounding = val
 								ShamanPower:RecreateCooldownBar()   -- waits for the end of combat by itself
 							end
 						},
@@ -10846,10 +10909,10 @@ end
 -- three newer buttons could not be placed at all.
 do
 	local section = ShamanPower.options.args.fluffy and ShamanPower.options.args.fluffy.args.cdbar_order_section
-	local ordinals = { "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th" }
+	local ordinals = { "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th", "13th" }
 	if section and section.args then
-		-- (as many as the bar's items: types 1-11 and 13, Riptide; 12 is never a bar item)
-		for i = 1, 12 do   -- ShamanPower.COOLDOWN_TYPE_COUNT; this file may load before it is defined
+		-- (as many as the bar's items: types 1-11, 13 Riptide and 14 Grounding Totem (3.0.9.24); 12 is never a bar item)
+		for i = 1, 13 do   -- ShamanPower.COOLDOWN_TYPE_COUNT less Earth Shield's slot; this file may load before it is defined
 			section.args["cooldown_bar_order_" .. i] = {
 				order = i,
 				type = "select",
@@ -11731,6 +11794,47 @@ do
 		.. " Use Move below or ALT+drag to move the icons. Turn this off to group them in a row or column, with one icon for each element."
 end
 
+-- (3.0.9.24, #38, MozartXD on Discord) Party Buff Tracker > Nameplate Buffs: your totems' buffs on friendly players'
+-- nameplates, out in the world (ShamanPower_PartyRange.lua SP.PlateBuffs). Settings: opt.plateBuffs.
+do
+	local SP = ShamanPower
+	local pages = SP.options.args.fluffy.args
+	local function O()
+		SP:EnsureProfileTable("plateBuffs")
+		return SP.opt.plateBuffs
+	end
+	local function Off() return not (SP.opt.plateBuffs and SP.opt.plateBuffs.enabled == true) end
+	local function Changed(what) if SP.PlateBuffsChanged then SP:PlateBuffsChanged(what) end end
+	pages.platebuffs_section = {
+		order = 14.3, type = "group", name = "Nameplate Buffs",
+		args = {
+			platebuffs_desc = { order = 1, type = "description",
+				name = "Your totems' buffs as small icons on each friendly player's nameplate. A missing icon: they're out"
+					.. " of that totem's range. Out in the world only: WoW keeps friendly nameplates to itself in dungeons"
+					.. " and raids. WoW's friendly nameplates need to be on." },
+			platebuffs_module_missing = { order = 2, type = "description",
+				name = "|cffffa040This module is not loaded, so nothing on this page does anything right now. Enable the ShamanPower [Party Totem Range] addon in the AddOns list and /reload.|r",
+				hidden = function() return SP.PartyRangeLoaded and true or false end },
+			platebuffs_enabled = { order = 3, type = "toggle", width = "full",
+				name = "Show Your Totem Buffs On Friendly Nameplates",
+				desc = "Only buffs from your own totems.",
+				get = function() return not Off() end,
+				set = function(_, v) O().enabled = v and true or false; Changed("show") end },
+			platebuffs_position = { order = 4, type = "select", width = 1.2, name = "Position",
+				desc = "Where the icons sit on the nameplate.",
+				values = { above = "Above The Name", left = "Left Of The Bar", right = "Right Of The Bar" },
+				sorting = { "above", "left", "right" },
+				disabled = Off,
+				get = function() return O().position or "above" end,
+				set = function(_, v) O().position = v; Changed("position") end },
+			platebuffs_size = { order = 5, type = "range", width = 1.2, name = "Icon Size", min = 10, max = 40, step = 1,
+				disabled = Off,
+				get = function() return O().size or 18 end,
+				set = function(_, v) O().size = v; Changed("size") end },
+		},
+	}
+end
+
 -- Party Buff Tracker > Party Strip: one marker per party member for each totem buff
 -- picked in the Totems row (ShamanPower_Config TTIcons.lua draws it), on screen with or
 -- without that totem down (ShamanPower_PartyRange draws it). Settings in the profile:
@@ -12002,7 +12106,7 @@ do
 		local BUTTONS_SEARCH_RECALL = BUTTONS_SEARCH .. " Totemic Call, Totemic Recall: Bar (Cooldown Bar or Totem Bar), its"
 			.. " settings, the same as on the Cooldown Bar page."
 		bar.args.tb_buttons = { type = "description", width = "full", name = " ", desc = function()
-			return SP:RecallOnTotemBarPage() and BUTTONS_SEARCH_RECALL or BUTTONS_SEARCH
+			return (SP:RecallOnTotemBarPage() or SP:CallOnTotemBarPage()) and BUTTONS_SEARCH_RECALL or BUTTONS_SEARCH
 		end }
 		bar.args.tb_totems = { type = "description", width = "full", name = " ", desc = TOTEMS_SEARCH }
 		bar.args.tb_flyouts_note = { type = "description", width = "full",
@@ -12023,15 +12127,26 @@ do
 	bar.args.call_flyout = {
 		type = "toggle", width = "full",
 		name = "Call Flyout on Drop All",
-		desc = "Drop All opens a flyout of your other Calls, like the totem flyouts: on hover, or on right-click with Flyout"
-			.. " Requires Right-Click on (then a right-click on Drop All doesn't cast Totemic Recall). Pick a Call and Drop All"
-			.. " casts it from then on, and your four totems follow it: a totem you pick in an element's flyout becomes that"
-			.. " Call's totem. Call of the Elements stays as it is meanwhile. Works in fights too. Not with Blizzard-Style"
-			.. " Flyout Arrows. Change it out of combat.",
+		desc = function()
+			-- (3.0.9.24, Klown: "I can not toggle this on and idk why") why it can't change right now, when it can't
+			local why
+			if not (SP.HasTotemSets and SP:HasTotemSets()) then why = "You haven't learned a Call yet."
+			elseif SP:FlyoutBoxMode() then why = "Blizzard-Style Flyout Arrows is on."
+			elseif not SP.opt.showTotemFlyouts then why = "Show Totem Flyouts is off."
+			elseif SP.opt.dropAllUsesTotemSets == false then why = "Drop All Casts Call of the Elements is off."
+			elseif SP.CallBarsMain and SP:CallBarsMain() then why = "Show Extra Totem Bars is on, so each Call has its own Drop All."
+			end
+			return "Drop All opens a flyout of your other Calls, like the totem flyouts: on hover, or on right-click with Flyout"
+				.. " Requires Right-Click on (then a right-click on Drop All doesn't cast Totemic Recall). Pick a Call and Drop All"
+				.. " casts it from then on, and your four totems follow it: a totem you pick in an element's flyout becomes that"
+				.. " Call's totem. Call of the Elements stays as it is meanwhile. Works in fights too. Not with Blizzard-Style"
+				.. " Flyout Arrows. Change it out of combat." .. (why and ("\n\nCan't change right now: " .. why) or "")
+		end,
 		hidden = function() return not SPCompat.FOREVER end,
 		disabled = function()
 			return not (SP.HasTotemSets and SP:HasTotemSets()) or SP:FlyoutBoxMode() or not SP.opt.showTotemFlyouts
 				or SP.opt.dropAllUsesTotemSets == false
+				or (SP.CallBarsMain and SP:CallBarsMain() ~= nil)   -- (3.0.9.24: it does nothing while extra bars show)
 		end,
 		get = function() return SP.opt.dropAllCallFlyout == true end,
 		set = function(_, value)
@@ -12321,6 +12436,34 @@ do
 			-- (the owner's wording: "drop mouse overed totem", spelled right)
 			local k = GetBindingKey("SHAMANPOWER_FLYOUT_HOVER")
 			return "Drop Moused-Over Totem" .. (k and ("  |cffFFD100" .. k .. "|r") or "")
+		end }
+	-- (3.0.9.24, #24, the owner's ask 12-09, his name) the pop-out key (ShamanPower:PopOutKey), drawn as a key box as
+	-- Drop Moused-Over Totem is (ShamanPowerKeybindMode.lua); set, it takes over from middle-click
+	args.popout_hover_key = { order = 4.5, type = "description", width = "full", fontSize = "medium",
+		name = function()
+			local k = GetBindingKey("SHAMANPOWER_POPOUT_HOVER")
+			return "Rebind Middle-Click Pop-Out" .. (k and ("  |cffFFD100" .. k .. "|r") or "")
+		end }
+	-- (3.0.9.24, #42) each Totem Wheel's key (ShamanPowerWheel.lua), drawn as a key box (ShamanPowerKeybindMode.lua)
+	for w = 1, 4 do
+		args["wheel_key_" .. w] = { order = 4.6 + w / 100, type = "description", width = "full", fontSize = "medium",
+			name = function()
+				local k = GetBindingKey("SHAMANPOWER_WHEEL" .. w)
+				return "Totem Wheel " .. w .. (k and ("  |cffFFD100" .. k .. "|r") or "")
+			end }
+	end
+	-- (3.0.9.24, #51, Dumb on Discord: "get the flyout menu open and then press 1->4") ShamanPower.lua FLYOUT_NUM_BIND
+	args.flyout_number_keys = { order = 4.7, type = "toggle", width = "full", name = "Number Keys In Open Flyouts",
+		desc = function()
+			local d = "While a totem flyout is open, 1, 2, 3... drop its totems in order. The same keys in every flyout, in fights too."
+			if SP.FlyoutBoxMode and SP:FlyoutBoxMode() then d = d .. "\n\n|cffffa040Can't change right now: not with Blizzard-Style Flyout Arrows.|r" end
+			return d
+		end,
+		disabled = function() return SP.FlyoutBoxMode and SP:FlyoutBoxMode() or false end,
+		get = function() return SP.opt.flyoutNumberKeys == true end,
+		set = function(_, v)
+			if v then SP.opt.flyoutNumberKeys = true else SP.opt.flyoutNumberKeys = nil end
+			if not InCombatLockdown() then SP:UpdateFlyoutHoverKeys() end   -- (in a fight: SetupKeybindings as it ends)
 		end }
 end
 
@@ -13564,8 +13707,8 @@ do
 	-- every word its right-click menu draws, so a search for a setting that moved into a menu lands here
 	local CDBAR_ICONS_SEARCH = "Items: Lightning Shield, Water Shield, Totemic Call, Totemic Recall, Reincarnation, Ankh,"
 		.. " Nature's Swiftness, Mana Tide Totem, Bloodlust, Heroism, Weapon Imbue, Shamanistic Rage, Elemental Mastery,"
-		.. " Lightning Mastery, Rage of the Farseer, Totemic Projection, Riptide. Click an item to show or hide it on the bar, right-click it for its"
-		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, Only When Almost Ready,"
+		.. " Lightning Mastery, Rage of the Farseer, Totemic Projection, Riptide, Grounding Totem. Click an item to show or hide it on the bar, right-click it for its"
+		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, Only When Missing, Only When Almost Ready,"
 		.. " Then Hide Again, Until Used; Running Out At, Almost Ready At (seconds). Where: Cooldown Bar or Totem Bar."
 		.. " Look: Button Style (Same As The Totem Bar), Sweep (Radial, Vertical - Grays Out, Vertical - Fills Back In or"
 		.. " None), Sweep Direction, Progress Bar, Progress Bar Color (Spell Color), Time Left On The Icon, Ankh Count."
@@ -13574,12 +13717,16 @@ do
 		.. " Missing, Running Out, Time Turns Red While Running Out, Test This Item's Effects. Clicks: Right-Click Casts"
 		.. " Your Other Shield. Flyout: Cooldown Flyout Direction, Icon Size, Opacity. Keybind: Set Keys In Keybind Mode."
 		.. " Copy Settings, Paste Settings, Copy Settings To, Copy To All Items, Hide This Item, Reset This Item."
-	local CDBAR_ICONS_SEARCH_NO_RECALL = (CDBAR_ICONS_SEARCH:gsub("Totemic Call, Totemic Recall, ", ""))
 	local args = {
 		cdbarIcons = { type = "description", width = "full", name = " ", desc = function()
-			-- (Totemic Recall on the totem bar: its icon is on Totem Bar > Bar, and the search finds it there)
-			if ShamanPower:RecallOnTotemBarPage() then return CDBAR_ICONS_SEARCH_NO_RECALL end
-			return CDBAR_ICONS_SEARCH
+			-- (Totemic Recall, or WoW: Forever's Totemic Call, on the totem bar: its icon is on Totem Bar > Bar, and the
+			-- search finds it there. Anniversary's Totemic Recall item is named Totemic Call: both names go.)
+			local text = CDBAR_ICONS_SEARCH
+			if ShamanPower:RecallOnTotemBarPage() then
+				text = text:gsub(SPCompat.FOREVER and "Totemic Recall, " or "Totemic Call, Totemic Recall, ", "")
+			end
+			if ShamanPower:CallOnTotemBarPage() then text = text:gsub("Totemic Call, ", "") end
+			return text
 		end },
 		cdbar_fx_note = { type = "description", width = "full",
 			name = "Which effect each item plays, and when: right-click the item, then Effects." },

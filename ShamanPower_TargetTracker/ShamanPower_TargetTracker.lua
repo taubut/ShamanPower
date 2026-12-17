@@ -115,8 +115,11 @@ local OPT = {
 		sweepDirection = "top", missLook = "edge", border = "thin", showOn = "screen" },
 	ss = { show = "always", size = 36, timeLeft = true, sweep = "radial", charges = true, missing = false, everyPlate = false,
 		sweepDirection = "top", missLook = "edge", border = "thin", showOn = "screen" },
+	-- (3.0.9.24, Jodahllia2 on CurseForge) sound: Play Sound when there's something to purge, off to start;
+	-- soundName / soundVolume: as a Ready Reminder's Sound and Volume
 	purge = { show = "always", size = 64, glow = true, buffPicture = true, skipLong = true, longerThan = 2,
-		watchBosses = true, showOn = "screen", everyPlate = false, border = "thin" },
+		watchBosses = true, showOn = "screen", everyPlate = false, border = "thin",
+		sound = false, soundName = "Raid Warning", soundVolume = 100 },
 	-- Next Shock (D49): one icon that shows which shock to press. Not one of the spells (never in SPELLS:
 	-- the Spells row, rules, Every Nameplate and copy / paste know nothing of it); its settings are saved
 	-- like a spell's own (spells.ns). on: Show Next Shock, off to start; whenOn: the shock it shows while
@@ -172,6 +175,16 @@ local function Normalize(key, opt, v)
 	if type(d) == "boolean" then
 		if type(v) ~= "boolean" then return nil end
 		return v
+	end
+	-- (3.0.9.24) Purge's sound: any sound name; a volume 0 to 100
+	if opt == "soundName" then
+		if type(v) ~= "string" or v == "" or #v > 200 then return nil end
+		return v
+	end
+	if opt == "soundVolume" then
+		v = tonumber(v)
+		if not v or v ~= v then return nil end
+		return min(100, max(0, floor(v + 0.5)))
 	end
 	local c = CHOICE[opt]
 	if c and c[v] then return v end
@@ -1917,7 +1930,49 @@ local function DebuffInit(key, box, partsOut, look)
 	end
 end
 
-local function PurgeInit(box, partsOut, slot, blend, look)
+-- (3.0.9.24, Jodahllia2 on CurseForge: "an audio alert when there is something to purge") Purge's Play Sound,
+-- off to start: the sound and volume a Ready Reminder plays, at most once in 2 seconds
+E.SOUND_GAP = 2
+function E.PurgeSound()
+	if not (Get("purge", "sound") and PurgeWanted()) then return end
+	local now = GetTime()
+	if E.purgeSoundAt and now - E.purgeSoundAt < E.SOUND_GAP then return end
+	E.purgeSoundAt = now
+	if SP.PlaySoundWithVolume and SP.GetSoundFile then
+		SP:PlaySoundWithVolume(SP:GetSoundFile(Get("purge", "soundName") or "Raid Warning"), Get("purge", "soundVolume") or 100, true)
+	end
+end
+-- WoW: Forever: the game fills the slot and nothing can be read, so the game says when. Each time it puts a buff
+-- in the purge button it plays the button's "aura assigned" animations (Blizzard_CustomAuraButton.lua,
+-- ApplyAuraAssignmentAnimations): one of ours, blank (a clear 1 px texture), plays the sound from its OnPlay.
+-- A moment later, so the target's gate has caught up: silent while the slot's container is off screen (a
+-- friendly target's buffs fill the slot too, under the hidden gate).
+function E.PurgeSoundHook(button)
+	if not (button and button.AddAuraAssignedAnimation) then return end
+	local t = button:CreateTexture(nil, "BACKGROUND")
+	t:SetSize(1, 1)
+	t:SetPoint("CENTER")
+	t:SetColorTexture(0, 0, 0, 0)
+	local ag = t:CreateAnimationGroup()
+	local a = ag:CreateAnimation("Alpha")
+	a:SetFromAlpha(0)
+	a:SetToAlpha(0)
+	a:SetDuration(0.05)
+	ag:SetScript("OnPlay", function()
+		if not Get("purge", "sound") then return end
+		C_Timer.After(0.1, function()
+			local c = button:GetParent()
+			local vis = c and c:IsVisible()
+			if not secret(vis) and not vis then return end
+			E.PurgeSound()
+		end)
+	end)
+	pcall(button.AddAuraAssignedAnimation, button, ag)
+end
+SP.TT_Purge = { Sound = E.PurgeSound, Hook = E.PurgeSoundHook }   -- (read by tools/ci/tests/tt_purge_sound.lua)
+
+-- sound: the button gets Play Sound's hook (your target's and the bosses' Purge; not every nameplate's)
+local function PurgeInit(box, partsOut, slot, blend, look, sound)
 	return function(button)
 		button:ClearAllPoints()
 		button:SetAllPoints(box)
@@ -1927,6 +1982,7 @@ local function PurgeInit(box, partsOut, slot, blend, look)
 		SP:SPFontGameOwned(p.word)   -- (on the game's button: a font change waits out fights and hidden auras)
 		pcall(button.SetIcon, button, p.pic)   -- the game paints the buff's picture
 		partsOut[slot] = p
+		if sound then E.PurgeSoundHook(button) end
 	end
 end
 
@@ -1972,7 +2028,7 @@ local function BuildTarget()
 		ok = E.slotOk[key] and ok
 		E.slotOn[key] = true
 	end
-	E.slotOk.purge = AddSlot(c, "purge", "HELPFUL", PurgeCandidate(), PurgeInit(H.purge, E.parts, "purge"))
+	E.slotOk.purge = AddSlot(c, "purge", "HELPFUL", PurgeCandidate(), PurgeInit(H.purge, E.parts, "purge", nil, nil, true))
 	ok = E.slotOk.purge and ok
 	E.slotOn.purge = true
 	-- a container that could not be bound to your target never shows a Missing Warning
@@ -2008,7 +2064,7 @@ local function BuildBosses()
 		local c = NewContainer(E.bossLayer)
 		if c then
 			local parts = {}
-			if AddSlot(c, "purge", "HELPFUL", PurgeCandidate(), PurgeInit(H.bossSpot, parts, "purge", "BLEND")) then
+			if AddSlot(c, "purge", "HELPFUL", PurgeCandidate(), PurgeInit(H.bossSpot, parts, "purge", "BLEND", nil, true)) then
 				pcall(c.SetUnit, c, "boss" .. i)
 				pcall(c.SetEnabled, c, false)
 				c:Hide()   -- shown (and listening) while boss<i> is there in a boss fight
@@ -2328,19 +2384,27 @@ local function RefreshIcons()
 	end
 	local pp = E.purgeIcon
 	if pp then
-		local pic, spot
-		if tgt.magicN > 0 and attack and readable and placed.purge then pic, spot = select(2, next(tgt.magic)), H.purge end
+		local pic, spot, set
+		if tgt.magicN > 0 and attack and readable and placed.purge then pic, spot, set = select(2, next(tgt.magic)), H.purge, tgt.magic end
 		if not pic and readable and Get("purge", "watchBosses") and encounter.id ~= nil then
 			for i = 1, 5 do
 				local b = bossT[i]
 				if b.magicN > 0 then
-					pic = select(2, next(b.magic))
+					pic, set = select(2, next(b.magic)), b.magic
 					if placed.purge then spot = H.purge else spot = H.bossSpot end
 					break
 				end
 			end
 		end
 		if pic and not PurgeWanted() then pic = nil end
+		-- (3.0.9.24) Play Sound: a buff you can remove that wasn't there a moment ago (the one it played for is
+		-- gone: removed, or another target)
+		if not pic then
+			pp.soundFor = nil
+		elseif not (pp.soundFor and set[pp.soundFor]) then
+			pp.soundFor = next(set)
+			E.PurgeSound()
+		end
 		if pic then
 			if pic ~= true then pp.pic:SetTexture(pic) end
 			if pp.at ~= spot then

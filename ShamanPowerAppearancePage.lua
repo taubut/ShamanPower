@@ -372,7 +372,9 @@ do
 		a.lt_desc = desc("Tints the totem and cooldown buttons when you do not have enough mana to use them.")
 		if a.manaTint then a.manaTint.name = "Tint Buttons When Mana Is Too Low"; a.manaTint.width = "full" end
 		if a.manaTintColor then a.manaTintColor.name = "Low-Mana Tint Color"; a.manaTintColor.width = "full" end
-		SP.OrderSettingsBands(bt, { { keys = { "lt_desc", "manaTint", "manaTintColor" } } })
+		-- (3.0.9.24, Trevan) the Out of Range tint (ShamanPowerManaTint.lua): its own band under it
+		SP.OrderSettingsBands(bt, { { keys = { "lt_desc", "manaTint", "manaTintColor" } },
+			{ header = "range_tint_header", name = "Out of Range Tint", keys = { "rangeTint" } } })
 	end
 
 	local b = F.borders_appearance

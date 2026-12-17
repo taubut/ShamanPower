@@ -120,7 +120,9 @@ local DEFAULTS = {
 	-- flashPos = { anchor, x, y }: its spot (nil = the default, a little above the middle)
 	flashPositions = {},   -- [key] = { point, x, y }: a spell's own flash spot (none: the shared one)
 	layout = "row",        -- row | column: arrangement used by Reset Positions
-	arrange = "free",      -- free: a spot per icon | grid: one block, filled in the order the icons appear
+	-- free: a spot per icon | grid: one block, filled in the order the icons appear | rows: the player's own rows
+	-- (3.0.9.24, the owner: new players start in Rows; a player who had Ready Reminders before has "free" saved)
+	arrange = "rows",
 	gridColumns = 6,       -- grid: icons per row
 	gridGrow = "down",     -- grid: new rows go down | up
 	gridAlign = "center",  -- grid: a row that is not full sits left | center | right
@@ -205,7 +207,15 @@ SP.ReadyReminderSpells = {
 	-- Weapon Imbue shows while an imbue is missing, with the icon of the shield last on (SP.ReadyShield, below).
 	-- Append new spells here so existing default spots stay put.
 	{ key = "shield", name = "Shield", optName = "Shield (shows while it is missing)", ids = { 324 }, def = false, shield = true },
-	{ key = "recall", name = "Totemic Recall", ids = { 36936 }, def = false, foreverOnly = true },
+	-- (3.0.9.24, Darth Whispers on Discord: "add elemental devastation like we have improved stormstrike") Elemental
+	-- Devastation, WoW: Forever: shows while its buff is on you, as Clearcasting does (ShamanPower_ReadyProcs.lua). The
+	-- buff 30165 (10 s, melee crit after a spell crit) comes from the Elemental talent 30160 (the game's live data).
+	-- Last in the list, so no default spot before it moves
+	{ key = "elementaldevastation", name = "Elemental Devastation", optName = "Elemental Devastation (shows while it is on you)",
+		ids = { 30160 }, def = false, foreverOnly = true,
+		proc = { buff = 30165, talent = 30160, map = { [30165] = true }, icon = 135791 } },   -- (135791: both spells' icon)
+	-- (3.0.9.24, Miska's PR) besideShield: its default spot is one step past Shield's, so no other icon moves
+	{ key = "recall", name = "Totemic Recall", ids = { 36936 }, def = false, foreverOnly = true, besideShield = true },
 }
 
 local frames = {}
@@ -264,7 +274,9 @@ do
 			-- Elemental Mastery is back since the 10-15 patch (build 70425), the 31-point Elemental
 			-- talent, renamed Lightning Mastery by the November 2 notes: 15 s of faster Lightning Bolt
 			-- and no Chain Lightning cooldown, 3-minute cooldown. The buff is the spell's own aura, 16166.
-			elemastery = { ids = { 16166 }, name = "Lightning Mastery" },               -- 15 s
+			-- (3.0.9.24, a CurseForge ask: "show the 15s buff duration while Elemental Mastery is active") its Buff
+			-- Display can be Wings too, like Improved Stormstrike's
+			elemastery = { ids = { 16166 }, name = "Lightning Mastery", wings = true },   -- 15 s
 			-- (no Shamanistic Rage in this game's data)
 		}
 	else
@@ -374,7 +386,13 @@ local ICON_KEYS = { "totemMoveText", "totemMoveBorder", "suggestTotemicCall", "s
 	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: Only At 5 Maelstrom Stacks (ShamanPower_ReadyStacks.lua Bolt)
 	"mwFive",
 	-- (3.0.9.22) Lightning Bolt: Only Show At 5 Maelstrom Stacks (the same Bolt)
-	"mwHide" }
+	"mwHide",
+	-- (3.0.9.24) Fire Nova: Dim While No Fire Totem Is Down (R.FireNova)
+	"noFireDim",
+	-- (3.0.9.24) Glow For (Seconds) (playEffects)
+	"glowFor",
+	-- (3.0.9.24) Show Keybind (R.Keys), its Keybind Size (nil: a quarter of the icon) and Keybind Color (nil: light gray)
+	"showKeybind", "keySize", "keyColor" }
 local ICON_KEY = {}
 for _, k in ipairs(ICON_KEYS) do ICON_KEY[k] = true end
 local resolved = {}   -- [catalog key] = { gen = n, <setting> = value }: one table per icon, made once
@@ -491,6 +509,7 @@ function SP:ReadyPlayerRace()
 end
 local function usable(entry)
 	if entry.foreverOnly and not (SPCompat and SPCompat.FOREVER) then return false end   -- (3.0.9.14: Clearcasting)
+	if entry.item or entry.byName then return true end   -- (3.0.9.24) a Custom Reminder's item, a buff added by name: no spell ID to ask about (SP.ReadyCustom, below)
 	if entry.weaponSet then return true end   -- (A28) no spell: what you hold
 	if entry.races and not entry.races[SP:ReadyPlayerRace() or 0] then return false end   -- (a racial: another race's)
 	local id = clientSpellID(entry)
@@ -505,11 +524,15 @@ SP.ReadyReminderUsable = usable
 local knownCache = {}
 local function playerKnows(entry)
 	if entry.weaponSet then return true end   -- (A28)
+	if entry.item then return SP.ReadyCustom.HasItem(entry) end   -- (3.0.9.24) a Custom Reminder's item: while it's on you or in your bags (never kept)
+	if entry.byName then return true end   -- (3.0.9.24) a buff added by name: whenever it's on you
 	local c = knownCache[entry.key]
 	if c ~= nil then return c end
 	local id = clientSpellID(entry)
 	local known = false
-	if id and entry.proc then
+	if id and entry.custom then
+		known = SP.ReadyCustom.Knows(entry)   -- (3.0.9.24) a Custom Reminder: a buff always; a spell, any rank of it
+	elseif id and entry.proc then
 		known = Buff.KnowsTalent(entry.proc) and true or false   -- (3.0.9.14, Clearcasting: its talent, Elemental Focus)
 	elseif id and entry.stacks then
 		known = Buff.KnowsTalent(entry.stacks) and true or false   -- (Maelstrom Weapon: a talent)
@@ -711,6 +734,15 @@ function SP.ReadyShield.icon()
 	local first = SP.ReadyShield.sets()[w].ids[1]
 	return first and GetSpellTextureC(first) or 136024
 end
+-- (3.0.9.24) the spell of the shield the icon shows (Show Keybind looks its key up by it)
+function SP.ReadyShield.spell()
+	local w = SV().lastShield
+	if w ~= 1 and w ~= 2 then w = (SP.ReadyShield.knows(2) and not SP.ReadyShield.knows(1)) and 2 or 1 end
+	for _, id in ipairs(SP.ReadyShield.sets()[w].ids) do
+		if SPCompat.KnowsSpellID(id) then return id end
+	end
+	return SP.ReadyShield.sets()[w].ids[1]
+end
 -- ShamanPower_ShieldCharges' Cooldown Manager hook (WoW: Forever): a shield went (up false) or came (up true), in a fight too
 function SP:ReadyShieldHook(w, up)
 	local S = SP.ReadyShield
@@ -748,6 +780,7 @@ local isShock = { earthshock = true, flameshock = true, frostshock = true }
 local function cooldownOf(entry, ownOnly)
 	if entry.stacks then return nil, nil end   -- (Maelstrom Weapon: stacks, no cooldown)
 	if entry.proc then return nil, nil end     -- (3.0.9.14, Clearcasting: a buff, no cooldown)
+	if entry.item then return SP.ReadyCustom.ItemCooldown(entry) end   -- (3.0.9.24) a Custom Reminder's item
 	if entry.imbue then return imbueCooldown() end
 	if entry.shield then return SP.ReadyShield.cooldown() end   -- (3.0.9.17)
 	if entry.weaponSet then return 0, 0 end   -- (A28) always ready: always on screen
@@ -813,7 +846,11 @@ local function rowsOn() return SV().arrange == "rows" end
 local function freeOn() local a = SV().arrange; return a == nil or a == "free" end
 local function rowsList()
 	local sv = SV()
-	if type(sv.rows) ~= "table" then sv.rows = {} end
+	if type(sv.rows) ~= "table" then
+		-- (3.0.9.24) a new player starts in Rows with no rows yet: one row of the spells that are on, as the
+		-- first switch to Rows builds it (a spell not learned yet takes its place once learned)
+		if sv.arrange == "rows" then R.buildRows("free") else sv.rows = {} end
+	end
 	return sv.rows
 end
 local function rowOf(key)
@@ -828,7 +865,12 @@ function R.ownOff(entry)
 	local o = rowsOn() and SV().ownOff
 	return type(o) == "table" and o[entry.key] == true or false
 end
-local function placed(entry) return not rowsOn() or rowOf(entry.key) ~= nil or (R.own(entry) and not R.ownOff(entry)) end
+local function placed(entry)
+	if not rowsOn() then return true end
+	-- (3.0.9.24) Wings / Fill: its own spot alone decides (a row it was on before it went wide doesn't keep it up)
+	if R.own(entry) then return not R.ownOff(entry) end
+	return rowOf(entry.key) ~= nil
+end
 
 local function defaultPos(entry)
 	local sv = SV()
@@ -848,6 +890,22 @@ local function defaultPos(entry)
 		end
 		return { point = p.point or "CENTER", x = x, y = y }
 	end
+	if entry.custom then
+		-- (3.0.9.24) a Custom Reminder: a short row of its own under the racials' (centered), so every spell's
+		-- spot is as it was
+		local width, before = -gap, 0
+		for _, e in ipairs(SP.ReadyReminderSpells) do
+			if e.custom then
+				local cell = (IconOpt(e, "iconSize") or 48) + gap
+				width = width + cell
+				if rankOf(e) < rankOf(entry) then before = before + cell end
+			end
+		end
+		local size = IconOpt(entry, "iconSize") or 48
+		local off, step = before + size / 2 - width / 2, size + gap
+		if sv.layout == "column" then return { point = "CENTER", x = 260 + 2 * step, y = -off } end
+		return { point = "CENTER", x = off, y = -140 - 2 * step }
+	end
 	if entry.races then
 		-- (3.0.9.9) a racial: a short row of its own under the spells' (only your race's racials,
 		-- centered), so every spell's spot is as it was
@@ -864,21 +922,22 @@ local function defaultPos(entry)
 		if sv.layout == "column" then return { point = "CENTER", x = 260 + step, y = -off } end
 		return { point = "CENTER", x = off, y = -140 - step }
 	end
-	if entry.proc or entry.shield then
+	if entry.proc or entry.shield or entry.besideShield then
 		-- (3.0.9.14) Clearcasting: just past the end of the spells' row, so every spell's spot is as it was;
-		-- (3.0.9.17) Shield: just before its start
+		-- (3.0.9.17) Shield: just before its start; (3.0.9.24, Miska's PR) Totemic Recall: one step past Shield
 		local width = -gap
 		for _, e in ipairs(SP.ReadyReminderSpells) do
-			if not (e.combo or e.races or e.proc or e.shield) then width = width + (IconOpt(e, "iconSize") or 48) + gap end
+			if not (e.combo or e.races or e.proc or e.shield or e.besideShield or e.custom) then width = width + (IconOpt(e, "iconSize") or 48) + gap end
 		end
 		local past = width / 2 + gap + (IconOpt(entry, "iconSize") or 48) / 2
-		if entry.shield then past = -past end
+		if entry.besideShield then past = past + (IconOpt(catalogByKey.shield, "iconSize") or 48) + gap end
+		if entry.shield or entry.besideShield then past = -past end
 		if sv.layout == "column" then return { point = "CENTER", x = 260, y = -past } end
 		return { point = "CENTER", x = past, y = -140 }
 	end
 	local total, before = -gap, 0
 	for _, e in ipairs(SP.ReadyReminderSpells) do
-		if not (e.combo or e.races or e.proc or e.shield) then
+		if not (e.combo or e.races or e.proc or e.shield or e.besideShield or e.custom) then
 			local cell = (IconOpt(e, "iconSize") or 48) + gap
 			total = total + cell
 			if rankOf(e) < rankOf(entry) then before = before + cell end
@@ -1291,6 +1350,13 @@ function SP:ReadyRowPlace(key, i, at)
 	if f then f.gridAnchored = nil end
 	R.changed()
 end
+-- (3.0.9.24, the owner: "add it to a row automatically and let them drag it") Rows: a reminder turned on that is on
+-- no row goes on the end of the last row, so it shows; drag it to another row from there (Wings / Fill keep their spot)
+function R.rowOnTurnOn(key)
+	local entry = catalogByKey[key]
+	if entry and rowsOn() and not R.own(entry) and not rowOf(key) then SP:ReadyRowPlace(key, nil, nil) end
+end
+SP.ReadyRowOnTurnOn = R.rowOnTurnOn   -- (the setup tour turns reminders on too)
 function SP:ReadyRowSet(i, field, value)
 	local r = rowsList()[i]
 	if not r then return end
@@ -1330,6 +1396,7 @@ function SP:ReadyOrderMove(key, beforeKey)
 end
 -- the catalog in the page's order
 function SP:ReadyOrderedSpells(out)
+	if SP.ReadyCustom then SP.ReadyCustom.Sync() end   -- (3.0.9.24) a profile, an import: its Custom Reminders
 	wipe(out)
 	for _, entry in ipairs(SP.ReadyReminderSpells) do out[#out + 1] = entry end
 	table.sort(out, rankBefore)
@@ -1497,6 +1564,8 @@ function SP:CreateReadyReminderFrame(entry)
 		GameTooltip:Show()
 	end)
 	f:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- (3.0.9.24) Glow For (Seconds): an icon that hides (Only When Ready, while it cools down) glows again when it comes back
+	f:HookScript("OnHide", function(self) self.glowSpent, self.glowAt, self.glowReadyState = nil, nil, nil end)
 	f:Hide()
 	frames[entry.key] = f
 	if R.applyThrough then R.applyThrough() end   -- (3.0.9.9) Click Through
@@ -1567,7 +1636,7 @@ local function rangeLookOf(f)
 	return "red"
 end
 local function lookOn(f, tex)
-	local look = f.oorLook
+	local look = f.oorLook or f.noFireLook   -- (3.0.9.24: Fire Nova with no fire totem down, R.FireNova)
 	tex:SetDesaturated((f.desatCool or look == "gray") and true or false)
 	if look == "red" then tex:SetVertexColor(color(IconOpt(f.entry, "rangeColor"), 0.64, 0.15, 0.15))
 	elseif look == "gray" then tex:SetVertexColor(RANGE_GRAY, RANGE_GRAY, RANGE_GRAY)
@@ -1575,9 +1644,10 @@ local function lookOn(f, tex)
 	else tex:SetVertexColor(1, 1, 1) end
 end
 local function paintIcon(f)
-	local d = (f.desatCool or f.oorLook == "gray") and true or false
-	if f.lkD == d and f.lkL == f.oorLook and f.lkG == optGen then return end
-	f.lkD, f.lkL, f.lkG = d, f.oorLook, optGen
+	local look = f.oorLook or f.noFireLook
+	local d = (f.desatCool or look == "gray") and true or false
+	if f.lkD == d and f.lkL == look and f.lkG == optGen then return end
+	f.lkD, f.lkL, f.lkG = d, look, optGen
 	lookOn(f, f.icon)
 	if f.icon2 then lookOn(f, f.icon2) end
 	if f.slices then
@@ -1602,6 +1672,7 @@ local function cycleNext(f)
 	if not f.cycling or n < 2 then return end
 	f.cycIdx = (f.cycIdx or 1) % n + 1
 	setIconTex(f, f.cycTex[f.cycIdx])
+	if R.Keys then R.Keys.paint(f) end   -- (3.0.9.24, Show Keybind: the key of the shock now shown)
 	f.icon2:SetTexture(f.cycTex[f.cycIdx % n + 1])
 	f.cycAG:Play()
 end
@@ -1672,6 +1743,7 @@ local function shockIcon(f, ready)
 	idx = idx or 1
 	f.cycIdx = idx
 	setIconTex(f, f.cycTex[idx])
+	if R.Keys then R.Keys.paint(f) end   -- (3.0.9.24, Show Keybind: the key of the shock now shown)
 end
 local function showCastShock(f) shockIcon(f, false) end
 
@@ -1803,6 +1875,7 @@ function SP:UpdateReadyReminderAppearance(key)
 	local namesOn = IconOpt(e, "showNames") == true
 	if e.weaponSet then namesOn = IconOpt(e, "wsWord") ~= false; R.WeaponSet.label(f) end   -- (A28) the word under the icon
 	f.label:SetShown(namesOn)
+	if R.Keys then R.Keys.paint(f) end   -- (3.0.9.24) Show Keybind
 	-- bar placement
 	local barStyle = IconOpt(e, "barStyle")
 	local bh = IconOpt(e, "barHeight") or 4
@@ -1824,6 +1897,8 @@ function SP:UpdateReadyReminderAppearance(key)
 		f.icon:SetTexture(SP.ReadyShield.icon())   -- (3.0.9.17)
 	elseif f.entry.weaponSet then
 		f.icon:SetTexture(R.WeaponSet.icon())   -- (A28)
+	elseif f.entry.item then
+		f.icon:SetTexture(f.entry.item.icon or 134400)   -- (3.0.9.24) a Custom Reminder's item
 	else
 		local id = clientSpellID(f.entry)
 		local tex = id and GetSpellTextureC(id)
@@ -2042,6 +2117,22 @@ local function playEffects(f)
 	local fx = IconOpt(f.entry, "readyEffect") or "glow"
 	-- Glow Only In Combat: out of a fight the icon shows with no glow (the pulse is its own)
 	local glowWanted = (fx == "glow" or fx == "both") and not (IconOpt(f.entry, "glowCombatOnly") and not InCombatLockdown())
+	-- (3.0.9.24, Sunnier) Glow For (Seconds): the glow plays that long, then stops until the icon's moment comes
+	-- again (setReady clears glowSpent on the next change); 0 or unset: the whole time, as always
+	local glowFor = tonumber(IconOpt(f.entry, "glowFor")) or 0
+	if glowWanted and glowFor > 0 then
+		if f.glowSpent then
+			glowWanted = false
+		elseif not f.glowShown then
+			local stamp = GetTime()
+			f.glowAt = stamp
+			C_Timer.After(glowFor, function()
+				if f.glowAt ~= stamp then return end
+				f.glowSpent = true
+				if f.glowShown then glowOff(f); f.glowShown = nil end
+			end)
+		end
+	end
 	if glowWanted then
 		if not f.glowShown then glowOn(f); f.glowShown = true end
 	elseif f.glowShown then glowOff(f); f.glowShown = nil end
@@ -2204,6 +2295,144 @@ function R.Oom.apply(f)
 end
 function R.Oom.onEvent()
 	for _, f in pairs(frames) do if f.oomSet or f.oomFx then R.Oom.apply(f) end end
+end
+
+-- (3.0.9.24, Soggy on Discord: "dimmed or not ready if you don't have a fire totem down"; the owner: "allow as option
+-- dont force") Fire Nova's Dim While No Fire Totem Is Down (its menu, When Ready; off to start): the icon takes the
+-- Dim look while no fire totem of yours is down, in fights too (the totem bar's own read). A hidden answer leaves it
+-- as it is. Out of Range's look wins while it applies.
+R.FireNova = {}
+function R.FireNova.sync()
+	local f = frames.firenova
+	if not f then return end
+	local look
+	if IconOpt(f.entry, "noFireDim") == true and f:IsShown() and not SP.readyPositioning and not SP.readyDemoActive then
+		local have = SP.GetElementTotemInfo and SP:GetElementTotemInfo(2)
+		if issecretvalue and issecretvalue(have) then return end
+		if not have then look = "dim" end
+	end
+	if f.noFireLook ~= look then f.noFireLook = look; paintIcon(f) end
+end
+if hooksecurefunc and SP.PLAYER_TOTEM_UPDATE then hooksecurefunc(SP, "PLAYER_TOTEM_UPDATE", function() R.FireNova.sync() end) end
+
+-- (3.0.9.24, Darpriper on Discord: "Sometimes I still forget my keybinds") Show Keybind (each icon's own, off to
+-- start): the key its spell has on your action bars, in the icon's top-right corner, read as the totem bar reads its
+-- keys (the core's key scan, ShamanPower.lua ScanActionBarKeybinds; its exact pass, which passes over ShamanPower's
+-- SP_ macros). Text only, so in fights too. Its events run only while an icon shows its key (Reactive Totems' way).
+R.Keys = {}
+function R.Keys.anyOn()
+	for _, e in ipairs(SP.ReadyReminderSpells) do
+		if IconOpt(e, "showKeybind") == true then return true end
+	end
+	return false
+end
+SP.ReadyAnyKeybind = function() return R.Keys.anyOn() end   -- (the core's scan runs its exact pass for it)
+-- (3.0.9.24, the owner: "SHOW KEYBINDS ON ALL READY REMINDERS THAT HAVE A KEYBIND ASSOCIATED WITH THEM") every icon
+-- you press something for: a spell, Combined Shocks (the shock it shows now, following it as it cycles), Shield (the
+-- shield it shows), Weapon Imbue (the imbue it shows), a Custom Reminder's item. Not what nobody presses: a buff on
+-- you (Clearcasting, Elemental Devastation, a buff added by name), Maelstrom Weapon's stacks, the Weapon Set you hold.
+function R.Keys.has(e)
+	return not (e.weaponSet or e.proc or e.stacks or e.byName)
+end
+SP.ReadyHasKeybind = function(e) return R.Keys.has(e) end   -- (its menu offers the row by it)
+-- the name the key is looked up by (the core's scan keys spells and items by name)
+function R.Keys.name(e, f)
+	if not R.Keys.has(e) then return nil end
+	if e.item then
+		local getItem = GetItemInfo or (C_Item and C_Item.GetItemInfo)
+		return (getItem and e.item.id and getItem(e.item.id)) or e.name
+	end
+	local id
+	if e.combo then
+		local k = f and f.cycKeys and f.cycKeys[f.cycIdx or 1]
+		local s = k and catalogByKey[k]
+		if not s then   -- (Split, or nothing cycled yet: the first shock you know)
+			for _, key in ipairs(SHOCK_FAMILY) do
+				local c = catalogByKey[key]
+				if c and usable(c) and playerKnows(c) then s = c break end
+			end
+		end
+		id = s and clientSpellID(s)
+	elseif e.shield then
+		id = SP.ReadyShield.spell()
+	elseif e.imbue then
+		local idx = SV().lastImbue or (SP.DefaultImbueIndex and SP:DefaultImbueIndex()) or 1
+		id = SP.WeaponImbueSpells and SP.WeaponImbueSpells[idx]
+	else
+		id = clientSpellID(e)
+	end
+	return id and SPCompat.SpellName(id) or nil
+end
+SP.ReadyReminderKeyName = function(e, f) return R.Keys.name(e, f) end   -- (the test round reaches it here)
+function R.Keys.word(e, f)
+	local name = R.Keys.name(e, f)
+	if not name then return nil end
+	local exact = SP.actionBarExactKeybinds
+	local key = (exact and exact[name]) or (SP.actionBarKeybinds and SP.actionBarKeybinds[name])
+	return key and SP.ShortKeybindText and SP.ShortKeybindText(key) or nil
+end
+-- the key's size: its own Keybind Size, else a quarter of the icon (9 at the least), as it always was
+function R.Keys.autoSize(e)
+	return math.max(9, math.floor((IconOpt(e, "iconSize") or 48) * 0.24 + 0.5))
+end
+function R.Keys.size(e)
+	local n = tonumber(IconOpt(e, "keySize"))
+	if n and n > 0 then return n end
+	return R.Keys.autoSize(e)
+end
+SP.ReadyKeybindAutoSize = function(e) return R.Keys.autoSize(e) end   -- (its menu's slider starts there)
+function R.Keys.paint(f)
+	local on = IconOpt(f.entry, "showKeybind") == true
+	-- turned on (its menu, Copy, a profile): the core's exact pass and the bar events, once
+	if on and not (SP.actionBarExactKeybinds and R.Keys.frame and R.Keys.frame.spOn) and not R.Keys.queued and C_Timer then
+		R.Keys.queued = true
+		C_Timer.After(0, function()
+			R.Keys.queued = nil
+			if SP.UpdateButtonKeybindText then SP:UpdateButtonKeybindText() end
+		end)
+	end
+	local word = on and R.Keys.word(f.entry, f) or nil
+	if not word then
+		if f.keyText then f.keyText:Hide() end
+		return
+	end
+	local t = f.keyText
+	if not t then
+		t = (f.countHost or f):CreateFontString(nil, "OVERLAY")
+		t:SetPoint("TOPRIGHT", f, "TOPRIGHT", -2, -2)
+		f.keyText = t
+	end
+	-- (3.0.9.24, the owner 12-17: "its very small") its own Keybind Size and Keybind Color (its menu); unset: as before
+	SP:SetSPFont(t, "labels", R.Keys.size(f.entry), "OUTLINE", "Fonts\\ARIALN.TTF")
+	local r, g, b = color(IconOpt(f.entry, "keyColor"), 0.9, 0.9, 0.9)
+	t:SetTextColor(r, g, b, 1)
+	t:SetText(word)
+	t:Show()
+end
+function R.Keys.events(on)
+	local ev = R.Keys.frame
+	if not ev then
+		if not on then return end
+		ev = CreateFrame("Frame")
+		ev:SetScript("OnEvent", function()
+			if SP.IsOff and SP:IsOff() then return end
+			if SP.QueueKeybindTextRefresh then SP:QueueKeybindTextRefresh() end
+		end)
+		R.Keys.frame = ev
+	end
+	if (ev.spOn or false) == on then return end
+	ev.spOn = on
+	for _, event in ipairs({ "ACTIONBAR_SLOT_CHANGED", "ACTIONBAR_PAGE_CHANGED", "SPELLS_CHANGED" }) do
+		if on then ev:RegisterEvent(event) else ev:UnregisterEvent(event) end
+	end
+end
+function R.Keys.refresh()
+	R.Keys.events(R.Keys.anyOn())
+	for _, f in pairs(frames) do R.Keys.paint(f) end
+end
+-- every key scan the core runs (logins, bindings, bars, Keybind Mode) ends in UpdateButtonKeybindText
+if hooksecurefunc and type(SP.UpdateButtonKeybindText) == "function" then
+	hooksecurefunc(SP, "UpdateButtonKeybindText", function() R.Keys.refresh() end)
 end
 -- every icon, at the end of an update pass; the event only while an icon wants it
 function R.Oom.sync()
@@ -3108,6 +3337,8 @@ R.FlashTab = {}                 -- (A26, below) the Ready Flash tab: its page, i
 R.WeaponSet = {}                -- (A28, below) Weapon Set: what you hold, its icon and word, the swap
 local function setReady(f, ready)
 	local fade = f.fade or 1   -- (D51: below 1 only while faded out of combat)
+	-- (3.0.9.24) Glow For (Seconds): a new moment (ready, or the cooldown starting) plays the glow again
+	if f.glowReadyState ~= ready then f.glowReadyState, f.glowSpent, f.glowAt = ready, nil, nil end
 	if ready then
 		setDesat(f, false)
 		f.cooldown:Hide(); f.overlay:Hide(); f.bar:Hide(); SP:ReadyUnbindCount(f); f.count:SetText(""); f.countShown = nil
@@ -3233,7 +3464,8 @@ local function flashArt(entry)
 	if entry.shield then return SP.ReadyShield.icon(), entry.name end   -- (3.0.9.17)
 	if entry.weaponSet then return R.WeaponSet.icon(), R.WeaponSet.word() end   -- (A28)
 	-- (3.0.9.20, Kai) Clearcasting: the buff's own picture (the entry is the talent's)
-	if entry.proc then return GetSpellTextureC(entry.proc.buff) or entry.proc.icon or 136170, entry.name end
+	if entry.proc then return (entry.proc.buff and GetSpellTextureC(entry.proc.buff)) or entry.proc.icon or 136170, entry.name end   -- (a buff added by name, never seen: no ID yet)
+	if entry.item then return entry.item.icon or 134400, entry.name end   -- (3.0.9.24) a Custom Reminder's item
 	local id = clientSpellID(entry)
 	return id and GetSpellTextureC(id) or 136024, entry.name
 end
@@ -4127,7 +4359,7 @@ local function flagsAtEvent(latch)
 	eventSerial = eventSerial + 1
 	for _, entry in ipairs(SP.ReadyReminderSpells) do
 		local f = frames[entry.key]
-		if f and f.inUse and not entry.stacks and not entry.proc then
+		if f and f.inUse and not entry.stacks and not entry.proc and not entry.item then
 			readFlags(entry, true, latch, true)
 			f.flagRecheck = nil
 		end
@@ -4455,7 +4687,7 @@ end
 local function drawCooldown(f, start, duration, remaining)
 	local e = f.entry
 	setReady(f, false)
-	if engineOn() and not SP.readyDemoActive then
+	if engineOn() and not SP.readyDemoActive and not e.item then   -- (3.0.9.24: a Custom Reminder's item has no spell cooldown for the game to draw: its own numbers)
 		if f.ecdStartSeen ~= start then f.ecdStartSeen = start; f.realDone = nil end   -- a new cooldown
 		drawEngineCooldown(f)
 		-- Gray Out holds while the REAL cooldown runs: the game's end signal (realDone)
@@ -4530,6 +4762,7 @@ end
 
 local function readyPass(self)
 	local sv = SV()
+	if SP.ReadyCustom then SP.ReadyCustom.Sync() end   -- (3.0.9.24) a profile, an import: its Custom Reminders
 	if self.readyPositioning or self.readyDemoActive then return end
 	local hideAll = not sv.enabled or self:IsOff()
 	if hideAll then
@@ -4600,7 +4833,7 @@ local function readyPass(self)
 			setFade(f, faded and (townFade or fadedOpacity(entry)) or 1)   -- before any alpha this pass (in a fight: 1)
 			-- WoW: Forever: the game's own flags decide (see readFlags); the estimate times it
 			local st
-			local flags = FLAGS and not entry.imbue and not entry.shield and not entry.weaponSet   -- (the imbue, the shield and the weapon set have no spell cooldown to ask about)
+			local flags = FLAGS and not entry.imbue and not entry.shield and not entry.weaponSet and not entry.item   -- (the imbue, the shield, the weapon set and a Custom Reminder's item have no spell cooldown to ask about)
 			if flags then
 				if f.flagFresh then f.flagFresh = nil; readFlags(entry, true, false, false)
 				elseif flagState[entry.key] == "cooling" then readFlags(entry, false, false, false) end
@@ -4621,10 +4854,10 @@ local function readyPass(self)
 			end
 			if entry.imbue then
 				local tex = imbueIcon()
-				if f.imbueTex ~= tex then f.imbueTex = tex; f.icon:SetTexture(tex) end
+				if f.imbueTex ~= tex then f.imbueTex = tex; f.icon:SetTexture(tex); R.Keys.paint(f) end   -- (3.0.9.24: its key follows)
 			elseif entry.shield then   -- (3.0.9.17)
 				local tex = SP.ReadyShield.icon()
-				if f.shieldTex ~= tex then f.shieldTex = tex; f.icon:SetTexture(tex) end
+				if f.shieldTex ~= tex then f.shieldTex = tex; f.icon:SetTexture(tex); R.Keys.paint(f) end   -- (3.0.9.24: its key follows)
 			elseif entry.weaponSet then
 				local tex = R.WeaponSet.icon()
 				if f.wsTex ~= tex then f.wsTex = tex; f.icon:SetTexture(tex); R.WeaponSet.label(f) end
@@ -4713,7 +4946,7 @@ local function readyPass(self)
 				-- Forever: stay on screen, invisible, and let the real cooldown's curve
 				-- show the icon when it ends, even if our estimate says it is still cooling
 				local curved = false
-				if engineOn() and not entry.imbue and not entry.shield and not entry.weaponSet and not self.readyDemoActive and C_CurveUtil then   -- (the imbue, the shield and the weapon set have no spell cooldown object: plain hide)
+				if engineOn() and not entry.imbue and not entry.shield and not entry.weaponSet and not entry.item and not self.readyDemoActive and C_CurveUtil then   -- (the imbue, the shield, the weapon set and a Custom Reminder's item have no spell cooldown object: plain hide)
 					-- fetch the duration object once per cooldown, and again when the client
 					-- says a cooldown changed (see the wake frame)
 					if f.readyDurStart ~= start or f.cdChanged then
@@ -4781,6 +5014,7 @@ local function readyPass(self)
 	layoutGrid(false); layoutRows(false)
 	rangeSync()
 	R.Oom.sync()   -- (3.0.9.2) When Out of Mana
+	R.FireNova.sync()   -- (3.0.9.24) Fire Nova: Dim While No Fire Totem Is Down
 	-- (D52) each spell's buff on or off as its icon allows; a buff whose time this pass writes
 	-- (a client with no duration binding) keeps the passes coming, as a countdown does
 	local buffTicks = Buff.Pass(inCombat)
@@ -5149,7 +5383,8 @@ local function copyValue(v)
 	for k, x in pairs(v) do t[k] = x end
 	return t
 end
-SP.ReadyReminderKnown = playerKnows
+-- (3.0.9.24) a Custom Reminder's item is never dark on the page: it shows on screen while it's on you or in your bags
+SP.ReadyReminderKnown = function(entry) if entry.item then return true end return playerKnows(entry) end
 -- (D52) the buff an icon's spell puts on you, for its menu: nil when it puts none on you in
 -- this game. name, timed (it has a time left), known (it can come up now) and, when not,
 -- the plain line saying why nothing shows yet (two rows, as the menu draws them).
@@ -5415,6 +5650,7 @@ function SP.ReadyReminderSetSpell(_, key, on)
 	local entry = catalogByKey[key]
 	if not entry then return end
 	SV().spells[key] = on and true or false
+	if on then R.rowOnTurnOn(key) end   -- (Rows: on the last row, so it shows)
 	refreshIcons()
 	if on and entry.combo then shocksTurnedOn() end
 end
@@ -5434,6 +5670,8 @@ function SP.ReadyReminderIconTextures(_, key, out)
 	if entry.imbue then out[1] = imbueIcon(); return 1 end
 	if entry.shield then out[1] = SP.ReadyShield.icon(); return 1 end   -- (3.0.9.17)
 	if entry.weaponSet then out[1] = R.WeaponSet.icon(); return 1 end   -- (A28)
+	if entry.item then out[1] = entry.item.icon or 134400; return 1 end   -- (3.0.9.24) a Custom Reminder's item
+	if entry.byName then out[1] = entry.proc.icon or 134400; return 1 end   -- (3.0.9.24) a buff added by name: its picture once seen
 	local id = clientSpellID(entry)
 	out[1] = id and GetSpellTextureC(id) or 136024
 	return 1
@@ -5612,6 +5850,13 @@ local function InjectOptions()
 
 			-- Rows placement: the spells on no row (ShamanPower_Config ReadyIcons.lua, the unplaced row)
 			yourUnplaced = { order = 0.21, type = "description", width = "full", name = " " },
+			-- (3.0.9.24, A123-A125) WoW: Forever: the Custom Reminders you added, right under Spells (ShamanPower_Config
+			-- ReadyIcons.lua, the custom row, with its own +); always there on Forever. The text is what a search finds.
+			customHeader = { order = 0.22, type = "header", name = "Custom Reminders" },
+			yourCustom = { order = 0.23, type = "description", width = "full",
+				name = "Your own reminders: a spell's cooldown, a buff on you or an item's cooldown, added with the +."
+					.. " Right-click one for its settings, or Remove Custom Reminder.",
+				hidden = function() return not (SPCompat and SPCompat.FOREVER and SP.ReadyCustom) end },
 			-- (A27) Hide In Town covers this page: one plain line, where the icons are
 			townNote = { order = 0.015, type = "description", width = "full",
 				name = function() return "|cff3FA9F5Out of the way|r " .. (SP.opt and SP.opt.townWhere == "anywhere" and "outside a fight" or "in a city or inn") .. " (Appearance > Visibility > Out Of The Way)." end,
@@ -5702,7 +5947,11 @@ local function InjectOptions()
 			names = { move = "Move the Ready Reminders", unlock = "Unlock Position", layout = "Layout After Reset",
 				spacing = "Spacing", reset = "Reset Ready Reminder Positions" } },
 		{ header = "clicksHeader", name = "Clicks", keys = { "clickThrough" }, names = { clickThrough = "Click Through the Ready Reminders" } },
+		{ header = "customHeader", name = "Custom Reminders", keys = { "yourCustom" } },   -- (3.0.9.24, moved up below)
 	})
+	-- (3.0.9.24) Custom Reminders right under Spells, above the switches: listed last so every band before keeps its
+	-- orders (the switches join the "enabled" band by theirs), then moved between Spells (2000s) and the switches (3000s)
+	args.customHeader.order, args.yourCustom.order = 2500, 2501
 	-- every write on this page: each icon reads its settings again (some setters draw nothing)
 	for _, option in pairs(args) do
 		if type(option) == "table" and type(option.set) == "function" then
@@ -5714,6 +5963,7 @@ local function InjectOptions()
 	SP.OptionCustomRow = SP.OptionCustomRow or {}
 	SP.OptionCustomRow[args.yourIcons] = "readyIcons"
 	SP.OptionCustomRow[args.yourUnplaced] = "readyUnplaced"
+	SP.OptionCustomRow[args.yourCustom] = "readyCustom"   -- (3.0.9.24) Custom Reminders
 	SP.OptionCustomRow[args.notice306] = "readyNotice"
 	-- Countdown Colors (3.0.9.1, A49): this page's own switch; the colors on Appearance > Colors & Borders
 	args.countdownColors = { order = 3002, type = "toggle", width = "full", name = "Color the Cooldown Numbers",
@@ -5770,6 +6020,469 @@ SP.ReadyStacksAPI = { IconOpt = IconOpt, SV = SV, Buff = Buff, color = color, sp
 SP.ReadyProcAPI = { IconOpt = IconOpt, Buff = Buff, color = color, mouseOff = curveMouseOff, mouseBack = curveMouseBack,
 	readySound = readySound,
 	readyFlash = readyFlash }   -- (3.0.9.20, Kai on Discord 11-21) the Ready Flash when it procs
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.24, the owner's ask 12-09, A123-A125) Custom Reminders, WoW: Forever: a reminder of your own, added with
+-- the page's + (ShamanPower_Config ReadyIcons.lua) by its name or ID: a spell's cooldown (Spell Cooldown), a buff on you
+-- (Buff On You) or an item's cooldown (Item Cooldown). Each one is an entry in the list the built-in reminders are
+-- in, so it works exactly as they do (Show, its menu, Free, Grid and Rows, Ready Flash, Unlock UI). A spell is read
+-- as the built-in ones are (by its name: the highest rank you know); a buff as Clearcasting is (ShamanPower_ReadyProcs
+-- .lua); an item by the game's cooldown for it, as the Mana Bar's potion is. Saved in sv.custom = { { t = "spell" |
+-- "buff" | "item", id = n, name = s }, ... } (a buff added by its name: byName = true, name, ids = the IDs seen on
+-- you), so profiles, export and the support code carry them. (Fields, not
+-- locals: this file's main chunk is at Lua's 200-local limit.)
+-- ---------------------------------------------------------------------------
+SP.ReadyCustom = { gen = 0, KINDS = { spell = true, buff = true, item = true } }
+function SP.ReadyCustom.KeyOf(t, id)
+	id = tonumber(id)
+	if not (SP.ReadyCustom.KINDS[t] and id) then return nil end
+	return "custom" .. t .. id
+end
+-- (the owner, 12-09) a Buff On You added by its name: { t = "buff", byName = true, name = s, ids = { the IDs seen } }
+function SP.ReadyCustom.NameKey(name)
+	local s = tostring(name or ""):lower():gsub("[^%w]", "")
+	if s == "" then return nil end
+	return "custombuffn" .. s
+end
+function SP.ReadyCustom.RecKey(rec)
+	if type(rec) ~= "table" then return nil end
+	if rec.byName then
+		if rec.t ~= "buff" then return nil end
+		return SP.ReadyCustom.NameKey(rec.name)
+	end
+	return SP.ReadyCustom.KeyOf(rec.t, rec.id)
+end
+-- any spell in the game's data (SPCompat.SpellExists asks by name first, and this client hides some names: the
+-- game's own answer, then its icon)
+function SP.ReadyCustom.SpellExists(id)
+	if SPCompat.SpellExists(id) then return true end
+	local does = C_Spell and C_Spell.DoesSpellExist
+	if does then
+		local ok, yes = pcall(does, id)
+		if ok and yes == true then return true end
+	end
+	return GetSpellTextureC(id) ~= nil
+end
+function SP.ReadyCustom.ItemExists(id)
+	local get = (C_Item and C_Item.GetItemInfoInstant) or rawget(_G, "GetItemInfoInstant")
+	if not get then return false end
+	local ok, itemID = pcall(get, id)
+	return ok and itemID ~= nil
+end
+-- nil while the game hasn't sent it yet (asked for here; GET_ITEM_INFO_RECEIVED, below, brings it)
+function SP.ReadyCustom.ItemName(id)
+	local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(id)
+	if not name and rawget(_G, "GetItemInfo") then name = GetItemInfo(id) end
+	if type(name) == "string" and name ~= "" then return name end
+	if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+	return nil
+end
+function SP.ReadyCustom.ItemIcon(id)
+	local icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(id)
+	if not icon and rawget(_G, "GetItemInfoInstant") then icon = select(5, GetItemInfoInstant(id)) end
+	return icon or 134400   -- (the question mark)
+end
+-- the entry for a saved record (nil: a broken one)
+function SP.ReadyCustom.Build(rec)
+	local C = SP.ReadyCustom
+	local t, id = rec.t, tonumber(rec.id)
+	local key = C.RecKey(rec)
+	if not key then return nil end
+	local e = { key = key, custom = t, def = false, foreverOnly = true }
+	if rec.byName then
+		-- by name: shown while a buff of that name is on you; the game's part that draws it in a fight takes IDs,
+		-- so the IDs seen on you out of a fight (SeenByName) are kept and used there
+		e.byName = tostring(rec.name)
+		e.name = e.byName
+		e.ids = {}
+		local map, first = {}, nil
+		if type(rec.ids) == "table" then
+			for _, x in ipairs(rec.ids) do
+				x = tonumber(x)
+				if x then map[x] = true; first = first or x end
+			end
+		end
+		e.clientID = false
+		e.proc = { buff = first, map = map, icon = (first and GetSpellTextureC(first)) or tonumber(rec.icon) or 134400 }
+		return e
+	end
+	if t == "item" then
+		e.ids = {}
+		e.item = { id = id, icon = C.ItemIcon(id) }
+		e.name = C.ItemName(id) or rec.name or ("Item " .. id)
+	else
+		e.ids = { id }
+		e.clientID = id   -- (checked when it was added: SpellExists, above)
+		e.name = SPCompat.SpellName(id) or rec.name or ((t == "buff" and "Buff " or "Spell ") .. id)
+		if t == "buff" then e.proc = { buff = id, map = { [id] = true }, icon = GetSpellTextureC(id) or 134400 } end
+	end
+	return e
+end
+-- the list's custom entries as the saved table has them (a profile, an import, an add, a remove): each pass and the
+-- page ask; nothing is done unless something changed
+function SP.ReadyCustom.Sync()
+	local C = SP.ReadyCustom
+	local sv = ShamanPower_ReadyReminders
+	if type(sv) ~= "table" then return end
+	local list = type(sv.custom) == "table" and sv.custom or nil
+	local n = list and #list or 0
+	if C.seenSV == sv and C.seenList == list and C.seenN == n and C.seenGen == C.gen then return end
+	C.seenSV, C.seenList, C.seenN, C.seenGen = sv, list, n, C.gen
+	local want, keys = {}, {}
+	if SPCompat and SPCompat.FOREVER then
+		for i = 1, n do
+			local rec = list[i]
+			local key = C.RecKey(rec)
+			if key and not want[key] then want[key] = rec; keys[#keys + 1] = key end
+		end
+	end
+	local cat, changed = SP.ReadyReminderSpells, false
+	for i = #cat, 1, -1 do
+		local e = cat[i]
+		if e.custom and not want[e.key] then
+			table.remove(cat, i)
+			catalogByKey[e.key] = nil
+			local f = frames[e.key]
+			if f then
+				if f.procSt and SP.ReadyProcs then SP.ReadyProcs.Idle(f) end
+				f:Hide()
+				frames[e.key] = nil
+			end
+			changed = true
+		end
+	end
+	for i, key in ipairs(keys) do
+		local e = catalogByKey[key]
+		if not e then
+			e = C.Build(want[key])
+			if e then cat[#cat + 1] = e; catalogByKey[key] = e; changed = true end
+		end
+		if e then e.order = 1000 + i end
+	end
+	if changed then
+		R.gen = R.gen + 1
+		gridDirty = true
+		settingsChanged()
+	end
+end
+function SP.ReadyCustom.Any()
+	SP.ReadyCustom.Sync()
+	for _, e in ipairs(SP.ReadyReminderSpells) do if e.custom then return true end end
+	return false
+end
+-- a Spell Cooldown: known when any rank is (the game's answer for its name is the highest rank you know);
+-- a Buff On You: always (it shows whenever the buff is on you)
+function SP.ReadyCustom.Knows(e)
+	if e.custom == "buff" then return true end
+	local id = e.ids[1]
+	if SPCompat.KnowsSpellID(id) then return true end
+	local name = SPCompat.SpellName(id)
+	local info = name and C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(name)
+	local found = type(info) == "table" and info.spellID or nil
+	if type(found) ~= "number" or (issecretvalue and issecretvalue(found)) then return false end
+	return (IsPlayerSpell and IsPlayerSpell(found)) or (IsSpellKnown and IsSpellKnown(found)) or false
+end
+-- an Item Cooldown: on screen while the item is on you or in your bags
+function SP.ReadyCustom.HasItem(e)
+	local id = e.item.id
+	local count = (C_Item and C_Item.GetItemCount) or rawget(_G, "GetItemCount")
+	if count then
+		local ok, n = pcall(count, id)
+		if ok and type(n) == "number" and not (issecretvalue and issecretvalue(n)) and n > 0 then return true end
+	end
+	local equipped = (C_Item and C_Item.IsEquippedItem) or rawget(_G, "IsEquippedItem")
+	if equipped then
+		local ok, on = pcall(equipped, id)
+		if ok and on == true then return true end
+	end
+	return false
+end
+-- an Item Cooldown's start, duration: the game's, read the way the Mana Bar reads its potion's; when the game won't
+-- say (a hidden value in a fight, or a cooldown on hold) the last run it said
+function SP.ReadyCustom.ItemCooldown(e)
+	local get = (C_Container and C_Container.GetItemCooldown) or rawget(_G, "GetItemCooldown")
+	if get then
+		local ok, start, dur, enable = pcall(get, e.item.id)
+		local secret = issecretvalue
+		if ok and type(start) == "number" and type(dur) == "number"
+			and not (secret and (secret(start) or secret(dur) or secret(enable)))
+			and enable ~= false and enable ~= 0 then
+			local l = e.itemLast or {}
+			l[1], l[2] = start, dur
+			e.itemLast = l
+			return start, dur
+		end
+	end
+	local l = e.itemLast
+	if l then return l[1], l[2] end
+	return nil, nil
+end
+-- the + (ShamanPower_Config ReadyIcons.lua): true, or false and the line the box shows in red
+function SP.ReadyCustom.Add(t, text)
+	local C = SP.ReadyCustom
+	if not (SPCompat and SPCompat.FOREVER and C.KINDS[t]) then return false end
+	-- (the owner, 12-09) Buff On You by its name, any time; an exact ID as before
+	local typed = tostring(text or ""):match("^%s*(.-)%s*$") or ""
+	if t == "buff" and typed ~= "" and not typed:match("^%d+$") then return C.AddByName(typed) end
+	-- (the owner, 12-09) a spell or an item by its name too: its ID found here, then added by it as below (typed with
+	-- a number in it and no name found: the number, as before)
+	if typed ~= "" and not typed:match("^%d+$") then
+		local found = C.FindByName(t, typed)
+		if found then
+			text = tostring(found)
+		elseif not typed:match("%d") then
+			return false, (t == "item") and "There's no item by that name in your bags or on you."
+				or "There's no spell you know by that name."
+		end
+	end
+	local id = tonumber(tostring(text or ""):match("%d+") or "")
+	local name
+	if t == "item" then
+		if not (id and C.ItemExists(id)) then return false, "There's no item with that ID." end
+		name = C.ItemName(id)
+	else
+		if not (id and C.SpellExists(id)) then return false, "There's no " .. t .. " with that ID." end
+		name = SPCompat.SpellName(id)
+	end
+	local builtin = C.BuiltIn(t, id, name)
+	if builtin then return false, builtin.name .. " is already a reminder above: click it to show it." end
+	local key = C.KeyOf(t, id)
+	for _, e in ipairs(SP.ReadyReminderSpells) do
+		if e.custom == t and (e.key == key or (t == "spell" and name and SPCompat.SpellName(e.ids[1]) == name)) then
+			return false, "You already have a reminder for " .. e.name .. "."
+		end
+	end
+	local sv = SV()
+	if type(sv.custom) ~= "table" then sv.custom = {} end
+	sv.custom[#sv.custom + 1] = { t = t, id = id, name = name }
+	sv.spells[key] = true
+	C.gen = C.gen + 1
+	C.Sync()
+	R.rowOnTurnOn(key)   -- (Rows: on the last row, so it shows)
+	SP:ReadyOrderMove(key, nil)   -- the end of the page's order (the icons and the page drawn again)
+	return true
+end
+-- (the owner, 12-09) a Spell Cooldown or an Item Cooldown typed by its name: the ID it's added by (nil: none found).
+-- A spell: the game's answer for a name in your spellbook (the highest rank you know; this client hides a few spells'
+-- names, so those still need the ID). An item: one in your bags or worn with that name, in any capitals.
+function SP.ReadyCustom.FindByName(t, typed)
+	local secret = issecretvalue
+	local function plain(v) return type(v) == "number" and not (secret and secret(v)) end
+	if t == "spell" then
+		local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(typed)
+		local id = type(info) == "table" and info.spellID or nil
+		if plain(id) then return id end
+		return nil
+	end
+	if t ~= "item" then return nil end
+	local low = typed:lower()
+	local function named(id)
+		if not plain(id) then return nil end
+		local n = SP.ReadyCustom.ItemName(id)
+		if n and n:lower() == low then return id end
+		return nil
+	end
+	local box = C_Container
+	local slots = (box and box.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
+	local itemAt = (box and box.GetContainerItemID) or rawget(_G, "GetContainerItemID")
+	if slots and itemAt then
+		for bag = 0, rawget(_G, "NUM_TOTAL_EQUIPPED_BAG_SLOTS") or rawget(_G, "NUM_BAG_SLOTS") or 4 do
+			local ok, n = pcall(slots, bag)
+			if ok and plain(n) then
+				for slot = 1, n do
+					local ok2, id = pcall(itemAt, bag, slot)
+					local hit = ok2 and named(id)
+					if hit then return hit end
+				end
+			end
+		end
+	end
+	local worn = rawget(_G, "GetInventoryItemID")
+	if worn then
+		for slot = 1, 19 do
+			local ok, id = pcall(worn, "player", slot)
+			local hit = ok and named(id)
+			if hit then return hit end
+		end
+	end
+	return nil
+end
+-- the game's spelling of a buff's name: a buff of that name on you now (out of a fight; then its ID and picture
+-- too), else a spell you know by it, else as typed
+function SP.ReadyCustom.GameSpelling(typed)
+	local low, secret = typed:lower(), issecretvalue
+	local get = C_UnitAuras and C_UnitAuras.GetAuraDataByIndex
+	if get and not InCombatLockdown() then
+		for i = 1, 255 do
+			local ok, a = pcall(get, "player", i, "HELPFUL")
+			if not ok or type(a) ~= "table" or (secret and secret(a)) then break end
+			local n = a.name
+			if type(n) == "string" and not (secret and secret(n)) and n:lower() == low then
+				local id, icon = nil, nil
+				if type(a.spellId) == "number" and not (secret and secret(a.spellId)) then id = a.spellId end
+				if type(a.icon) == "number" and not (secret and secret(a.icon)) then icon = a.icon end
+				return n, id, icon
+			end
+		end
+	end
+	local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(typed)
+	local n = type(info) == "table" and info.name or nil
+	if type(n) == "string" and not (secret and secret(n)) and n ~= "" then return n end
+	return typed
+end
+-- Buff On You by name: refused only when a built-in reminder or one of yours is already that buff
+function SP.ReadyCustom.AddByName(typed)
+	local C = SP.ReadyCustom
+	local name, seenID, seenIcon = C.GameSpelling(typed)
+	local key, low = C.NameKey(name), name:lower()
+	if not key then return false, "There's no buff with that name." end
+	for _, e in ipairs(SP.ReadyReminderSpells) do
+		if not e.custom and usable(e) and (e.proc or e.stacks) then
+			local b = e.proc and e.proc.buff or e.stacks.buff
+			local bn = b and SPCompat.SpellName(b)
+			if (bn and bn:lower() == low) or (e.name and e.name:lower() == low) then
+				return false, e.name .. " is already a reminder above: click it to show it."
+			end
+		end
+	end
+	for _, e in ipairs(SP.ReadyReminderSpells) do
+		if e.custom == "buff" and (e.key == key or (e.name and e.name:lower() == low)) then
+			return false, "You already have a reminder for " .. e.name .. "."
+		end
+	end
+	local sv = SV()
+	if type(sv.custom) ~= "table" then sv.custom = {} end
+	sv.custom[#sv.custom + 1] = { t = "buff", byName = true, name = name, ids = seenID and { seenID } or nil, icon = seenIcon }
+	sv.spells[key] = true
+	C.gen = C.gen + 1
+	C.Sync()
+	R.rowOnTurnOn(key)   -- (Rows: on the last row, so it shows)
+	SP:ReadyOrderMove(key, nil)   -- the end of the page's order (the icons and the page drawn again)
+	return true
+end
+-- Buff On You by name, out of a fight (ShamanPower_ReadyProcs.lua asks each pass): is a buff of that name on you?
+-- (nil: the game would not say) An ID not seen before is kept, and the game's part that draws it in a fight is made
+-- again with it (a fight hides buff names; that part takes IDs). Typed in other capitals than the game's, a look
+-- through your buffs (every 2 s at most, until found) puts the game's spelling in its place.
+function SP.ReadyCustom.SeenByName(e)
+	local get = C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName
+	if not get then return nil end
+	local secret = issecretvalue
+	local ok, a = pcall(get, "player", e.byName, "HELPFUL")
+	if not ok or (secret and secret(a)) then return nil end
+	if type(a) ~= "table" and not e.spelled then
+		local now = GetTime()
+		if not e.scanAt or now - e.scanAt >= 2 then
+			e.scanAt = now
+			local n = SP.ReadyCustom.GameSpelling(e.byName)
+			if n ~= e.byName then
+				e.byName, e.name, e.spelled = n, n, true
+				local list = ShamanPower_ReadyReminders and ShamanPower_ReadyReminders.custom
+				if type(list) == "table" then
+					for _, r in ipairs(list) do if SP.ReadyCustom.RecKey(r) == e.key then r.name = n end end
+				end
+				ok, a = pcall(get, "player", n, "HELPFUL")
+				if not ok or (secret and secret(a)) then return nil end
+			end
+		end
+	end
+	if type(a) ~= "table" then return false end
+	e.spelled = true
+	local id = a.spellId
+	if type(id) ~= "number" or (secret and secret(id)) or e.proc.map[id] then return true end
+	e.proc.map[id] = true
+	if not e.proc.buff then
+		e.proc.buff = id
+		e.proc.icon = GetSpellTextureC(id) or e.proc.icon
+	end
+	local list = ShamanPower_ReadyReminders and ShamanPower_ReadyReminders.custom
+	if type(list) == "table" then
+		for _, r in ipairs(list) do
+			if SP.ReadyCustom.RecKey(r) == e.key then
+				if type(r.ids) ~= "table" then r.ids = {} end
+				r.ids[#r.ids + 1] = id
+				r.icon = e.proc.icon
+			end
+		end
+	end
+	local f = frames[e.key]
+	if f and f.procSt then f.procSt.engineSig = nil end   -- (made again with the new ID: ShamanPower_ReadyProcs.lua)
+	settingsChanged()
+	return true
+end
+-- the built-in reminder that already is this spell (any rank of it) or buff, if one is
+function SP.ReadyCustom.BuiltIn(t, id, name)
+	if t == "item" then return nil end
+	for _, e in ipairs(SP.ReadyReminderSpells) do
+		if not e.custom and usable(e) then
+			if t == "buff" then
+				if (e.proc and e.proc.buff == id) or (e.stacks and (e.stacks.buff == id or e.stacks.ready == id)) then return e end
+			elseif not (e.proc or e.stacks or e.combo or e.imbue or e.shield or e.weaponSet) then
+				for _, sid in ipairs(e.ids) do
+					if sid == id or (name and SPCompat.SpellName(sid) == name) then return e end
+				end
+			end
+		end
+	end
+	return nil
+end
+-- Remove Custom Reminder (its menu, after it asks): gone from the page and the screen, its settings with it
+function SP.ReadyCustom.Remove(key)
+	local C = SP.ReadyCustom
+	local sv = SV()
+	if type(sv.custom) == "table" then
+		for i = #sv.custom, 1, -1 do
+			local r = sv.custom[i]
+			if C.RecKey(r) == key then table.remove(sv.custom, i) end
+		end
+	end
+	if rowOf(key) then SP:ReadyRowRemove(key) end
+	sv.spells[key] = nil
+	sv.icons[key] = nil
+	if type(sv.positions) == "table" then sv.positions[key] = nil end
+	if type(sv.flashPositions) == "table" then sv.flashPositions[key] = nil end
+	if type(sv.ownOff) == "table" then sv.ownOff[key] = nil end
+	if type(sv.order) == "table" then
+		for i = #sv.order, 1, -1 do if sv.order[i] == key then table.remove(sv.order, i) end end
+		R.orderGen = R.orderGen + 1
+	end
+	C.gen = C.gen + 1
+	C.Sync()
+	SP:UpdateReadyReminders()
+end
+-- the saved list once it's loaded; then an item in your bags or its cooldown wakes the pass, and its name, once the
+-- game sends it, is kept
+SP.ReadyCustom.ev = CreateFrame("Frame")
+SP.ReadyCustom.ev:RegisterEvent("ADDON_LOADED")
+SP.ReadyCustom.ev:SetScript("OnEvent", function(self, event, arg1)
+	local C = SP.ReadyCustom
+	if event == "ADDON_LOADED" then
+		if arg1 ~= "ShamanPower_ReadyReminders" then return end
+		self:UnregisterEvent("ADDON_LOADED")
+		if not (SPCompat and SPCompat.FOREVER) then return end
+		C.Sync()
+		for _, ev in ipairs({ "BAG_UPDATE_DELAYED", "BAG_UPDATE_COOLDOWN", "GET_ITEM_INFO_RECEIVED" }) do pcall(self.RegisterEvent, self, ev) end
+		return
+	end
+	local anyItem = false
+	for _, e in ipairs(SP.ReadyReminderSpells) do
+		if e.item then
+			anyItem = true
+			if event == "GET_ITEM_INFO_RECEIVED" and e.item.id == arg1 then
+				local name = C.ItemName(arg1)
+				if name and name ~= e.name then
+					e.name = name
+					local list = ShamanPower_ReadyReminders and ShamanPower_ReadyReminders.custom
+					if type(list) == "table" then
+						for _, r in ipairs(list) do if type(r) == "table" and r.t == "item" and tonumber(r.id) == arg1 then r.name = name end end
+					end
+					settingsChanged()
+				end
+			end
+		end
+	end
+	if anyItem and event ~= "GET_ITEM_INFO_RECEIVED" then SP:UpdateReadyReminders() end
+end)
 
 -- ---------------------------------------------------------------------------
 -- Slash + events

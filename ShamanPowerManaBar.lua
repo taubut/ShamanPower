@@ -223,6 +223,14 @@ local function MakeIcon(parent)
 	b.lit.glow:SetVertexColor(MB.GOLD[1], MB.GOLD[2], MB.GOLD[3], 1)
 	if SP.ShapeGlow then SP:ShapeGlow(b.lit.glow, "alert") else b.lit.glow:SetTexture("Interface\\SpellActivationOverlay\\IconAlert") end
 	b.lit:Hide()
+	-- (3.0.9.24, denko) Show Time Left: the seconds while it cools down, over the dark picture
+	b.timeHost = CreateFrame("Frame", nil, b)
+	b.timeHost:SetAllPoints()
+	b.timeHost:EnableMouse(false)
+	b.time = b.timeHost:CreateFontString(nil, "OVERLAY")
+	SP:SetSPFont(b.time, "timers", 12, "OUTLINE")   -- (a font before any text: the game refuses text on a string without one)
+	b.time:SetPoint("CENTER", b, "CENTER", 0, 0)
+	b.time:SetTextColor(1, 1, 1)
 	b:Hide()
 	return b
 end
@@ -445,7 +453,8 @@ function MB.Layout()
 	local iw = MB.Inner()
 	f.cost:SetWidth(iw)
 	f.cost:SetStatusBarTexture(path)
-	f.cost:SetStatusBarColor(MB.COST.r, MB.COST.g, MB.COST.b, MB.COST.a)
+	-- (3.0.9.24, denko: "make it easier to see") Next Cast Mark Color: its own color and opacity, else the dark as always
+	f.cost:SetStatusBarColor(Color(MB.Opt().markColor, MB.COST))
 	if not MB.Opt().mark then f.cost:Hide() end
 	-- the texts
 	for i = 1, 2 do
@@ -749,6 +758,7 @@ function MB.ReadyScan()
 			b:Hide()
 		end
 	end
+	MB.ReadyTimePaint(tide, true); MB.ReadyTimePaint(potion, false)
 	-- something cooling: looked at again each second until it's ready (asleep otherwise)
 	if cooling and f:IsShown() then
 		if not MB.readyTicker and C_Timer and C_Timer.NewTicker then MB.readyTicker = C_Timer.NewTicker(1, function() MB.ReadyScan() end) end
@@ -756,6 +766,37 @@ function MB.ReadyScan()
 		MB.readyTicker:Cancel(); MB.readyTicker = nil
 	end
 	MB.ReadyPaint()
+end
+
+-- (3.0.9.24, denko on Discord: "a countdown on mana tide / mana pots cooldown ... similar to action bar cooldowns")
+-- Show Time Left: an icon's seconds while it cools down, as Ready Reminders write them (seconds, then "2m"). Mana
+-- Tide on WoW: Forever: the game writes it from its duration object, so it counts in fights too; otherwise from the
+-- readable cooldown, once a second (ReadyScan's ticker). A potion's cooldown the game hides in a fight: no number.
+function MB.ReadyTimePaint(b, isSpell)
+	local fs = b and b.time
+	if not fs then return end
+	local want = MB.Opt().readyTime == true and b.want and not b.isReady
+	if not want then
+		if SP.CountdownUnbind then SP:CountdownUnbind(fs) end
+		fs:SetText("")
+		return
+	end
+	SP:SetSPFont(fs, "timers", math.max(9, math.floor(MB.ReadySize() * 0.42 + 0.5)), "OUTLINE")
+	if isSpell and C_Spell and C_Spell.GetSpellCooldownDuration and SP.CountdownBind then
+		local ok, d = pcall(C_Spell.GetSpellCooldownDuration, b.id, true)
+		if ok and d and SP:CountdownBind(fs, d, "ready") then return end
+	end
+	if SP.CountdownUnbind then SP:CountdownUnbind(fs) end
+	local get = isSpell and GetSpellCooldown or ((C_Container and C_Container.GetItemCooldown) or GetItemCooldown)
+	local start, dur = nil, nil
+	if get then start, dur = get(b.id) end
+	if not (plain(start) and plain(dur)) or type(start) ~= "number" or type(dur) ~= "number" or dur <= 1.5 then
+		fs:SetText("")
+		return
+	end
+	local left = start + dur - GetTime()
+	if left <= 0 then fs:SetText("") return end
+	fs:SetText(left >= 60 and (math.ceil(left / 60) .. "m") or tostring(math.ceil(left)))
 end
 
 -- lit or dark: ready, and under the line (a plain 0 / 1, or the game's curve on a secret mana value)
@@ -1228,6 +1269,12 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 		desc = "While you cast a spell, the mana it will spend shows darker at the end of the bar, as on WoW's own player frame. Instant spells show nothing.",
 		get = function() local v = MB.Opt().mark; return v ~= nil and v ~= false end,
 		set = function(_, v) MB.Opt().mark = v and true or nil; SP:ManaBarChanged() end }
+	-- (3.0.9.24, denko on Discord: "make it easier to see the darkened mana cost") its color and opacity
+	a.markColor = { type = "color", name = "Next Cast Mark Color", hasAlpha = true, width = 1.0,
+		desc = "The mark's color. Raise its opacity, or pick a light color, to see it better.",
+		disabled = function() local v = MB.Opt().mark; return Off() or v == nil or v == false end,
+		get = function() return Color(MB.Opt().markColor, MB.COST) end,
+		set = function(_, r, g, b, al) MB.Opt().markColor = { r = r, g = g, b = b, a = al }; SP:ManaBarChanged() end }
 	a.fsr = { type = "toggle", name = "Five-Second Rule", width = 1.0, disabled = Off,
 		desc = "After you spend mana, a gold line runs out along the bottom of the bar for 5 seconds: when it is gone, your full mana regeneration is back.",
 		get = function() return MB.Opt().fsr == true end,
@@ -1250,6 +1297,11 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 			aboveright = "Above, Right", belowleft = "Below, Left", below = "Below, Center", belowright = "Below, Right" },
 		sorting = { "right", "left", "aboveleft", "above", "aboveright", "belowleft", "below", "belowright" },
 		get = opt("readySide", "right"), set = function(_, v) MB.Opt().readySide = (v ~= "right") and v or nil; SP:ManaBarChanged() end }
+	-- (3.0.9.24, denko on Discord) the seconds left while they cool down; off to start
+	a.readyTime = { type = "toggle", name = "Show Time Left", width = 1.0, disabled = readyOff,
+		desc = "The time left on " .. tideName .. " and the potion while they cool down.",
+		get = function() return MB.Opt().readyTime == true end,
+		set = function(_, v) MB.Opt().readyTime = v and true or nil; SP:ManaBarChanged() end }
 	-- position
 	a.move = { type = "execute", name = "Move the Mana Bar", width = 1.25,
 		desc = "Hides this window and draws a box around the Mana Bar on your screen. Drag it where you want it, then press Done to come back here.",
@@ -1267,8 +1319,8 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 			{ header = "look_header", name = "Look", keys = { "texture", "colorMode", "color", "bgColor", "shape", "border",
 				"borderTexture", "borderSize", "borderColor" } },
 			bands[1], bands[2],
-			{ header = "extras_header", name = "Shaman Extras", keys = { "extras_desc", "low", "lowAt", "lowColor", "mark", "fsr",
-				"ready_desc", "tide", "potion", "readyAt", "readySide" } },
+			{ header = "extras_header", name = "Shaman Extras", keys = { "extras_desc", "low", "lowAt", "lowColor", "mark", "markColor", "fsr",
+				"ready_desc", "tide", "potion", "readyAt", "readySide", "readyTime" } },
 			{ header = "position_header", name = "Position", keys = { "move", "resetPos" } },
 		})
 	end

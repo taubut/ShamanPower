@@ -352,6 +352,16 @@ local NAV = {
 				set = function(v) local sp = SP(); sp.opt.manaBar = sp.opt.manaBar or {}; sp.opt.manaBar.enabled = v and true or nil; sp:UpdateManaBar() end },
 			desc = "Your mana as a bar, placed anywhere on your screen.",
 			path = P("fluffy", "manabar_page") },
+		-- (3.0.9.24, #42, A139: the owner, 12-17: "this should all be a new MODULE please too. Call it Totem Wheel")
+		-- ShamanPower_TotemWheel; its page's rows: WheelIcons.lua
+		{ label = "Totem Wheel", preview = "totemwheel", shamanOnly = true, lock = true,
+			power = { label = "Totem Wheel", desc = "Turn the Totem Wheel on or off.",
+				loaded = function() local sp = SP() return sp and type(sp.TotemWheelModuleOn) == "function" or false end,
+				get = function() return SP():TotemWheelModuleOn() end,
+				set = function(v) SP():SetTotemWheelModuleOn(v) end },
+			desc = "Hold a key: a ring of your totems opens at your cursor. Let go over one to drop it.",
+			onReset = function() local sp = SP() if sp and sp.TotemWheelResetPage then sp:TotemWheelResetPage() end end,
+			path = P("fluffy", "totemwheel_page") },
 	}},
 	{ group = "Group Tools", power = true, entries = {
 		{ label = "Raid Cooldowns", preview = "raidcd",       path = P("fluffy", "raid_cd_section") },
@@ -371,6 +381,8 @@ local NAV = {
 			-- WoW: Forever only (the section exists only there): ShamanPower_RaidCoverage.lua
 			{ label = "Raid Coverage", paths = { P("fluffy", "raidcoverage_section") }, power = true },
 			{ label = "Party Strip", preview = "partystrip", paths = { P("fluffy", "partystrip_section") }, power = true },
+			-- (3.0.9.24, #38) your totems' buffs on friendly nameplates (ShamanPower_PartyRange.lua SP.PlateBuffs)
+			{ label = "Nameplate Buffs", preview = "platebuffs", paths = { P("fluffy", "platebuffs_section") }, power = true },
 		}},
 		{ label = "Earth Shield Tracker", preview = "estracker", path = P("fluffy", "estrack_section") },
 		-- (3.0.9.17, A117) WoW: Forever only (the page exists only there): ShamanPower_HealingTracker, shown as

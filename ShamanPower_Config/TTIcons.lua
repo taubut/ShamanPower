@@ -118,6 +118,7 @@ end
 local PIC = {
 	plain   = { kind = "plain" },
 	none    = { kind = "none" },
+	sound   = { kind = "sound" },   -- (3.0.9.24) Purge's Play Sound: the speaker, as on a Ready Reminder's Sound
 	gray    = { kind = "gray" },
 	size    = { kind = "size" },
 	count   = { kind = "count" },
@@ -645,8 +646,36 @@ local function MenuItems(key)
 		items[#items + 1] = Group("When You Can Purge", function()
 			local g = OnOffRow(key, "Glow", "glow", PIC.goldGlow)
 			g.tip = "Purge's icon glows while your target has a buff you can remove."
-			return { g }
-		end, "the glow when your target has one")
+			-- (3.0.9.24, Jodahllia2 on CurseForge) Play Sound, off to start: Sound and Volume as a Ready Reminder's
+			local s = OnOffRow(key, "Play Sound", "sound", PIC.sound)
+			s.tip = "A sound when a buff you can remove shows up. In fights too."
+			local t = { g, s }
+			if Get(key, "sound") then
+				t[#t + 1] = {
+					text = "Sound", subMaxHeight = 300, pic = PIC.sound,
+					value = function() return tostring(Get(key, "soundName") or "Raid Warning"), false end,
+					sub = function()
+						local lsm = LibStub and LibStub("LibSharedMedia-3.0", true)
+						local names = lsm and lsm:List("sound")
+						local cur = Get(key, "soundName") or "Raid Warning"
+						local list = {}
+						for _, n in ipairs(type(names) == "table" and names or {}) do
+							-- only the speaker button plays one; choosing or moving through the list is silent
+							list[#list + 1] = { text = n, selected = n == cur,
+								preview = function()
+									if SP.PlaySoundWithVolume and SP.GetSoundFile then
+										SP:PlaySoundWithVolume(SP:GetSoundFile(n), Get(key, "soundVolume") or 100, true)
+									end
+								end,
+								onClick = function() return Set(key, "soundName", n) end }
+						end
+						return list
+					end,
+				}
+				t[#t + 1] = SliderRow(key, "Volume", "soundVolume", 0, 100, 1, function(v) return string.format("%d%%", v or 0) end)
+			end
+			return t
+		end, "the glow and sound when your target has one")
 	else
 		local missing = Group("Missing Debuff", function() return MissingRows(key) end, "the warning while your " .. name .. " isn't on your target")
 		missing.value = function() return OnOff(Get(key, "missing")), false end

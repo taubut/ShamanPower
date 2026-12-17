@@ -41,7 +41,8 @@ end
 checkEq("its hover code: bind the key on entering", totemBtn:GetAttribute("_onenter"), SP.FLYOUT_HOVER_ENTER)
 checkEq("give it back when the flyout closes", totemBtn:GetAttribute("_onhide"), SP.FLYOUT_HOVER_CLEAR)
 local leave = totemBtn:GetAttribute("_onleave")
-check("give it back on leaving, first", type(leave) == "string" and leave:sub(1, #SP.FLYOUT_HOVER_CLEAR) == SP.FLYOUT_HOVER_CLEAR)
+-- (3.0.9.24: leaving gives back the hover keys only; Number Keys In Open Flyouts' number stays while it's open)
+check("give it back on leaving, first", type(leave) == "string" and leave:sub(1, #SP.FLYOUT_HOVER_LEAVE) == SP.FLYOUT_HOVER_LEAVE)
 checkEq("its first key", totemBtn:GetAttribute("sp-hoverkey1"), "F")
 checkEq("its second key", totemBtn:GetAttribute("sp-hoverkey2"), "BUTTON4")
 checkEq("the cast click", totemBtn:GetAttribute("sp-hovermouse"), "LeftButton")
@@ -51,7 +52,9 @@ if emptyBtn then check("the Empty choice gets no key", emptyBtn:GetAttribute("sp
 local bound, cleared = {}, 0
 local handle = {
 	GetAttribute = function(_, k) return totemBtn:GetAttribute(k) end,
+	SetAttribute = function(_, k, v) totemBtn:SetAttribute(k, v) end,
 	SetBindingClick = function(_, priority, key, target, mouse) bound[key] = { priority = priority, target = target, mouse = mouse } end,
+	ClearBinding = function(_, key) bound[key] = nil end,
 	ClearBindings = function() cleared = cleared + 1; bound = {} end,
 }
 local function run(body)
@@ -64,6 +67,11 @@ check("mouse on it: F clicks it", bound.F and bound.F.target == handle and bound
 check("mouse on it: the side button too", bound.BUTTON4 ~= nil)
 check("leaving / closing runs", (run(SP.FLYOUT_HOVER_CLEAR)))
 check("mouse off it: the keys given back", cleared == 1 and next(bound) == nil)
+handle.IsShown = function() return true end
+handle.GetParent = function() return { GetChildren = function() return end } end
+run(SP.FLYOUT_HOVER_ENTER)
+check("leaving (the flyout still open) runs", (run(SP.FLYOUT_HOVER_LEAVE)))
+check("leaving: both hover keys given back", next(bound) == nil)
 
 -- the swapped clicks: the cast click is the right button
 o.swapFlyoutClickButtons = true

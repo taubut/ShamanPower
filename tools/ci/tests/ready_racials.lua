@@ -4,6 +4,10 @@
 -- Every spell's default spot is as in 3.0.9.8; your racials get a short row under the spells'.
 -- The sim's spell data has no racials, so they are added here as the game has them.
 local SP = ShamanPower
+-- (3.0.9.24) new players start in Rows: this checks Free placement's default spots, as every older player has it
+ShamanPower_ReadyReminders.arrange = "free"
+for _, f in pairs(SP.readyReminderFrames or {}) do f.gridAnchored = nil end
+SP:UpdateAllReadyReminderAppearance(); SP:UpdateReadyReminders()
 local A, W = __sim.A, __sim.W
 local FOREVER = SPCompat.FOREVER
 local list = SP.ReadyReminderSpells

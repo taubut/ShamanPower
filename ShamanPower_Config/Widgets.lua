@@ -1557,7 +1557,21 @@ do
 	local KEYBOXES = {
 		flyout_hover = { action = "SHAMANPOWER_FLYOUT_HOVER", label = "Drop Moused-Over Totem",
 			tip = "Hover a totem in a flyout and press this key to drop it." },
+		-- (3.0.9.24, #24, the owner's name) with a key set, the key pops out the button under the mouse and middle-click
+		-- no longer does; none set: middle-click, as before
+		popout = { action = "SHAMANPOWER_POPOUT_HOVER", label = "Rebind Middle-Click Pop-Out", unbound = "Middle Click",
+			tip = "Hover a button and press this key to pop it out, in place of middle-click. Cleared: middle-click again." },
 	}
+	-- (3.0.9.24, #42) each Totem Wheel's key (ShamanPower_TotemWheel), by the wheel's own name (A139)
+	for w = 1, 4 do
+		KEYBOXES["wheel" .. w] = { action = "SHAMANPOWER_WHEEL" .. w,
+			label = function()
+				local sp = rawget(_G, "ShamanPower")
+				local W = sp and sp.Wheels
+				return (W and W.Name and W.Name(w)) or ("Totem Wheel " .. w)
+			end,
+			tip = "Hold this key to open the wheel, move toward a totem and let go. Its totems: Bars > Totem Wheel." }
+	end
 	local GOLD_R, GOLD_G, GOLD_B = 1, 0.82, 0
 	local function SPx() return rawget(_G, "ShamanPower") end
 	for id, def in pairs(KEYBOXES) do
@@ -1576,7 +1590,7 @@ do
 				f.key:SetText(key)
 				f.key:SetTextColor(Core:Color("text"))
 			else
-				f.key:SetText("Not Bound")
+				f.key:SetText(def.unbound or "Not Bound")
 				f.key:SetTextColor(Core:Color("textMute"))
 			end
 			Core:SetBorderColor(f.box, (waiting or f.box.hover) and "accent" or "border")
@@ -1625,7 +1639,7 @@ do
 				local sp = SPx()
 				if sp and sp.KeyCaptureAction and sp:KeyCaptureAction() == def.action then sp:KeyCaptureStop() end
 			end)
-			Core:AttachTooltip(box, def.label, def.tip, "Click: set   Right-click: clear")
+			Core:AttachTooltip(box, type(def.label) == "function" and def.label() or def.label, def.tip, "Click: set   Right-click: clear")
 			f.box = box
 			R.frame = f
 			return f
@@ -1642,7 +1656,10 @@ do
 			f.label:ClearAllPoints()
 			f.label:SetPoint("LEFT", f, "LEFT", padX, 0)
 			f.label:SetPoint("RIGHT", f.box, "LEFT", -8, 0)
-			f.label:SetText(def.label)
+			-- (3.0.9.24) a label may be a function: a Totem Wheel's own name, read on each draw
+			local label = type(def.label) == "function" and def.label() or def.label
+			f.label:SetText(label)
+			Core:AttachTooltip(f.box, label, def.tip, "Click: set   Right-click: clear")
 			f:Show()
 			Paint()
 			return f, ROW_H

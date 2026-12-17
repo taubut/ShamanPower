@@ -358,8 +358,8 @@ local function CopyGroupPickRows(key, group, opts)
 end
 
 local LOOK_KEYS = { "iconSize", "opacity", "iconShape", "hideBackground", "darkEdge", "hideBorder", "borderColor", "showNames",
-	"glowColor", "glowShape", "glowThick" }
-local READY_KEYS = { "readyEffect", "glowCombatOnly", "wsGlow" }
+	"glowColor", "glowShape", "glowThick", "showKeybind", "keySize", "keyColor" }   -- (showKeybind, keySize, keyColor: 3.0.9.24)
+local READY_KEYS = { "readyEffect", "glowCombatOnly", "wsGlow", "glowFor" }   -- (glowFor: 3.0.9.24)
 local COOL_KEYS = { "dimOpacity", "desaturate", "sweepStyle", "sweepDirection", "barStyle", "barHeight", "barColor", "showCountdown",
 	"textPosition", "textSize", "countdownUnder" }
 local RANGE_KEYS = { "outOfRange", "rangeLook", "rangeColor" }
@@ -473,6 +473,30 @@ local function AppearanceRows(key, entry)
 	else
 		t[#t + 1] = OnOffRow(key, "Show Name", "showNames", nil, Pic.NONE)
 	end
+	-- (3.0.9.24, Darpriper on Discord) Show Keybind: the key from your action bars, top right (off to start). The owner:
+	-- on every icon that has a key (Combined Shocks, Shield, Weapon Imbue, a Custom Reminder's item too), not on a buff
+	-- or the Weapon Set (ShamanPower_ReadyReminders.lua R.Keys.has)
+	if SP.ReadyHasKeybind and SP.ReadyHasKeybind(entry) then
+		local k = OnOffRow(key, "Show Keybind", "showKeybind", nil, { kind = "number", text = "1" })
+		k.tip = entry.combo and "The key of the shock it shows, from your action bars, in the icon's top-right corner."
+			or "The key it has on your action bars, in the icon's top-right corner."
+		t[#t + 1] = k
+		-- (3.0.9.24, the owner 12-17: "keybind color and size please? its very small") while it's on; unset: as before
+		if Opt(key, "showKeybind") == true then
+			local auto = SP.ReadyKeybindAutoSize and SP.ReadyKeybindAutoSize(entry) or 12
+			local ks = SliderRow(key, "Keybind Size", "keySize", 8, 36, 1, auto)
+			ks.tip = "How big the key is."
+			t[#t + 1] = ks
+			local kc = ColorRow(key, entry, "Keybind Color", "keyColor", 0.9, 0.9, 0.9)
+			kc.tip = "The key's color."
+			t[#t + 1] = kc
+		end
+		t[#t + 1] = { text = "Copy Show Keybind To All Icons", onClick = function()
+			SP:ReadyReminderCopyGroup(key, { "showKeybind", "keySize", "keyColor" })
+			Row:Changed(true)
+			return true
+		end }
+	end
 	-- (3.0.9.20, Rakii on Discord 11-22) Clearcasting: the seconds it has left on the icon (off to start)
 	if entry.proc then
 		local tl = OnOffRow(key, "Time Left", "procTime", nil, { kind = "number", text = "12" })
@@ -545,6 +569,11 @@ local function ReadyRows(key, entry, groupName)
 		local co = OnOffRow(key, "Glow Only In Combat", "glowCombatOnly", nil, Pic.Glow(key))
 		co.tip = "Out of a fight the icon shows with no glow; the glow comes in a fight."
 		t[#t + 1] = co
+		-- (3.0.9.24, Sunnier on Discord: "flash once when ready... with customizable duration")
+		local gf = SliderRow(key, "Glow For (Seconds)", "glowFor", 0, 30, 1, 0,
+			function(v) v = tonumber(v) or 0; return v <= 0 and "While Ready" or string.format("%d sec", v) end)
+		gf.tip = "How long the glow plays once it's ready, then it stops. 0: the whole time it's ready, as always."
+		t[#t + 1] = gf
 	end
 	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: its Effect only while Maelstrom Weapon makes it instant
 	if entry.key == "lightningbolt" and SPCompat and SPCompat.FOREVER then
@@ -555,6 +584,12 @@ local function ReadyRows(key, entry, groupName)
 		local mh = OnOffRow(key, "Only Show At 5 Maelstrom Stacks", "mwHide", nil, Pic.PLAIN)
 		mh.tip = "The icon shows only while Maelstrom Weapon is at 5 stacks, when Lightning Bolt is instant and free. In fights too: the game shows it."
 		t[#t + 1] = mh
+	end
+	-- (3.0.9.24, Soggy on Discord) Fire Nova: dimmed while no fire totem of yours is down; off to start
+	if entry.key == "firenova" then
+		local nf = OnOffRow(key, "Dim While No Fire Totem Is Down", "noFireDim", nil, Pic.PLAIN)
+		nf.tip = "The icon is dimmed while you have no fire totem down. In fights too."
+		t[#t + 1] = nf
 	end
 	t[#t + 1] = { separator = true }
 	t[#t + 1] = CopyGroupRow(key, groupName or "When Ready", READY_KEYS)
@@ -1075,6 +1110,81 @@ local function SpecRow(key)
 		end }
 end
 
+-- ---------------------------------------------------------------------------
+-- (3.0.9.24, A123-A125) Custom Reminders, WoW: Forever (SP.ReadyCustom, in the module): the + (the end of the Custom
+-- Reminders row, its own section, always there) opens the three types, then a box
+-- for the name or ID. One that won't do keeps the box open with the reason in red. Remove Custom Reminder (an icon's menu)
+-- asks first.
+-- ---------------------------------------------------------------------------
+local Custom = {
+	ADD_TIP = "Add a reminder of your own: a spell's cooldown, a buff on you, or an item's cooldown.",
+	TYPES = {
+		{ "spell", "Spell Cooldown", "Shows when one of your spells is ready, like the reminders above. Type the spell's name or ID.",
+			"Type the ID number or Spell Name." },
+		{ "buff", "Buff On You", "Shows while a buff is on you: an enchant's proc, a trinket's buff. Type the buff's name or ID.",
+			"Type the ID number or Buff Name." },
+		{ "item", "Item Cooldown", "Shows when an item you have is ready to use again. Type the item's name or ID.",
+			"Type the ID number or Item Name." },
+	},
+}
+function Custom.On() return SPCompat and SPCompat.FOREVER and SP.ReadyCustom ~= nil end
+-- the page laid out again (a new one in the section, one gone)
+function Custom.Refresh()
+	local cfg = _G.ShamanPowerConfig
+	if cfg and cfg.RefreshCurrent then cfg:RefreshCurrent() end
+end
+-- the ID box for type t; typed and err: the box again, with what was typed and the reason it won't do
+function Custom.Ask(t, typed, err)
+	local def
+	for _, d in ipairs(Custom.TYPES) do if d[1] == t then def = d end end
+	if not def then return end
+	SP:ShowSPDialog({
+		key = "readyCustomAdd",
+		title = "Add Custom Reminder",
+		subtitle = def[2],
+		width = 420,
+		text = def[4] .. (err and ("\n\n|cffe8574a" .. err .. "|r") or ""),
+		input = { text = typed or "", maxLetters = 60 },   -- (a name or an ID)
+		buttons = {
+			{ text = "Add", onClick = function(dialog)
+				local v = dialog and dialog.GetInput and dialog:GetInput() or ""
+				local ok, why = SP.ReadyCustom.Add(t, v)
+				if ok then Custom.Refresh() return end
+				if why then Custom.Ask(t, v, why) end
+			end },
+			{ text = "Cancel" },
+		},
+	})
+end
+-- the + : the three types
+function Custom.Menu(anchor)
+	if not (Custom.On() and anchor) then return end
+	ns.ContextMenu:Open(anchor, { header = { text = "Add Custom Reminder" }, items = function()
+		local t = {}
+		for _, d in ipairs(Custom.TYPES) do
+			t[#t + 1] = { text = d[2], tip = d[3], onClick = function() Custom.Ask(d[1]); return false end }
+		end
+		return t
+	end })
+end
+-- the + tile's settings for a row (row: the row whose tile anchors the menu)
+function Custom.AddTile(getRow)
+	return { name = "Add Custom Reminder", tip = Custom.ADD_TIP, hint = "Click: add a custom reminder",
+		click = function() local r = getRow(); Custom.Menu(r and r.addButton) end }
+end
+-- Remove Custom Reminder: it asks first
+function Custom.Remove(key, name)
+	SP:ShowSPDialog({
+		key = "readyCustomRemove",
+		title = "Remove Custom Reminder",
+		text = "Remove " .. name .. "? Its settings go with it.",
+		buttons = {
+			{ text = "Remove", onClick = function() SP.ReadyCustom.Remove(key); Custom.Refresh() end },
+			{ text = "Cancel" },
+		},
+	})
+end
+
 local function MenuItems(key)
 	local entry
 	for _, e in ipairs(Ordered()) do if e.key == key then entry = e break end end
@@ -1222,11 +1332,12 @@ local function MenuItems(key)
 		items[#items + 1] = Group("When The Cooldown Resets", function() return ResetRows(key, entry) end,
 			"a tank's dodge or parry resets it: burst, word, flash, sound")
 	end
-	if not entry.imbue and not entry.shield and not entry.weaponSet and not entry.stacks and not entry.proc then
+	-- (3.0.9.24) a Custom Reminder's item has neither: no target, no mana
+	if not entry.imbue and not entry.shield and not entry.weaponSet and not entry.stacks and not entry.proc and not entry.item then
 		items[#items + 1] = Group("Out of Range", function() return RangeRows(key, entry) end,
 			"how it looks when your target is out of range")
 	end
-	if not entry.weaponSet and not entry.stacks and not entry.proc and not entry.shield then   -- (3.0.9.2)
+	if not entry.weaponSet and not entry.stacks and not entry.proc and not entry.shield and not entry.item then   -- (3.0.9.2)
 		items[#items + 1] = Group("When Out of Mana", function() return OomRows(key, entry) end,
 			"how it looks while you can't afford it")
 	end
@@ -1335,6 +1446,12 @@ local function MenuItems(key)
 		items[#items + 1] = { separator = true }
 		if #tests > 1 then items[#items + 1] = { text = "Test", label = true } end
 		for _, t in ipairs(tests) do items[#items + 1] = t end
+	end
+	if entry.custom and Custom.On() then   -- (3.0.9.24) a Custom Reminder: at the bottom
+		items[#items + 1] = { separator = true }
+		items[#items + 1] = { text = "Remove Custom Reminder",
+			tip = "Takes " .. entry.name .. " off your reminders and off the screen. Add it again any time.",
+			onClick = function() Custom.Remove(key, entry.name); return false end }
 	end
 	return items
 end
@@ -1473,6 +1590,14 @@ local function ListItems(out)
 	wipe(meta)
 	local mode = Mode()
 	Known(known)
+	if mode ~= "rows" then   -- (3.0.9.24) Free and Grid: the Custom Reminders are in their own section, not here
+		local n = 0
+		for i = 1, #known do
+			local e = known[i]
+			if not e.custom then n = n + 1; known[n] = e end
+		end
+		for i = #known, n + 1, -1 do known[i] = nil end
+	end
 	Row.def.groupLabelWidth = (mode == "free") and 0 or GUTTER
 	if mode == "free" then
 		for _, e in ipairs(known) do out[#out + 1] = e end
@@ -1727,6 +1852,50 @@ Unplaced = ns.IconRow.New({
 	empty = "Every spell is on a row.",
 })
 ns.CustomRows.readyUnplaced = Unplaced
+
+-- (3.0.9.24, A123-A125) WoW: Forever: CUSTOM REMINDERS, right under Spells: the reminders you added, so you see the
+-- ones you made apart from the built-in ones. They work as every reminder does: click, right-click, drag (Free and
+-- Grid: their order; Rows: onto a row, or down to Not On A Row, as from Not On A Row). Free and Grid leave them out
+-- of the Spells row; in Rows the rows are your screen, so they're on their rows there too.
+local customList = {}
+local CustomRow
+CustomRow = ns.IconRow.New({
+	hint = "Click: show or hide it\nRight-click: its settings\nDrag: its order, or onto a row",
+	list = function(out)
+		if not Custom.On() then return end
+		for _, e in ipairs(Known(customList)) do if e.custom then out[#out + 1] = e end end
+	end,
+	textures = function(e, out) return SP:ReadyReminderIconTextures(e.key, out) end,
+	shown = function(e) return SP.ReadyReminderOn(e) and true or false end,
+	learned = function(e) return SP.ReadyReminderKnown(e) and true or false end,
+	hasOwn = function(e) return SP:ReadyReminderHasOwn(e.key) and true or false end,
+	tooltip = TooltipBody,
+	toggle = function(e) SP:ReadyReminderSetSpell(e.key, not SP.ReadyReminderOn(e)) end,
+	menu = function(e) return MenuItems(e.key) end,
+	-- the order among them: before the one at `to` (none: the end)
+	move = function(e, to)
+		local before, n = nil, 0
+		for _, x in ipairs(CustomRow.list) do
+			if x ~= e then
+				n = n + 1
+				if n == to then before = x.key break end
+			end
+		end
+		SP:ReadyOrderMove(e.key, before)
+	end,
+	-- Rows: up onto a row of the Spells row (and on screen, as from Not On A Row), or down to Not On A Row
+	dropTargets = function() if Mode() == "rows" then return { Row, Unplaced } end end,
+	dropOut = function(e, target, cx, cy)
+		if target == Unplaced then SP:ReadyRowRemove(e.key) return end
+		if target ~= Row then return end
+		if not PlaceAt(e, cx, cy) then SP:ReadyRowPlace(e.key, nil, nil) end
+		if not SP.ReadyReminderOn(e) then SP:ReadyReminderSetSpell(e.key, true) end
+	end,
+})
+ns.CustomRows.readyCustom = CustomRow
+-- its own + (the owner, 12-09: the section is always there, with its own +)
+CustomRow.def.add = Custom.AddTile(function() return CustomRow end)
+CustomRow.def.add.shown = function() return Custom.On() and true or false end
 do
 	local proto = getmetatable(Unplaced).__index
 	-- not in Rows placement: the row draws nothing
@@ -1737,12 +1906,12 @@ do
 		end
 		return proto.Render(self, ...)
 	end
-	-- the Spells row: the module's settings watcher repaints both rows (set up on the first draw)
+	-- the Spells row: the module's settings watcher repaints the rows (set up on the first draw)
 	Row.Render = function(self, ...)
 		if not (SP.ReadyReminderSpells and SP.ReadyReminderIconTextures and SP.ReadyReminderKnown) then return nil, 0 end
 		if not self.watching and SP.ReadyReminderWatch then
 			self.watching = true
-			SP:ReadyReminderWatch(function() Row:OnSettingsChanged(); Unplaced:OnSettingsChanged() end)
+			SP:ReadyReminderWatch(function() Row:OnSettingsChanged(); Unplaced:OnSettingsChanged(); CustomRow:OnSettingsChanged() end)
 		end
 		return proto.Render(self, ...)
 	end

@@ -69,6 +69,7 @@ local SHOW_OPTION = {
 	[5] = "cdbar_show_manatide", [6] = "cdbar_show_bloodlust", [7] = "cdbar_show_imbues", [8] = "cdbar_show_shamanistic_rage",
 	[9] = "cdbar_show_elemental_mastery", [10] = "cdbar_show_rage_of_the_farseer", [11] = "cdbar_show_totemic_projection",
 	[13] = "cdbar_show_riptide",   -- (3.0.9.21; 12 is Earth Shield's settings slot, never an item here)
+	[14] = "cdbar_show_grounding",   -- (3.0.9.24)
 }
 -- the keys an item can have (Bindings.xml): its button, and the shield's and imbue's flyout
 local BINDINGS = {
@@ -78,6 +79,7 @@ local BINDINGS = {
 	[8] = { "SHAMANPOWER_CD_SHAMANISTIC_RAGE" }, [9] = { "SHAMANPOWER_CD_ELEMENTAL_MASTERY" },
 	[10] = { "SHAMANPOWER_CD_RAGE_OF_THE_FARSEER" }, [11] = { "SHAMANPOWER_CD_TOTEMIC_PROJECTION" },
 	[13] = { "SHAMANPOWER_CD_RIPTIDE" },
+	[14] = { "SHAMANPOWER_CD_GROUNDING" },
 }
 
 local function Option(group, key)
@@ -133,7 +135,7 @@ local function Setup()
 	NAMES[6] = label(2825, "Bloodlust") .. " / " .. label(32182, "Heroism")
 	SPELLS[6] = (faction == "Alliance") and 32182 or 2825
 	ICONS[6] = { SpellTexture(SPELLS[6]) }
-	for t = 2, 13 do
+	for t = 2, 14 do   -- (14: Grounding Totem, 3.0.9.24)
 		if t ~= 6 and t ~= 7 and t ~= 12 then   -- (12: Earth Shield's settings slot, not an item)
 			local ids = SpellsOf(t)
 			SPELLS[t] = ids[1]
@@ -703,13 +705,23 @@ local function MenuItems(item)
 	end
 	-- when it shows
 	if IsShieldOrImbue(t) then
-		r[#r + 1] = Choice("Show", { { "always", "Always", nil, { kind = "sweep", frac = 0.8, text = "8m" } },
-			{ "runout", "Only When Running Out", nil, { kind = "sweep", frac = 0.15, text = "45" } } }, function()
+		-- (3.0.9.24, splash on Discord) the imbue: Only When Missing, hidden while it's on your weapon, up in full color
+		-- when it's gone
+		local list = { { "always", "Always", nil, { kind = "sweep", frac = 0.8, text = "8m" } },
+			{ "runout", "Only When Running Out", nil, { kind = "sweep", frac = 0.15, text = "45" } } }
+		if t == IMBUE then list[#list + 1] = { "missing", "Only When Missing", nil, PIC.plain } end
+		r[#r + 1] = Choice("Show", list, function()
 			local v, own = Get(t, "runOutOnly")
+			local m, ownM = Get(t, "missingOnly")
+			if v and m and t == IMBUE then return "missing", own or ownM end
 			return v and "runout" or "always", own
-		end, function(v) return Set(t, "runOutOnly", v == "runout") end,
+		end, function(v)
+			if t == IMBUE then Data.Set(t, "missingOnly", (v == "missing") or nil) end
+			return Set(t, "runOutOnly", v == "runout" or v == "missing")
+		end,
 			"Only When Running Out: out of sight until it is running out, then up with its time left. Gone: up until you cast"
 			.. " it again. It keeps its place on the bar."
+			.. (t == IMBUE and " Only When Missing: hidden while your weapon has it. Up in full color when it's gone." or "")
 			.. ((FOREVER and t == SHIELD) and " On WoW: Forever your shield stays on the bar during a fight: the game doesn't tell addons when it runs out there." or ""))
 		r[#r].words = "when the button is on the bar"
 		r[#r + 1] = Slider("Running Out (Seconds Left)", 10, 300, 5, function() return Get(t, "runOutSecs") or 60 end,
@@ -787,6 +799,28 @@ local function MenuItems(item)
 			.. " Totem Bar > Bar.", PIC.none)
 		pk[#pk].words = "which bar the button sits on"
 	end
+	-- (3.0.9.24, #41, Lambert on Discord: "the totemic call right side to move them") WoW: Forever's Totemic Call: the
+	-- same choice (ShamanPower.lua TotemBarCall), and its icon moves to the other page the same way (the owner)
+	if t == 11 and SPCompat and SPCompat.FOREVER then
+		pk[#pk + 1] = Choice("Bar", { { false, "Cooldown Bar" }, { true, "Totem Bar" } }, function()
+			local v, own = Get(t, "onTotemBar")
+			return v and true or false, own
+		end, function(v)
+			local was = SP.CallOnTotemBarPage and SP:CallOnTotemBarPage()
+			Data.Set(t, "onTotemBar", v)
+			local now = SP.CallOnTotemBarPage and SP:CallOnTotemBarPage()
+			if was == now then
+				MenuRow():Changed(true)
+				return true
+			end
+			C_Timer.After(0, function()
+				if now and SP.TotemBarOpenItemMenu then SP:TotemBarOpenItemMenu("button", "totemiccall")
+				elseif SP.CooldownBarOpenItemMenu then SP:CooldownBarOpenItemMenu(t) end
+			end)
+		end, "Totem Bar: the button sits at the end of your totem bar, after Totemic Recall, and its icon and these settings"
+			.. " move to Totem Bar > Bar. Not with the Compact or Dropped Totems styles.", PIC.none)
+		pk[#pk].words = "which bar the button sits on"
+	end
 	if t == SHIELD then
 		pk[#pk + 1] = Group("Clicks", function() return ClickRows(t) end, nil, nil, "what a click on the button casts")
 	end
@@ -845,22 +879,32 @@ end
 -- Order: the item to its new place (the bar's saved order; the items this game
 -- doesn't have keep their saved places after the rest, as the old Order tab's swap did)
 -- ---------------------------------------------------------------------------
+-- an item whose icon is on Totem Bar > Bar instead of this row (its Bar choice: Totem Bar): Totemic Recall, and
+-- WoW: Forever's Totemic Call (3.0.9.24)
+local function AwayOnTotemBar(t)
+	if t == RECALL then return SP.RecallOnTotemBarPage ~= nil and SP:RecallOnTotemBarPage() end
+	if t == 11 then return SP.CallOnTotemBarPage ~= nil and SP:CallOnTotemBarPage() end
+	return false
+end
+
 local function MoveItem(item, index)
 	if InCombatLockdown() or not SP.GetCooldownBarOrder then return end
 	local order = SP:GetCooldownBarOrder()
-	-- (Totemic Recall on the totem bar is not in this row: the row's places are counted without it,
-	-- and it keeps its own place in the saved order)
-	local recallAt
-	if SP.RecallOnTotemBarPage and SP:RecallOnTotemBarPage() then
-		for i, x in ipairs(order) do if x == RECALL then recallAt = i break end end
-		if recallAt then table.remove(order, recallAt) end
+	-- (an item on the totem bar is not in this row: the row's places are counted without it, and it keeps its
+	-- own place in the saved order)
+	local away = {}
+	for i = #order, 1, -1 do
+		if AwayOnTotemBar(order[i]) then
+			table.insert(away, 1, { i, order[i] })
+			table.remove(order, i)
+		end
 	end
 	local from
 	for i, x in ipairs(order) do if x == item.key then from = i break end end
 	if not from then return end
 	table.remove(order, from)
 	table.insert(order, math.max(1, math.min(#order + 1, index)), item.key)
-	if recallAt then table.insert(order, math.min(recallAt, #order + 1), RECALL) end
+	for _, a in ipairs(away) do table.insert(order, math.min(a[1], #order + 1), a[2]) end
 	local seen = {}
 	for _, x in ipairs(order) do seen[x] = true end
 	for _, x in ipairs(SP.opt.cooldownBarOrder or {}) do
@@ -878,9 +922,9 @@ Row = ns.IconRow.New({
 	hint = "Click: show or hide it\nRight-click: its settings\nDrag: move it",
 	list = function(out)
 		Setup()
-		local away = SP.RecallOnTotemBarPage and SP:RecallOnTotemBarPage()   -- (Totemic Recall: on Totem Bar > Bar)
 		for _, t in ipairs(SP.GetCooldownBarOrder and SP:GetCooldownBarOrder() or {}) do
-			if not (away and t == RECALL) then out[#out + 1] = { key = t, name = NAMES[t] or ("Item " .. t) } end
+			-- (Totemic Recall, Totemic Call: on Totem Bar > Bar while they sit on the totem bar)
+			if not AwayOnTotemBar(t) then out[#out + 1] = { key = t, name = NAMES[t] or ("Item " .. t) } end
 		end
 	end,
 	textures = function(item, out)
@@ -914,20 +958,24 @@ ns.CustomRows.cdbarIcons = Row
 ns.CdbarRow = Row
 SP.CooldownBarRow = Row   -- (the test round and the renderer reach the row here)
 
--- Totemic Recall on the totem bar: Totem Bar > Bar's Buttons row shows its icon with these (row: that row,
--- which the menu then redraws)
-ns.CdbarRecall = {
-	name = function() Setup() return NAMES[RECALL] or "Totemic Recall" end,
-	icon = function() Setup() return ICONS[RECALL] and ICONS[RECALL][1] end,
-	shown = function() return ShownOnBar(RECALL) end,
-	learned = function() return Learned(RECALL) end,
-	hasOwn = function() return SP.CdItemHasOwn and SP:CdItemHasOwn(RECALL) or false end,
-	toggle = function() OptSet(I, SHOW_OPTION[RECALL], not ShownOnBar(RECALL)) end,
-	menu = function(row, item)
-		ns.CdbarMenuRow = row
-		return MenuItems({ key = RECALL, name = item and item.name })
-	end,
-}
+-- Totemic Recall (and WoW: Forever's Totemic Call, 3.0.9.24) on the totem bar: Totem Bar > Bar's Buttons row shows
+-- its icon with these (row: that row, which the menu then redraws)
+local function TotemBarIcon(t, fallback)
+	return {
+		name = function() Setup() return NAMES[t] or fallback end,
+		icon = function() Setup() return ICONS[t] and ICONS[t][1] end,
+		shown = function() return ShownOnBar(t) end,
+		learned = function() return Learned(t) end,
+		hasOwn = function() return SP.CdItemHasOwn and SP:CdItemHasOwn(t) or false end,
+		toggle = function() OptSet(I, SHOW_OPTION[t], not ShownOnBar(t)) end,
+		menu = function(row, item)
+			ns.CdbarMenuRow = row
+			return MenuItems({ key = t, name = item and item.name })
+		end,
+	}
+end
+ns.CdbarRecall = TotemBarIcon(RECALL, "Totemic Recall")
+ns.CdbarCall = TotemBarIcon(11, "Totemic Call")
 
 -- SP:CooldownBarOpenItemMenu(type, path): the settings window on the Cooldown Bar page with
 -- that item's menu open once the row is drawn
@@ -956,7 +1004,7 @@ local RESET_SHARED = { "cdbarRunOutOnly", "cdbarRunOutReady", "cdbarRunOutSecs",
 	"cdbarShieldRightClickOther", "totemicCallOnTotemBar", "cooldownBarOrder" }
 local RESET_SHOWN = { "cdbarShowShields", "cdbarShowRecall", "cdbarShowReincarnation", "cdbarShowNS", "cdbarShowManaTide",
 	"cdbarShowBloodlust", "cdbarShowImbues", "cdbarShowShamanisticRage", "cdbarShowElementalMastery",
-	"cdbarShowRageOfTheFarseer", "cdbarShowTotemicProjection", "cdbarShowRiptide" }
+	"cdbarShowRageOfTheFarseer", "cdbarShowTotemicProjection", "cdbarShowRiptide", "cdbarShowGrounding" }
 local EARTH_SHIELD, EARTH_NAMES = 12, { "runOutSecs", "cueRunning", "cueRunningStyle" }
 function SP.CooldownBarResetPage(sp)
 	if InCombatLockdown() or not sp.opt then return end
@@ -970,7 +1018,7 @@ function SP.CooldownBarResetPage(sp)
 	-- each item's own looks a theme holds (Appearance > Themes) stay: the theme stays as it is
 	local looks = sp.CdItemThemeLooks or {}
 	if sp.CdItemHasOwn and sp.ResetCdItem then
-		for _, t in ipairs(sp.CDBAR_ITEM_TYPES or { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 }) do
+		for _, t in ipairs(sp.CDBAR_ITEM_TYPES or { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 }) do
 			if sp:CdItemHasOwn(t) then
 				local keep
 				for _, look in ipairs(looks) do

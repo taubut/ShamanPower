@@ -44,8 +44,9 @@ do
 		a.tb_bar_size = twin(scale, { name = "Bar Size", width = 1.0,
 			desc = "How big the totem bar is. The same as Scale on Appearance > Totem Bar." })
 		-- (3.0.9.2, the owner: room for the glows) the space between its buttons: Button Spacing on Appearance > Totem Bar
-		a.tb_bar_spacing = { type = "range", width = 1.0, name = "Space Between Icons", min = 0, max = 20, step = 1,
-			desc = "The space between the totem bar's buttons, in pixels, so glows have room. The same as Button Spacing on Appearance > Totem Bar.",
+		-- (3.0.9.24, Raylan) below 0 the buttons overlap, so their borders meet instead of doubling
+		a.tb_bar_spacing = { type = "range", width = 1.0, name = "Space Between Icons", min = -6, max = 20, step = 1,
+			desc = "The space between the totem bar's buttons, in pixels, so glows have room. Below 0 the buttons overlap, so their borders meet. The same as Button Spacing on Appearance > Totem Bar.",
 			get = function() return SP.opt.totemBarPadding or 2 end,
 			set = function(_, v) SP.opt.totemBarPadding = v; SP:UpdateRoster() end }
 		SP.OrderSettingsBands(bar, {
@@ -75,8 +76,8 @@ do
 		SP.OrderSettingsBands(d, {
 			{ header = "td_header", name = "Totem Duration", keys = { "duration_desc", "duration_bar_position", "duration_bar_height",
 				"duration_bar_opacity", "duration_bar_background", "barGradient", "barGradient_direction", "barGradient_own",
-				"barGradient_color1", "barGradient_color2", "barGradient_fade", "barGradient_dir_duration", "show_duration_text",
-				"duration_text_size", "totem_timer_colors" } },
+				"barGradient_color1", "barGradient_color2", "barGradient_fade", "barGradient_dir_duration", "duration_sweep",
+				"show_duration_text", "duration_text_size", "totem_timer_colors" } },
 			{ header = "cd_header", name = "Cooldown", keys = { "cd_desc", "show_totem_cooldowns", "totem_cooldown_sweep", "totem_cooldown_edge",
 				"totem_cooldown_text", "totem_cooldown_numbers_note", "totem_cooldown_numbers_button", "totem_cooldown_text_color",
 				"totem_countdown_colors" } },

@@ -84,6 +84,8 @@ local function collect()
 	for _, b in ipairs(SP.AllCompactCallButtons and SP:AllCompactCallButtons() or {}) do
 		if b:IsShown() and b.spBinding then add(b, b.spBinding, b.spLabel) end
 	end
+	-- (3.0.9.24) Show Extra Totem Bars: each bar's Drop All (its Call's key), totems and flyout totems
+	for _, it in ipairs(SP.CallBarKeyButtons and SP:CallBarKeyButtons() or {}) do add(it[1], it[2], it[3]) end
 	add(_G["ShamanPowerEarthShieldBtn"], "SHAMANPOWER_EARTH_SHIELD", "Earth Shield")   -- (Compact: the Earth Shield line)
 	-- Compact's Your Shield Line: its own binding action, so the core's override click presses the
 	-- click that casts (SetupKeybindings, KeyMouseButton). Only while the line is on: off, its key does nothing
@@ -684,6 +686,19 @@ do
 		if vis.args.flyout_hover_key then
 			SP.OptionCustomRow = SP.OptionCustomRow or {}
 			SP.OptionCustomRow[vis.args.flyout_hover_key] = "keybox_flyout_hover"
+		end
+		-- (3.0.9.24, #24) Rebind Middle-Click Pop-Out: the same key box
+		if vis.args.popout_hover_key then
+			SP.OptionCustomRow = SP.OptionCustomRow or {}
+			SP.OptionCustomRow[vis.args.popout_hover_key] = "keybox_popout"
+		end
+		-- (3.0.9.24, #42) each Totem Wheel's key: the same key box
+		for w = 1, 4 do
+			local row = vis.args["wheel_key_" .. w]
+			if row then
+				SP.OptionCustomRow = SP.OptionCustomRow or {}
+				SP.OptionCustomRow[row] = "keybox_wheel" .. w
+			end
 		end
 	end
 end

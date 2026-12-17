@@ -5,6 +5,10 @@
 -- WoW: Forever in a fight (your buffs hidden from addons): a shield cast puts it up, Shield Charges' Cooldown Manager
 -- hook (SP:ReadyShieldHook) says when it went; with neither, the last answer holds until the fight ends.
 local SP = ShamanPower
+-- (3.0.9.24) new players start in Rows: this checks Free placement's default spot, as every older player has it
+ShamanPower_ReadyReminders.arrange = "free"
+for _, f in pairs(SP.readyReminderFrames or {}) do f.gridAnchored = nil end
+SP:UpdateAllReadyReminderAppearance(); SP:UpdateReadyReminders()
 local W = __sim.W
 local e
 for _, x in ipairs(SP.ReadyReminderSpells or {}) do if x.key == "shield" then e = x end end
@@ -85,6 +89,16 @@ local _, _, _, sx = f:GetPoint()
 local _, _, _, ex = es:GetPoint()
 check("its default spot is just left of the row's first icon", type(sx) == "number" and type(ex) == "number" and ex - sx > 40 and ex - sx < 80,
 	tostring(sx) .. " vs " .. tostring(ex))
+if SPCompat.FOREVER then
+	-- (3.0.9.24, Miska's PR) Totemic Recall: one step past Shield, so no other icon's spot moved
+	local rc = SP.readyReminderFrames.recall or SP:CreateReadyReminderFrame((function()
+		for _, x in ipairs(SP.ReadyReminderSpells) do if x.key == "recall" then return x end end
+	end)())
+	local _, _, _, rx, ry = rc:GetPoint()
+	local _, _, _, _, sy = f:GetPoint()
+	check("Totemic Recall's default spot: one step left of Shield's", type(rx) == "number" and math.abs((sx - rx) - 56) < 0.5 and ry == sy,
+		tostring(rx) .. "," .. tostring(ry) .. " vs " .. tostring(sx) .. "," .. tostring(sy))
+end
 
 if SPCompat.FOREVER then
 	-- in a fight: the game hides your buffs; no answer is never "missing"

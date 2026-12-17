@@ -1,0 +1,11 @@
+## Interface: 20506
+## Author: taubut
+## Title: |cff0070ddShamanPower|r |cffffd200[Totem Wheel]|r
+## Version: 3.0.9.24
+## IconTexture: Interface\Icons\ClassIcon_Shaman
+## Notes: Hold a key: a ring of your totems opens at your cursor. Let go over one to drop it.
+## Dependencies: ShamanPower
+## LoadOnDemand: 0
+## DefaultState: enabled
+
+ShamanPower_TotemWheel.lua

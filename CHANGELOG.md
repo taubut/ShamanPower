@@ -1,5 +1,57 @@
 # ShamanPower Changelog
 
+## v3.0.9.24 (2026-12-17)
+
+### After updating
+- After updating, fully close and restart the game once: 3.0.9.24 adds a new module (Totem Wheel) and new key bindings, and a /reload alone does not load them.
+
+### New
+- **Totem Wheel** (Bars > Totem Wheel, a new module): hold a key and a ring of your totems opens at your cursor. Move toward one and let go to drop it; let go in the middle and nothing happens. It works in fights. You have four wheels, called Wheel 1 to Wheel 4 until you rename them, each with its own key (Keys on the same page, or General > Keybinds). Drag a totem from All Your Totems up onto a wheel: the same totem can go on as many wheels as you like. Click a wheel's name to rename it, turn it on or off, and pick what letting go does (Cast On Release, Set As Main Totem). Pick the look by picture: Background (Solid, See-Through, None), Pointing At A Totem (Blue Edge, Gray Out The Others), The Middle's Circle (Circle, No Circle, Nothing) and In The Middle (Logo + Name, Logo Only, Name Only), plus Background Opacity and Icon Size. Show Totem Cooldown Timers (off to start) shows each totem's cooldown on the wheel as a Clock Sweep, Vertical - Grays Out, Vertical - Fills Back In or the time only, with Sweep Direction, Clock Sweep Edge and Show Cooldown Time. The page has a live preview.
+- **Show Keybind on Ready Reminders** (right-click an icon > Appearance): the key it has on your action bars, in the icon's top-right corner. It's on every reminder you press something for: spells, Combined Shocks (the key of the shock it shows), Shield, Weapon Imbue and a Custom Reminder's item. Keybind Size and Keybind Color are right under it, and Copy Show Keybind To All Icons copies all three. Off to start.
+- **Custom Reminders** (Ready Reminders > Icons > Add Custom Reminder): a reminder of your own for a spell's cooldown, a buff on you or an item's cooldown. Type its name or ID.
+- **Nameplate Buffs** (Party Buff Tracker > Nameplate Buffs): out in the world, friendly players show the buffs your totems give them on their nameplate, with Position and Icon Size and a live preview. It needs WoW's friendly nameplates on, and it shows nothing in dungeons. Off to start.
+- **Time Left Sweep** (Totem Bar > Duration Bars): a clock sweep on each totem for the time it has left. Darkens As It Runs Out or Clears As It Runs Out.
+- **Number Keys In Open Flyouts** (General > Keybinds): while a totem flyout is open, its totems show 1, 2, 3 and so on, and those keys drop them, in fights too. Closing the flyout gives the keys back to your action bars.
+- **Totemic Call on the totem bar (WoW: Forever)** (Cooldown Bar: right-click Totemic Call > Bar > Totem Bar): it sits at the end of your totem bar after Totemic Recall, with its cooldown and key, and its icon and settings move to Totem Bar > Bar. Not with the Compact or Dropped Totems styles.
+- **Drag Drop All, Totemic Recall and Totemic Call** (Totem Bar > Bar): each one can go at the start or the end of the totem bar.
+- **Suggest Totemic Call or Totemic Recall (WoW: Forever):** marks whichever costs less mana: Totemic Call to move your totems, or Totemic Recall (after its 25% refund) and dropping them again. On the Cooldown Bar (right-click Totemic Call or Totemic Recall: Mana Recommendation, Recommendation Text and Recommendation Border) and on the Totemic Call and Totemic Recall Ready Reminders.
+- **Mana Bar: Next Cast Mark Color and Show Time Left** (Bars > Mana Bar): pick the Next Cast Mark's color and opacity so it's easier to see, and show the seconds left on the Mana Tide and mana potion icons while they cool down.
+- **Tint Red When Your Target Is Out of Range** (Appearance > Colors & Borders > Out of Range Tint): the totem bar and Drop All turn red while your enemy target is past Lightning Bolt's range (30 yards), so you know your totems won't reach the melee around it. Off to start.
+- **Red Out of Range** (a totem's right-click menu on Totem Bar > Bar): the Out of Range look can be Red or Red + Glow, not only gray.
+- **Totem Range Tracker: When Missing** (right-click a totem): Look Red, and an Effect (Glow, Pulse or both) with its own Glow Color. Icon Size goes up to 120, and bigger icons get bigger MISSING text.
+- **Totem Range Tracker: Exclude My Own Totem** (right-click a totem): it hides while you have that totem down yourself.
+- **Grounding Totem on the Cooldown Bar** (Cooldown Bar > Items, off to start), with its own key in Key Bindings and Keybind Mode.
+- **Weapon Imbue: Only When Missing** (Cooldown Bar: right-click Weapon Imbue > Show): hidden while the imbue is on your weapon, back in full color when it's gone.
+- **Purge sound** (Target Tracker: right-click Purge > When You Can Purge > Play Sound, off to start), with its own Sound and Volume. A friendly target's buffs stay quiet.
+- **Elemental Devastation (WoW: Forever)** (Ready Reminders, off to start): shows while its buff is on you, like Clearcasting.
+- **Lightning Mastery's buff (WoW: Forever)** (Ready Reminders: right-click Lightning Mastery > its Buff > Buff Display): its 15 seconds show on the icon, and Wings is a choice, as on Stormstrike. Off to start.
+- **Glow For (Seconds)** (Ready Reminders: right-click an icon > When Ready): the ready glow stops after that long and plays again the next time it's ready. 0 keeps it as before.
+- **Fire Nova: Dim While No Fire Totem Is Down** (Ready Reminders: right-click Fire Nova > When Ready, off to start).
+- **Rebind Middle-Click Pop-Out** (General > Keybinds): set a key and middle-click stops popping out; the key pops out what's under the mouse.
+- **SP_DropAll Macro: Hold Shift to Recall Totems** (Totem Bar > Macros, off to start): hold Shift when you press your SP_DropAll macro to cast Totemic Recall instead of the next totem.
+- **SP_Ancestors and SP_Spirits (WoW: Forever)** (Totem Bar > Macros): with an extra totem bar on, Create Macros makes Drop All macros for Call of the Ancestors and Call of the Spirits.
+- **Spacing below 0** (Totem Bar): Spacing goes down to -6, so the icons sit closer and their borders meet instead of doubling. On the extra bars too.
+
+### Changes
+- **Ready Reminders:** new players start with their reminders in Rows, and a reminder you turn on goes on the end of the last row. If you already use Ready Reminders, your layout stays as it is.
+- **Duration Bar Position: None:** the time now shows right under each icon (Above Bar: right above it), on Dropped Totems and the extra bars too.
+- **Shield Charges (WoW: Forever):** picking something that needs the Cooldown Manager (a While Shield Is Missing Effect, Show Only When Missing, or Shield Sound Volume under 100) turns on Set Up The Cooldown Manager, or opens its setup window once.
+- **Maelstrom Weapon's Sound (WoW: Forever):** on your own Cooldown Manager layout, turning it on adds Maelstrom Weapon to Tracked Buffs in the layout you use (after a reload), so the sound plays. Nothing else in your layout moves.
+- **Call Flyout on Drop All (WoW: Forever)** grays out while the extra totem bars show, and its tooltip says why.
+
+### Fixes
+- **Expiring Alerts (WoW: Forever):** a totem could be called Destroyed, with an alert and a chat line, while it was still down: right after you dropped it, or after dropping one totem over another (Poison Cleansing over Mana Spring, Grounding over Grounding, Call of the Elements over four totems). It's only called Destroyed when it's really gone now, and totems that are down no longer get a stuck crack.
+- **Dropped Totems:** your Drop All key works again with this style.
+- **Keybind Mode (WoW: Forever):** the extra totem bars' Drop All, totems and flyout totems take keys now, and their keys show on the buttons.
+- **Macros (WoW: Forever):** ShamanPower thought your character macros were full at 18, so new macros like SP_Ancestors and SP_Spirits could go into General. It uses the game's real limits now (30 per character), and it still never overwrites your own macros.
+- **Shield Charges:** with a While Shield Is Missing Effect picked, While Shield Is Active hid the display while your shield was missing, so the Effect never played. It plays now.
+- **Shield Charges:** the shield drop sound follows Expiring Alerts' Alert Volume on both games.
+- **Totem bar (TBC Anniversary):** with Totemic Recall on the bar, the last button sat outside the bar's frame (its Unlock UI box was too short).
+
+### Thanks
+- Thanks to Miska for Suggest Totemic Call or Totemic Recall.
+- Thanks to Diex1000, Darpriper, MozartXD, Doubt, isak, Dumb, Lambert, Turtle, Trevan, Joonetic, Roblock, denko, Raylan, splash, Sunnier, Soggy, Darth Whispers, Jodahllia2, Mravci, Kohi, corrado, Klown and 하랑 for the ideas and reports.
+
 ## v3.0.9.23 (2026-12-07)
 
 ### Fixes

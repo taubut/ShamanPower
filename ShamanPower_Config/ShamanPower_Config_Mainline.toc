@@ -1,7 +1,7 @@
 ## Interface: 120100, 16001
 ## Author: taubut
 ## Title: |cff0070ddShamanPower|r |cffffd200[Config UI]|r
-## Version: 3.0.9.23
+## Version: 3.0.9.24
 ## IconTexture: Interface\Icons\ClassIcon_Shaman
 ## Notes: New options UI and totem assignment window for ShamanPower.
 ## Dependencies: ShamanPower
@@ -31,6 +31,7 @@ ShieldIcons.lua
 HealingIcons.lua
 LoadoutIcons.lua
 TotemBarIcons.lua
+WheelIcons.lua
 TrackerIcons.lua
 AlertIcons.lua
 ControllerButtons.lua

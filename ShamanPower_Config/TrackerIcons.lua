@@ -651,15 +651,16 @@ do
 	local SHOWS = { { "always", "Always" }, { "notmissing", "While Totem Is Down" }, { "inrange", "Only While I'm in Range" },
 		{ "outofrange", "Only While I'm Out of Range" } }   -- (3.0.9.20, Vetax)
 	local OOR_LOOKS = { { "red", "Red (Grayed With a Red Film)" }, { "gray", "Gray" }, { "dim", "Dim" }, { "none", "Full Color" } }
-	local MISS_LOOKS = { { "gray", "Gray" }, { "dim", "Dim" }, { "none", "Full Color" } }
+	local MISS_LOOKS = { { "gray", "Gray" }, { "red", "Red (Grayed With a Red Film)" }, { "dim", "Dim" }, { "none", "Full Color" } }   -- (Red: 3.0.9.24)
 	local GROUP_KEYS = {
 		Appearance = { "iconSize", "opacity", "showName", "statusText" },
 		["When In Range"] = { "inEffect", "inGlowShape", "inGlowColor" },
 		["When Out of Range"] = { "oorLook", "oorEffect", "oorGlowShape", "oorGlowColor" },
-		["When Missing"] = { "missingLook" },
+		["When Missing"] = { "missingLook", "missingEffect", "missingGlowShape", "missingGlowColor" },
 	}
-	local ALL_KEYS = { "showMode", "iconSize", "opacity", "showName", "statusText", "glowShape",
-		"inEffect", "inGlowShape", "inGlowColor", "oorLook", "oorEffect", "oorGlowShape", "oorGlowColor", "missingLook" }
+	local ALL_KEYS = { "showMode", "excludeOwn", "iconSize", "opacity", "showName", "statusText", "glowShape",
+		"inEffect", "inGlowShape", "inGlowColor", "oorLook", "oorEffect", "oorGlowShape", "oorGlowColor", "missingLook",
+		"missingEffect", "missingGlowShape", "missingGlowColor" }
 	local COPY_NAMES = { ["When In Range"] = "In Range Effects", ["When Out of Range"] = "Out of Range Look",
 		["When Missing"] = "Missing Look" }
 
@@ -767,11 +768,16 @@ do
 		items[#items + 1] = Choice("Show", SHOWS, Get(id, "showMode"), Put(id, "showMode"),
 			"Always: it shows the whole time. While Totem Is Down: hidden while no one has it down. Only While I'm in Range: it shows only while you have its buff."
 				.. " Only While I'm Out of Range: it shows only while the totem is down and you don't have its buff.")
+		-- (3.0.9.24, the owner) hidden while you have this totem down yourself (ShamanPower_SPRange.lua SPRangeShownByMode)
+		items[#items + 1] = Menu.OnOff("Exclude My Own Totem", Get(id, "excludeOwn"),
+			function(v) return Set(id, "excludeOwn", v and true or nil) end,
+			"Hidden while you have this totem down yourself, so you only watch another shaman's. It comes back when yours is gone.")
 		items[#items + 1] = SEP
 		items[#items + 1] = { text = "Appearance", label = true }
 		items[#items + 1] = Menu.Group("Appearance", function()
 			local t = {
-				Slider("Icon Size", 20, 60, 1, Get(id, "iconSize"), function(v) SP:SetSPRangeIconOpt(id, "iconSize", v) end),
+				-- (3.0.9.24: up to 120, was 60)
+				Slider("Icon Size", 20, 120, 1, Get(id, "iconSize"), function(v) SP:SetSPRangeIconOpt(id, "iconSize", v) end),
 				Slider("Opacity", 0.1, 1, 0.05, Get(id, "opacity"), function(v) SP:SetSPRangeIconOpt(id, "opacity", v) end, nil, true),
 				Menu.OnOff("Show Name", Get(id, "showName"), Put(id, "showName"), "The totem's short name under its icon."),
 				Menu.OnOff("Show Out of Range and Missing Text", Get(id, "statusText"), Put(id, "statusText"),
@@ -797,6 +803,7 @@ do
 		items[#items + 1] = Menu.Group("When Missing", function()
 			local t = { Choice("Look", MISS_LOOKS, Get(id, "missingLook"), Put(id, "missingLook"),
 				"How the icon looks while no one has the totem down. Gray is the overlay's look as it always was.") }
+			Join(t, EffectRows(id, name, "missingEffect", "missingGlowColor", "while no one has it down", "missingGlowShape"))   -- (3.0.9.24)
 			t[#t + 1] = SEP
 			return Join(t, CopyRows(id, "When Missing"))
 		end, nil, nil, "no one has it down")

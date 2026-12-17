@@ -1890,11 +1890,11 @@ Cards.PREFIX = "SPT1:"
 -- looks only: an item's effects, Show and flyout are never part of one.
 Cards.CD_ITEM_LOOKS = {
 	{ "buttonStyle", "Button Style", { 1, 7 }, { mirror = true, normal = true, totemtimers = true, single = true, dynamic = true, grid = true } },
-	{ "sweep", "Sweep", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 }, { none = true, greys = true, fills = true, radial = true } },
-	{ "sweepDirection", "Sweep Direction", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 }, { top = true, bottom = true } },
-	{ "progressBar", "Progress Bar", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 } },
-	{ "progressColor", "Progress Bar Color", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 } },
-	{ "timeOnIcon", "Time Left On The Icon", { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13 } },   -- (13: Riptide, 3.0.9.21)
+	{ "sweep", "Sweep", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 }, { none = true, greys = true, fills = true, radial = true } },
+	{ "sweepDirection", "Sweep Direction", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 }, { top = true, bottom = true } },
+	{ "progressBar", "Progress Bar", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 } },
+	{ "progressColor", "Progress Bar Color", { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 } },
+	{ "timeOnIcon", "Time Left On The Icon", { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 } },   -- (13: Riptide, 3.0.9.21; 14: Grounding, 3.0.9.24)
 	{ "ankhCount", "Ankh Count", { 3 } },
 	{ "chargeCount", "Charge Count", { 1 } },
 	{ "colorCount", "Color The Count", { 1 } },

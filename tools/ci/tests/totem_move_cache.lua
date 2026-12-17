@@ -40,3 +40,4 @@ local ok, err = pcall(function()
 end)
 MB.CastCost = original
 if not ok then error(err) end
+finish()

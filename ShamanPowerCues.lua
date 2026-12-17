@@ -1211,7 +1211,8 @@ function SP:RunOutImbue(btn, hasMain, hasOff, mainID, offID, mainLeft, offLeft)
 	else
 		state = "plenty"
 	end
-	decideShown(btn, state ~= "plenty")
+	-- (3.0.9.24) Only When Missing: up only while it's gone (running out still counts as on your weapon)
+	if self:CdItemOpt(t, "missingOnly") then decideShown(btn, state == "gone") else decideShown(btn, state ~= "plenty") end
 	local least = mL
 	if oL and (not least or oL < least) then least = oL end
 	local style, where = wantedLook(t, state)
@@ -1410,7 +1411,8 @@ function SP:RunOutCooldown(btn, cooling, left)
 		if btn.spellID == 36936 then
 			want = (state ~= "cooling" or unknown) and self:AnyTotemDown()
 		elseif btn.spellID == 20608 and not want then
-			want = (GetItemCount and GetItemCount(17030) or 1) == 0
+			-- (no Ankh: up, unless WoW: Forever's Reagent Economy means it needs none, 3.0.9.24)
+			want = (GetItemCount and GetItemCount(17030) or 1) == 0 and not (self.AnkhNotNeeded and self:AnkhNotNeeded())
 		end
 		decideShown(btn, want)
 	elseif btn._roHidden or btn._roMouseOff then

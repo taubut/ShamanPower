@@ -4387,3 +4387,410 @@ SP:OnOnOff(function(off)
 		SP:EnableUpdateSubsystem("partyRange")   -- as SetupPartyRangeDots leaves it
 	end
 end)
+
+-- ============================================================================
+-- (3.0.9.24, #38, MozartXD on Discord: his totem buffs on friendly nameplates when out in the world) Nameplate
+-- Buffs: your totems' buffs as small icons on each friendly player's nameplate, so you see who's in range of what
+-- you dropped (a missing icon: out of that totem's range). Only yours (the "PLAYER" filter: the game marks a buff
+-- from your own totem as yours, as the dots read it). Out in the world only: WoW keeps friendly nameplates to
+-- itself in dungeons and raids. Settings: opt.plateBuffs (enabled, position "above" / "left" / "right", size).
+-- WoW: Forever: one game-drawn aura container per plate (an aura group: the icons packed in a row, nothing read,
+-- in fights too), made ahead out of combat and handed out as plates come; Anniversary (or no container): the
+-- plate's buffs read and drawn here. All in this block: no file-level locals (SP.PlateBuffs).
+-- ============================================================================
+do
+	local PB = { used = {}, pool = {}, waiting = {}, ids = {}, idset = {}, on = false }
+	SP.PlateBuffs = PB
+	PB.Buff = UnitBuff   -- (the module's reader; a field, so tools/ci/tests/plate_buffs.lua can stand in for it)
+	local secret = issecretvalue or function() return false end
+	local POOL = 12   -- containers made ahead (WoW: Forever makes them out of combat only)
+	local MAX = 8     -- icons on one plate at most
+
+	function PB.O()
+		SP:EnsureProfileTable("plateBuffs")
+		return SP.opt.plateBuffs
+	end
+	function PB.Size() return math.max(10, math.min(40, tonumber(PB.O().size) or 18)) end
+	-- every rank of every totem buff (the dots' own sets)
+	function PB.BuildIDs()
+		wipe(PB.ids); wipe(PB.idset)
+		for _, set in pairs(SP.TotemBuffIDSets or {}) do
+			for id in pairs(set) do
+				if not PB.idset[id] then PB.idset[id] = true; PB.ids[#PB.ids + 1] = id end
+			end
+		end
+		table.sort(PB.ids)
+	end
+	-- on, a shaman, ShamanPower on, out in the world
+	function PB.Wanted()
+		local o = SP.opt and SP.opt.plateBuffs
+		if not (o and o.enabled == true) then return false end
+		if select(2, UnitClass("player")) ~= "SHAMAN" then return false end
+		if SP.IsOff and SP:IsOff() then return false end
+		if SP.PartyBuffOff and SP:PartyBuffOff() then return false end
+		local inInstance = IsInInstance()
+		return not (not secret(inInstance) and inInstance)
+	end
+	function PB.FriendlyPlayer(unit)
+		if secret(unit) or type(unit) ~= "string" then return false end
+		local isPlayer = UnitIsPlayer(unit)
+		local friend = UnitIsFriend("player", unit)
+		local me = UnitIsUnit(unit, "player")
+		if secret(isPlayer) or secret(friend) or secret(me) then return false end
+		return isPlayer and friend and not me
+	end
+	-- WoW: Forever's containers, when this client has them (the sim doesn't: the icons are read there)
+	function PB.Engine()
+		if PB.engine ~= nil then return PB.engine end
+		PB.engine = false
+		if not SPCompat.FOREVER then return false end
+		if C_AddOns and C_AddOns.LoadAddOn then pcall(C_AddOns.LoadAddOn, "Blizzard_AuraContainer") end
+		local ok, c = pcall(CreateFrame, "AuraContainer", nil, UIParent, "CustomAuraContainerTemplate")
+		if ok and c and type(c.AddAuraGroup) == "function" and type(c.SetUnit) == "function" then
+			PB.engine = true
+			pcall(c.SetEnabled, c, false)
+			c:Hide()
+		end
+		return PB.engine
+	end
+	-- an icon: the buff's picture in a 1 px black edge
+	function PB.Icon(parent, size)
+		local b = CreateFrame("Frame", nil, parent)
+		b:SetSize(size, size)
+		local edge = b:CreateTexture(nil, "BACKGROUND")
+		edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1)
+		edge:SetColorTexture(0, 0, 0, 1)
+		b.tex = b:CreateTexture(nil, "ARTWORK")
+		b.tex:SetAllPoints(b)
+		b.tex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		return b
+	end
+	function PB.NewEntry()
+		if InCombatLockdown() then return nil end
+		local e = {}
+		e.holder = CreateFrame("Frame", nil, UIParent)
+		e.holder:SetSize(1, 1)
+		e.holder:SetFrameStrata("LOW")
+		e.holder:Hide()
+		local size = PB.Size()
+		if PB.Engine() then
+			local ok, c = pcall(CreateFrame, "AuraContainer", nil, e.holder, "CustomAuraContainerTemplate")
+			if not (ok and c) then return nil end
+			local okG = pcall(c.AddAuraGroup, c, "plate", "HELPFUL|PLAYER", {
+				candidateFilters = { includeSpellIDs = PB.ids }, maxFrameCount = MAX,
+				layout = { elementSpacing = 2, elementWidth = size, elementHeight = size },
+				initializeFrame = function(button)
+					button:SetSize(size, size)
+					button:EnableMouse(false)
+					local edge = button:CreateTexture(nil, "BACKGROUND")
+					edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1)
+					edge:SetColorTexture(0, 0, 0, 1)
+					local t = button:CreateTexture(nil, "ARTWORK")
+					t:SetAllPoints(button)
+					t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+					pcall(button.SetIcon, button, t)   -- the game paints the buff's picture
+				end,
+			})
+			if not okG then return nil end
+			pcall(c.SetUnit, c, "none")
+			pcall(c.SetEnabled, c, true)
+			e.c = c
+		else
+			e.icons = {}
+			e.watch = CreateFrame("Frame")
+			e.watch:SetScript("OnEvent", function() PB.Read(e) end)
+		end
+		e.size = size
+		return e
+	end
+	function PB.FillPool()
+		if InCombatLockdown() or not PB.Engine() then return end
+		local have = #PB.pool
+		for _ in pairs(PB.used) do have = have + 1 end
+		for _ = have + 1, POOL do
+			local e = PB.NewEntry()
+			if not e then break end
+			PB.pool[#PB.pool + 1] = e
+		end
+	end
+	-- the spot: above the name, or left / right of the health bar (as the Target Tracker's rows sit); false while
+	-- the plate has no parts yet
+	function PB.Place(e)
+		local plate = e.plate
+		local uf = plate and plate.UnitFrame
+		local bar = uf and uf.HealthBarsContainer
+		local pos = PB.O().position
+		local h = e.holder
+		h:ClearAllPoints()
+		local ok
+		if not bar then
+			-- another addon draws the plates (WoW's own parts are hidden): around the plate's middle
+			if pos == "left" then ok = pcall(h.SetPoint, h, "RIGHT", plate, "CENTER", -66, 0)
+			elseif pos == "right" then ok = pcall(h.SetPoint, h, "LEFT", plate, "CENTER", 66, 0)
+			else ok = pcall(h.SetPoint, h, "BOTTOM", plate, "CENTER", 0, 16) end
+		elseif pos == "left" then
+			ok = pcall(h.SetPoint, h, "RIGHT", bar, "LEFT", -4, 0)
+		elseif pos == "right" then
+			ok = pcall(h.SetPoint, h, "LEFT", bar, "RIGHT", 4, 0)
+		else
+			local name = uf.name
+			ok = pcall(h.SetPoint, h, "BOTTOM", (name and name:IsShown()) and name or bar, "TOP", 0, 3)
+		end
+		-- the row grows from the spot's side: the container sizes itself to its icons
+		local point = (pos == "left" and "RIGHT") or (pos == "right" and "LEFT") or "BOTTOM"
+		if e.c then
+			pcall(e.c.ClearAllPoints, e.c)
+			pcall(e.c.SetPoint, e.c, point, h, point, 0, 0)
+		end
+		e.point = point
+		return ok
+	end
+	-- Anniversary (or no container): this plate's buffs from your totems, read and drawn in a row
+	function PB.Read(e)
+		local unit = e.unit
+		if not unit or e.c then return end
+		local n = 0
+		for i = 1, 40 do
+			local name, icon, _, _, _, _, _, _, _, spellID = PB.Buff(unit, i, "PLAYER")
+			if secret(name) or secret(spellID) or not name then break end
+			if spellID and PB.idset[spellID] and n < MAX then
+				n = n + 1
+				local b = e.icons[n]
+				if not b then b = PB.Icon(e.holder, e.size); e.icons[n] = b end
+				b.tex:SetTexture(icon)
+				b:Show()
+			end
+		end
+		for k = n + 1, #e.icons do e.icons[k]:Hide() end
+		local s, gap = e.size, 2
+		local w = n > 0 and (n * s + (n - 1) * gap) or 1
+		e.holder:SetSize(w, s)
+		for k = 1, n do
+			local b = e.icons[k]
+			b:SetSize(s, s)
+			b:ClearAllPoints()
+			b:SetPoint("LEFT", e.holder, "LEFT", (k - 1) * (s + gap), 0)
+		end
+	end
+	function PB.Attach(unit)
+		if not PB.on or secret(unit) or type(unit) ~= "string" or PB.used[unit] then return end
+		if not PB.FriendlyPlayer(unit) then return end
+		local okP, plate = pcall(C_NamePlate.GetNamePlateForUnit, unit)
+		if not (okP and plate) then return end
+		local e = table.remove(PB.pool)
+		if not e and not PB.Engine() then e = PB.NewEntry() end
+		if not e then
+			PB.waiting[unit] = true   -- (all in use, in a fight: when one frees up, or the fight ends)
+			return
+		end
+		e.unit, e.plate = unit, plate
+		PB.Place(e)
+		if e.c then
+			local ok = pcall(e.c.SetUnit, e.c, unit)
+			if not ok then
+				e.unit, e.plate = nil, nil
+				PB.pool[#PB.pool + 1] = e
+				PB.waiting[unit] = true
+				return
+			end
+			pcall(e.c.UpdateAllAuras, e.c)
+		else
+			e.watch:RegisterUnitEvent("UNIT_AURA", unit)
+			PB.Read(e)
+		end
+		e.holder:Show()
+		PB.used[unit] = e
+	end
+	function PB.Detach(unit)
+		if secret(unit) or unit == nil then return end
+		PB.waiting[unit] = nil
+		local e = PB.used[unit]
+		if not e then return end
+		PB.used[unit] = nil
+		e.holder:Hide()
+		e.holder:ClearAllPoints()
+		if e.c then
+			pcall(e.c.SetUnit, e.c, "none")
+		else
+			e.watch:UnregisterEvent("UNIT_AURA")
+			for _, b in ipairs(e.icons) do b:Hide() end
+		end
+		e.unit, e.plate = nil, nil
+		PB.pool[#PB.pool + 1] = e
+		local nextUnit = next(PB.waiting)
+		if nextUnit then PB.waiting[nextUnit] = nil; PB.Attach(nextUnit) end
+	end
+	function PB.DetachAll()
+		local units = {}
+		for unit in pairs(PB.used) do units[#units + 1] = unit end
+		for _, unit in ipairs(units) do PB.Detach(unit) end
+		wipe(PB.waiting)
+	end
+	function PB.AttachAll()
+		if not (C_NamePlate and C_NamePlate.GetNamePlates) then return end
+		local ok, plates = pcall(C_NamePlate.GetNamePlates)
+		if not (ok and type(plates) == "table") then return end
+		for _, plate in ipairs(plates) do
+			local unit = plate.namePlateUnitToken or (plate.UnitFrame and plate.UnitFrame.unit)
+			if unit then PB.Attach(unit) end
+		end
+	end
+	-- a size change: the entries made again at the new size (out of combat; in a fight it waits)
+	function PB.Remake()
+		if InCombatLockdown() then PB.remakePending = true return end
+		PB.remakePending = nil
+		PB.DetachAll()
+		for _, e in ipairs(PB.pool) do
+			if e.c then pcall(e.c.SetEnabled, e.c, false); pcall(e.c.SetUnit, e.c, "none") end
+			e.holder:Hide()
+		end
+		wipe(PB.pool)
+		PB.Refresh()
+	end
+	local ev = CreateFrame("Frame")
+	function PB.Refresh()
+		local want = PB.Wanted()
+		if want and #PB.ids == 0 then PB.BuildIDs() end
+		if want ~= PB.on then
+			PB.on = want
+			for _, event in ipairs({ "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED" }) do
+				if want then ev:RegisterEvent(event) else ev:UnregisterEvent(event) end
+			end
+			if not want then PB.DetachAll() end
+		end
+		if want then
+			PB.FillPool()
+			PB.AttachAll()
+			for _, e in pairs(PB.used) do PB.Place(e) end
+		end
+	end
+	-- the settings page's call (ShamanPowerOptions.lua): "show", "position" or "size"
+	function SP:PlateBuffsChanged(what)
+		if PB.demoOn then SP:PlateBuffsDemo(true) end   -- (3.0.9.24: the live preview follows at once)
+		if what == "size" then PB.Remake() return end
+		PB.Refresh()
+	end
+	-- (3.0.9.24, the owner: "this doesnt have a live preview") the live preview: four friendly players' nameplates
+	-- shaped like WoW's (the name over a health bar in the class color), with your totems' buff icons placed by the
+	-- same PB.Place the real plates use, at the size and spot you pick. A player out of a totem's range is missing
+	-- its icon, as the Dots & Counters preview's table has them.
+	PB.DEMO = {
+		{ class = "ROGUE", out = { [1] = true, [4] = true } },
+		{ class = "WARRIOR", out = { [1] = true } },
+		{ class = "PRIEST", out = {} },
+		{ class = "HUNTER", out = { [1] = true, [4] = true } },
+	}
+	-- the buffs your totems give: each element's assigned totem's (one that gives none: none); nothing assigned yet:
+	-- the element's first totem that gives one
+	function PB.DemoBuffs()
+		local out = {}
+		for e = 1, 4 do
+			local list = SP.TotemBuffSpellIDs and SP.TotemBuffSpellIDs[e]
+			local idx = SP.AssignedIndex and SP:AssignedIndex(e) or 0
+			local id
+			if list and idx and idx > 0 then
+				id = list[idx]
+			elseif list then
+				local first
+				for i in pairs(list) do if not first or i < first then first = i end end
+				id = first and list[first]
+			end
+			local tex = id and ((C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id))
+				or (GetSpellTexture and GetSpellTexture(id)))
+			if tex then out[#out + 1] = { e = e, tex = tex } end
+		end
+		return out
+	end
+	function SP:PlateBuffsDemo(on)
+		local c = PB.demo
+		if not c then
+			c = CreateFrame("Frame", "ShamanPowerPlateBuffsDemo", UIParent)
+			c:SetSize(300, 360)
+			c:SetPoint("CENTER")
+			c:Hide()
+			c.plates = {}
+			for i, d in ipairs(PB.DEMO) do
+				-- a friendly player's plate, in the parts PB.Place looks for (UnitFrame.HealthBarsContainer, .name)
+				local plate = CreateFrame("Frame", nil, c)
+				plate:SetSize(120, 30)
+				plate:SetPoint("TOP", c, "TOP", 0, -30 - (i - 1) * 84)
+				local uf = CreateFrame("Frame", nil, plate)
+				uf:SetAllPoints(plate)
+				local bar = CreateFrame("StatusBar", nil, uf)
+				bar:SetSize(110, 10)
+				bar:SetPoint("BOTTOM", uf, "BOTTOM", 0, 2)
+				bar:SetStatusBarTexture("Interface\\TargetingFrame\\UI-StatusBar")
+				bar:SetMinMaxValues(0, 1)
+				bar:SetValue(1)
+				local cc = RAID_CLASS_COLORS and RAID_CLASS_COLORS[d.class]
+				bar:SetStatusBarColor(cc and cc.r or 0.2, cc and cc.g or 0.8, cc and cc.b or 0.2)
+				local edge = bar:CreateTexture(nil, "BACKGROUND")
+				edge:SetPoint("TOPLEFT", -1, 1); edge:SetPoint("BOTTOMRIGHT", 1, -1)
+				edge:SetColorTexture(0, 0, 0, 0.85)
+				local name = uf:CreateFontString(nil, "OVERLAY", _G.SystemFont_NamePlate and "SystemFont_NamePlate" or "GameFontHighlightSmall")
+				name:SetPoint("BOTTOM", bar, "TOP", 0, 3)
+				local classNames = rawget(_G, "LOCALIZED_CLASS_NAMES_MALE")
+				name:SetText((classNames and classNames[d.class]) or d.class)
+				uf.HealthBarsContainer, uf.name = bar, name
+				plate.UnitFrame = uf
+				-- its icons, drawn as the real ones are (PB.Icon) on a holder PB.Place sets
+				local e = { plate = plate, icons = {}, demo = d }
+				e.holder = CreateFrame("Frame", nil, plate)
+				e.holder:SetSize(1, 1)
+				c.plates[i] = e
+			end
+			PB.demo = c
+		end
+		PB.demoOn = on and true or nil
+		if not on then c:Hide() return end
+		local buffs = PB.DemoBuffs()
+		local s, gap = PB.Size(), 2
+		for _, e in ipairs(c.plates) do
+			local n = 0
+			for _, b in ipairs(buffs) do
+				if not e.demo.out[b.e] then
+					n = n + 1
+					local ic = e.icons[n]
+					if not ic then ic = PB.Icon(e.holder, s); e.icons[n] = ic end
+					ic.tex:SetTexture(b.tex)
+					ic:SetSize(s, s)
+					ic:ClearAllPoints()
+					ic:SetPoint("LEFT", e.holder, "LEFT", (n - 1) * (s + gap), 0)
+					ic:Show()
+				end
+			end
+			for k = n + 1, #e.icons do e.icons[k]:Hide() end
+			e.holder:SetSize(n > 0 and (n * s + (n - 1) * gap) or 1, s)
+			PB.Place(e)
+			e.holder:Show()
+		end
+		c:Show()
+	end
+	if SP.RegisterPreview then
+		SP:RegisterPreview("platebuffs", { frame = "ShamanPowerPlateBuffsDemo", demo = "SP:PlateBuffsDemo", pad = 24, pane = { maxScale = 1.5 } })
+	end
+	ev:RegisterEvent("PLAYER_ENTERING_WORLD")
+	ev:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+	ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+	ev:SetScript("OnEvent", function(_, event, unit)
+		if event == "NAME_PLATE_UNIT_ADDED" then
+			PB.Attach(unit)
+			-- WoW gives a plate its parts right after: placed again on the next frame
+			if PB.used[unit] and C_Timer then C_Timer.After(0, function() local e = PB.used[unit]; if e then PB.Place(e) end end) end
+		elseif event == "NAME_PLATE_UNIT_REMOVED" then
+			PB.Detach(unit)
+		elseif event == "PLAYER_REGEN_ENABLED" then
+			if PB.remakePending then PB.Remake() return end
+			if PB.on then
+				PB.FillPool()
+				local units = {}
+				for u in pairs(PB.waiting) do units[#units + 1] = u end
+				wipe(PB.waiting)
+				for _, u in ipairs(units) do PB.Attach(u) end
+			end
+		else
+			PB.Refresh()
+		end
+	end)
+	SP:OnOnOff(function() PB.Refresh() end)
+end

@@ -38,16 +38,25 @@ local EXCLUDE_KEY = { "excludeEarthFromDropAll", "excludeFireFromDropAll", "excl
 local ORD = { "1st", "2nd", "3rd", "4th" }
 local BIND_BUTTON = { "SHAMANPOWER_EARTH_TOTEM", "SHAMANPOWER_FIRE_TOTEM", "SHAMANPOWER_WATER_TOTEM", "SHAMANPOWER_AIR_TOTEM" }
 local BIND_FLYOUT = { "SHAMANPOWER_FLYOUT_EARTH", "SHAMANPOWER_FLYOUT_FIRE", "SHAMANPOWER_FLYOUT_WATER", "SHAMANPOWER_FLYOUT_AIR" }
-local DROPALL, ES, RECALL = "dropall", "es", "recall"
+local DROPALL, ES, RECALL, TCALL = "dropall", "es", "recall", "totemiccall"
 -- Totemic Recall (its Bar choice: Totem Bar): its icon sits after Drop All here, with the Cooldown Bar
 -- page's own menu for it (CdbarIcons.lua ns.CdbarRecall); on the Cooldown Bar it is on that page instead
 local function RecallHere() return ns.CdbarRecall ~= nil and SP.RecallOnTotemBarPage ~= nil and SP:RecallOnTotemBarPage() end
+-- (3.0.9.24, the owner) WoW: Forever's Totemic Call the same way, after Totemic Recall (CdbarIcons.lua ns.CdbarCall)
+local function CallHere() return ns.CdbarCall ~= nil and SP.CallOnTotemBarPage ~= nil and SP:CallOnTotemBarPage() end
+-- the Cooldown Bar item a Buttons row key stands for (Totemic Recall, Totemic Call); nil for the rest
+local function CdbarItem(k)
+	if k == RECALL then return ns.CdbarRecall end
+	if k == TCALL then return ns.CdbarCall end
+	return nil
+end
 local ES_SLOT = 12          -- Earth Shield's own Running Out settings (ShamanPowerCdItems.lua)
 local COTE = 66842          -- Call of the Elements: the Drop All button's icon with Blizzard's totem sets
 local GENERIC_DROPALL = 136024
 
 local BTN_CAPTION = "|cff3FA9F5CLICK|r a button to show or hide it on the bar. |cff3FA9F5RIGHT-CLICK|r it for its settings."
-	.. " |cff3FA9F5DRAG|r an element to move it on the bar, or Drop All to the start or end. |cff3FA9F5MOUSE WHEEL|r over"
+	.. " |cff3FA9F5DRAG|r an element to move it on the bar, or Drop All, Totemic Recall or Totemic Call to the start or end."
+	.. " |cff3FA9F5MOUSE WHEEL|r over"
 	.. " an element to change its totem."
 	.. " |cff3FA9F5Dark|r: not learned yet."
 local BTN_CAPTION_NATIVE = "|cff3FA9F5RIGHT-CLICK|r Drop All for its drop order and Blizzard Totem Sets. You use Blizzard's"
@@ -942,7 +951,9 @@ for _, g in pairs(FX) do for _, k in ipairs(g) do FX_ALL[#FX_ALL + 1] = k end en
 local FX_FALLBACK = { totemCueDestroyedStyle = "shake", totemCueExpiredStyle = "pop", totemCueExpiringStyle = "pulse",
 	totemCueExpiringSecs = 5, totemRangeLook = "gray", totemCueLook = "standard", usualTotemStyle = "glow", usualTotemLabel = true }
 local LOOKS = { { "standard", "Standard" }, { "elemental", "Elemental" }, { "signal", "Signal" } }
-local RANGE_LOOKS = { { "gray", "Gray (as always)" }, { "glow", "Glow" }, { "both", "Gray + Glow" }, { "none", "Nothing" } }
+-- (Red, Red + Glow: 3.0.9.24, Joonetic on Discord: "turn red instead of greyed out")
+local RANGE_LOOKS = { { "gray", "Gray (as always)" }, { "red", "Red" }, { "glow", "Glow" }, { "both", "Gray + Glow" },
+	{ "redboth", "Red + Glow" }, { "none", "Nothing" } }
 local function CopyV(v)
 	if type(v) ~= "table" then return v end
 	local t = {}
@@ -1091,18 +1102,19 @@ local function FxGroups(item)
 	out[#out + 1] = Menu.Group("Out of Range", function()
 		local t = { Choice("Look", RANGE_LOOKS, function() return TGet(id, "totemRangeLook") end,
 			function(v) return TSet(id, "totemRangeLook", v) end,
-			"How its button looks while you're out of its range: gray as it always was, a glow, both, or nothing.") }
+			"How its button looks while you're out of its range: gray as it always was, red, a glow, gray or red with a glow, or nothing.") }
 		local look = TGet(id, "totemRangeLook")
+		local tinted = look == "gray" or look == "both" or look == "red" or look == "redboth"
 		-- (3.0.9.22, denko on Discord 11-28; WoW: Forever) in a fight its gray goes by any shaman's totem of this kind,
 		-- not only yours (ShamanPower_PartyRange OwnRangeAny). Out of a fight, and on Anniversary, it always did.
 		if FOREVER then
 			local others = OnOffRowT(id, "Count Other Shamans' Totems", "totemRangeOthers", "In a fight, its button stays in"
 				.. " color while you have this totem's buff from another shaman too, not only from yours. Out of a fight it"
-				.. " already does. Needs the Gray look.", true)
-			if look ~= "gray" and look ~= "both" then others.disabled = true end
+				.. " already does. Needs the Gray or Red look.", true)
+			if not tinted then others.disabled = true end
 			t[#t + 1] = others
 		end
-		if look == "glow" or look == "both" then
+		if look == "glow" or look == "both" or look == "redboth" then
 			if SP.GlowShapeValues then
 				local map, order = SP:GlowShapeValues()
 				local list = {}
@@ -1424,21 +1436,34 @@ local function BtnLearned(item)
 	local k = item.key
 	if k == DROPALL then return DropAllLearned() end
 	if k == ES then return ESLearned() end
-	if k == RECALL then return ns.CdbarRecall.learned() end
+	if CdbarItem(k) then return CdbarItem(k).learned() end
 	return ElementLearned(k)
 end
 local function BtnShown(item)
 	local k = item.key
 	if k == DROPALL then return O().showDropAllButton ~= false end
 	if k == ES then return O().totemBarShowEarthShield ~= false end
-	if k == RECALL then return ns.CdbarRecall.shown() end
+	if CdbarItem(k) then return CdbarItem(k).shown() end
 	return ElementShown(k)
+end
+-- (3.0.9.14 Drop All; 3.0.9.24, the owner: "make it so both totemic recall and totemic call can be dragged around the same
+-- way the drop all button can be") each one dragged to the start or the end of the bar, its own setting; the ones at the
+-- start go before the elements in this order (ShamanPower.lua TotemBarExtrasLead)
+local EXTRA_FIRST = { [DROPALL] = "dropAllFirst", [RECALL] = "recallFirst", [TCALL] = "callFirst", order = { DROPALL, RECALL, TCALL } }
+-- the ones at the start (first = true) or at the end into out, in that order (call: the Call line they sit on)
+local function AddExtras(out, first, call)
+	for _, k in ipairs(EXTRA_FIRST.order) do
+		local here = (k == DROPALL) or (k == RECALL and RecallHere()) or (k == TCALL and CallHere())
+		if here and ((O()[EXTRA_FIRST[k]] == true and not Native()) == first) then
+			out[#out + 1] = { key = k, name = (k == DROPALL) and "Drop All" or CdbarItem(k).name(), call = call }
+		end
+	end
 end
 
 BtnRow = ns.IconRow.New({
 	caption = function() return Native() and BTN_CAPTION_NATIVE or BTN_CAPTION end,
 	hint = "Click: show or hide it on the bar\nRight-click: its settings\nDrag an element: its place on the bar"
-		.. "\nDrag Drop All: the start or the end of the bar"
+		.. "\nDrag Drop All, Totemic Recall or Totemic Call: the start or the end of the bar"
 		.. "\nMouse wheel over an element: its totem",
 	-- (the owner, 11-12) the mouse wheel over an element: its next totem (down) or the one before (up), as the
 	-- Totem Assignments window's cells do, through the same calls (PerformCycle). IconRow waits for the pointer
@@ -1457,21 +1482,20 @@ BtnRow = ns.IconRow.New({
 		return true
 	end,
 	list = function(out)
-		-- (3.0.9.14) Drop All dragged to the start: before the elements, as on the bar (Totemic Recall stays at the end)
-		local first = O().dropAllFirst and not Native()
-		if first then out[#out + 1] = { key = DROPALL, name = "Drop All" } end
+		-- (3.0.9.14 Drop All; 3.0.9.24 Totemic Recall and Totemic Call) the ones dragged to the start: before the
+		-- elements, as on the bar; the rest after them
+		AddExtras(out, true)
 		if not Native() then
 			for _, e in ipairs(BarOrder()) do out[#out + 1] = { key = e, name = ELEM[e] } end
 		end
-		if not first then out[#out + 1] = { key = DROPALL, name = "Drop All" } end
-		if RecallHere() then out[#out + 1] = { key = RECALL, name = ns.CdbarRecall.name() } end
+		AddExtras(out, false)
 		if HasESButton() and not Native() then out[#out + 1] = { key = ES, name = ESName() } end
 	end,
 	textures = function(item, out)
 		local k = item.key
 		if k == DROPALL then out[1] = DropAllIcon()
 		elseif k == ES then out[1] = SpellTexture(SP.EarthShield and SP.EarthShield.rank1 or 974) or 136089
-		elseif k == RECALL then out[1] = ns.CdbarRecall.icon() or 134400
+		elseif CdbarItem(k) then out[1] = CdbarItem(k).icon() or 134400
 		else out[1] = AssignedIcon(k) end
 		return 1
 	end,
@@ -1481,7 +1505,7 @@ BtnRow = ns.IconRow.New({
 		local k = item.key
 		if k == DROPALL then return DropAllOwn() end
 		if k == ES then return ESOwn() end
-		if k == RECALL then return ns.CdbarRecall.hasOwn() end
+		if CdbarItem(k) then return CdbarItem(k).hasOwn() end
 		return ElementOwn(k)
 	end,
 	tooltip = function(item)
@@ -1497,9 +1521,9 @@ BtnRow = ns.IconRow.New({
 		elseif k == ES then
 			t = ESName() .. ": casts it on your assigned target."
 			if not ESLearned() then t = t .. " You haven't learned it yet. You can still set it up." end
-		elseif k == RECALL then
-			t = item.name .. ": at the end of your totem bar (its Bar setting). Right-click it for its settings, the same"
-				.. " ones it has on the Cooldown Bar page; Bar: Cooldown Bar puts it back there."
+		elseif CdbarItem(k) then
+			t = item.name .. ": on your totem bar (its Bar setting). Drag it to the start or the end of the bar. Right-click"
+				.. " it for its settings, the same ones it has on the Cooldown Bar page; Bar: Cooldown Bar puts it back there."
 			if not BtnLearned(item) then t = t .. " You haven't learned it yet. You can still set it up." end
 		else
 			local idx = SP.AssignedIndex and SP:AssignedIndex(k) or 0
@@ -1525,8 +1549,8 @@ BtnRow = ns.IconRow.New({
 		elseif k == ES then
 			O().totemBarShowEarthShield = not BtnShown(item)
 			Run("UpdateEarthShieldButton")
-		elseif k == RECALL then
-			ns.CdbarRecall.toggle()   -- (the Cooldown Bar page's own switch: both bars follow)
+		elseif CdbarItem(k) then
+			CdbarItem(k).toggle()   -- (the Cooldown Bar page's own switch: both bars follow)
 		else
 			O()[SHOW_KEY[k]] = not ElementShown(k)
 			Run("UpdateMiniTotemBar")
@@ -1537,16 +1561,16 @@ BtnRow = ns.IconRow.New({
 		local k = item.key
 		if k == DROPALL then return DropAllMenu() end
 		if k == ES then return EarthShieldMenu() end
-		if k == RECALL then return ns.CdbarRecall.menu(BtnRow, item) end
+		if CdbarItem(k) then return CdbarItem(k).menu(BtnRow, item) end
 		return ElementMenu(k)
 	end,
 	move = function(item, index)
 		if InCombatLockdown() then return end
 		-- (3.0.9.14, Dibul's ask) Drop All: the start or the end of the bar (index: its place among the elements,
-		-- 1 = before them; the row's move below counts it so)
-		if item.key == DROPALL then
+		-- 1 = before them; the row's move below counts it so). (3.0.9.24, the owner) Totemic Recall and Totemic Call too.
+		if EXTRA_FIRST[item.key] then
 			if Native() then return end
-			O().dropAllFirst = (index <= 1) or nil
+			O()[EXTRA_FIRST[item.key]] = (index <= 1) or nil
 			Run("UpdateMiniTotemBar")
 			return
 		end
@@ -1561,15 +1585,16 @@ BtnRow = ns.IconRow.New({
 		Run("UpdateMiniTotemBar")
 		Run("LoadoutOrderChanged")   -- (3.0.9.9) the loadout in use keeps it (Loadouts Remember the Totem Bar and Drop Order)
 	end,
-	movable = function(item) return type(item.key) == "number" or (item.key == DROPALL and not Native()) end,
-	-- an element lands among the elements; Drop All before or after them, the nearer end (the separator stays between)
+	movable = function(item) return type(item.key) == "number" or (EXTRA_FIRST[item.key] ~= nil and not Native()) end,
+	-- an element lands among the elements; Drop All, Totemic Recall, Totemic Call before or after them, the nearer end
+	-- (the separator stays between)
 	snapGap = function(item, gap)
 		local first, last
 		for i, it in ipairs(BtnRow.list or {}) do
 			if type(it.key) == "number" then first = first or i; last = i end
 		end
 		if not first then return gap end
-		if item.key == DROPALL then
+		if EXTRA_FIRST[item.key] then
 			if gap - first <= (last + 1) - gap then return first end   -- (the start: right before the first element)
 			return last + 1
 		end
@@ -1577,21 +1602,21 @@ BtnRow = ns.IconRow.New({
 		if gap > last + 1 then return last + 1 end
 		return gap
 	end,
-	-- the step between the elements and Drop All, on whichever side it is
+	-- the step between the elements and Drop All / Totemic Recall / Totemic Call, on whichever side they are
 	gapBefore = function(item)
-		local first = O().dropAllFirst and not Native()
-		if item.key == DROPALL then return first and 0 or 14 end
-		if item.key == RECALL then return first and 14 or 0 end
-		if first and type(item.key) == "number" then
-			for _, it in ipairs(BtnRow.list or {}) do
-				if type(it.key) == "number" then return (it.key == item.key) and 14 or 0 end
-			end
+		local list = BtnRow.list or {}
+		local prev
+		for i, it in ipairs(list) do
+			if it == item or (it.key == item.key and it.call == item.call) then prev = list[i - 1] break end
 		end
+		if not prev then return 0 end
+		if type(item.key) == "number" and EXTRA_FIRST[prev.key] then return 14 end   -- (the first element after them)
+		if EXTRA_FIRST[item.key] and type(prev.key) == "number" then return 14 end   -- (the first of them after the elements)
 		return 0
 	end,
 	under = function(item, out)
 		local k = item.key
-		if k == ES or k == RECALL then return 0 end
+		if k == ES or CdbarItem(k) then return 0 end
 		if k == DROPALL then
 			for e = 1, 4 do out[e] = FillUnder(e, e) end
 			return 4
@@ -1750,7 +1775,8 @@ function Calls.Icon(item)
 end
 local CALLS_CAPTION = "|cff3FA9F5CLICK|r a totem to pick another for its Call, or a Call to put your bar on it (the green"
 	.. " line: the one it is on). |cff3FA9F5MOUSE WHEEL|r over a totem: the next one. |cff3FA9F5RIGHT-CLICK|r for"
-	.. " settings. |cff3FA9F5DRAG|r a totem of your bar's Call to move it on the bar, or Drop All to the start or end."
+	.. " settings. |cff3FA9F5DRAG|r a totem of your bar's Call to move it on the bar, or Drop All, Totemic Recall or"
+	.. " Totemic Call to the start or end."
 	.. " |cff3FA9F5Dark|r: not learned yet (you can set it up now)."
 local CALLS_HINT = "Click a totem: pick another\nClick a Call: your bar goes on it\nMouse wheel over a totem: the next one"
 	.. "\nRight-click: its settings"
@@ -1783,17 +1809,14 @@ do
 			out[#out + 1] = { key = "call" .. c, call = c, isCall = true, name = Calls.Name(c) }
 			for _, e in ipairs(BarOrder()) do
 				-- your bar's Call: today's buttons (key = the element); another Call: its own items
-				if Calls.Bar(c) and e == BarOrder()[1] and O().dropAllFirst then
-					out[#out + 1] = { key = DROPALL, name = "Drop All", call = c }   -- (3.0.9.14: dragged to the start)
+				if Calls.Bar(c) and e == BarOrder()[1] then
+					AddExtras(out, true, c)   -- (3.0.9.14 Drop All, 3.0.9.24 Totemic Recall, Totemic Call: dragged to the start)
 				end
 				if Calls.Bar(c) then out[#out + 1] = { key = e, name = ELEM[e], call = c, e = e }
 				else out[#out + 1] = { key = "c" .. c .. "e" .. e, name = ELEM[e], call = c, e = e } end
 			end
 			-- (the owner, 11-12) Drop All and Totemic Recall sit at the end of the line your bar is on
-			if Calls.Bar(c) then
-				if not O().dropAllFirst then out[#out + 1] = { key = DROPALL, name = "Drop All", call = c } end
-				if RecallHere() then out[#out + 1] = { key = RECALL, name = ns.CdbarRecall.name(), call = c } end
-			end
+			if Calls.Bar(c) then AddExtras(out, false, c) end
 		end
 	end
 	local function Other(item) return item.e and type(item.key) ~= "number" end   -- a totem of a Call your bar is not on
@@ -1998,6 +2021,7 @@ function SP.TotemBarResetPage(sp)
 	o.showDropAllButton = true
 	o.totemBarOrder = { 1, 2, 3, 4 }
 	o.dropAllFirst = nil     -- (3.0.9.14) Drop All back at the end of the bar
+	o.recallFirst, o.callFirst = nil, nil   -- (3.0.9.24) Totemic Recall and Totemic Call too
 	o.quickTotemPicks = nil  -- (3.0.9.14) no totem in a Quick Totem spot (their switches are this page's rows)
 	local ranked = o.totemRank ~= nil
 	o.totemRank = nil        -- (3.0.9.17) every totem at its highest rank again

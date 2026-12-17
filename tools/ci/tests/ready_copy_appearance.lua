@@ -2,6 +2,10 @@
 -- Ready Reminders > Appearance (3.0.9.2): Copy Appearance To... one icon you pick, and Copy
 -- Appearance To This Row (Rows placement), beside Copy Appearance To All Icons.
 local SP = ShamanPower
+-- (3.0.9.24) new players start in Rows: this checks Free placement, as every older player has it
+ShamanPower_ReadyReminders.arrange = "free"
+for _, f in pairs(SP.readyReminderFrames or {}) do f.gridAnchored = nil end
+SP:UpdateAllReadyReminderAppearance(); SP:UpdateReadyReminders()
 local Row = SP.ReadyIconsRow
 if not (Row and Row.def and Row.def.menu) then skip("no Spells row") end
 local function sub(items, text)

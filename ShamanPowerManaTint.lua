@@ -38,17 +38,23 @@ local function lacksMana(spell)
 	return noMana and true or false
 end
 
--- colour one icon; tinted[icon] remembers which icons we coloured, so turning
--- the option off (or getting the mana back) restores exactly those
+-- colour one icon; tinted[icon] remembers which icons we coloured and why ("mana" / "range"), so turning
+-- the option off (or getting the mana back, or the target coming in range) restores exactly those.
+-- (3.0.9.24) red: the totem bar's Out of Range tint (below); not enough mana wins over it
 local tinted = setmetatable({}, { __mode = "k" })
-local function paint(icon, spell, on)
+SP.RANGE_TINT_COLOR = { r = 1, g = 0.32, b = 0.32 }
+local function paint(icon, spell, on, red)
 	if not icon then return end
 	local noMana = on and lacksMana(spell)
 	if noMana then
 		local c = SP.opt.manaTintColor or SP.MANA_TINT_DEFAULT
 		icon:SetVertexColor(c.r or 0.45, c.g or 0.45, c.b or 1)
-		tinted[icon] = true
-	elseif noMana == false or not on then
+		tinted[icon] = "mana"
+	elseif red then
+		local c = SP.RANGE_TINT_COLOR
+		icon:SetVertexColor(c.r, c.g, c.b)
+		tinted[icon] = "range"
+	elseif tinted[icon] == "range" or noMana == false or not on then
 		if tinted[icon] then icon:SetVertexColor(1, 1, 1); tinted[icon] = nil end
 	end
 	-- nil (hidden right now): leave the icon as it is until the game says more
@@ -57,13 +63,16 @@ end
 function SP:UpdateManaTint()
 	if not self.opt then return end
 	local on = self.opt.manaTint == true
+	local red = self._rangeTintRed == true   -- (3.0.9.24) the target past Lightning Bolt's range
+	-- (3.0.9.24) Drop All too, for the range tint (it has no one spell to afford)
+	paint((_G.ShamanPowerAutoDropAll and _G.ShamanPowerAutoDropAll.icon) or _G["ShamanPowerAutoDropAllIcon"], nil, on, red)
 	-- the totem bar: each element's assigned totem (a flyout pick made in this fight first)
 	for element = 1, 4 do
 		local idx = self:AssignedIndex(element)
 		local spell = totemCast(idx and idx > 0 and self:GetTotemSpell(element, idx) or nil)
 		local btn = self.totemButtons and self.totemButtons[element]
-		paint(btn and btn.icon, spell, on)
-		paint(_G["ShamanPowerAutoTotem" .. element .. "Icon"], spell, on)
+		paint(btn and btn.icon, spell, on, red)
+		paint(_G["ShamanPowerAutoTotem" .. element .. "Icon"], spell, on, red)
 		-- that element's flyout
 		local flyout = self.totemFlyouts and self.totemFlyouts[element]
 		if flyout and flyout.buttons then
@@ -94,10 +103,51 @@ f:SetScript("OnEvent", function()
 	if SP.opt and (SP.opt.manaTint == true or next(tinted)) then SP:UpdateManaTint() end
 end)
 
+-- (3.0.9.24, Trevan on Discord: "I don't really know at what range I should drop totems so melee are in range... use
+-- lightning bolt, who has same range") Tint Red When Your Target Is Out of Range (opt.rangeTint, off to start): the
+-- totem bar and Drop All turn red while an enemy target is past Lightning Bolt's range (30 yards), so your totems
+-- won't reach the melee around it. Asked of the game a few times a second, only while the switch is on and you have
+-- an enemy targeted; a range the game hides (a secret) changes nothing.
+local LIGHTNING_BOLT = 403
+function SP:RangeTintOut()
+	if not (self.opt and self.opt.rangeTint == true) or self:IsOff() then return false end
+	if not (UnitExists("target") and UnitCanAttack("player", "target")) or UnitIsDeadOrGhost("target") then return false end
+	local name = GetSpellInfo(LIGHTNING_BOLT)
+	local inRange = (C_Spell and C_Spell.IsSpellInRange) or rawget(_G, "IsSpellInRange")
+	if not (name and inRange) then return false end
+	local ok, r = pcall(inRange, name, "target")
+	if not ok or secret(r) then return nil end   -- (hidden: unknown, the tint stays as it is)
+	return r == false or r == 0
+end
+local rangeFrame = CreateFrame("Frame")
+local rangeWait = 0
+function SP:UpdateRangeTint()
+	local out = self:RangeTintOut()
+	if out == nil then return end
+	if (self._rangeTintRed == true) ~= out then
+		self._rangeTintRed = out or nil
+		self:UpdateManaTint()
+	end
+	local watch = self.opt and self.opt.rangeTint == true and not self:IsOff() and UnitExists("target")
+	rangeFrame:SetShown(watch and true or false)
+end
+rangeFrame:Hide()
+rangeFrame:SetScript("OnUpdate", function(_, el)
+	rangeWait = rangeWait - el
+	if rangeWait > 0 then return end
+	rangeWait = 0.2
+	SP:UpdateRangeTint()
+end)
+rangeFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
+rangeFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
+rangeFrame:SetScript("OnEvent", function() SP:UpdateRangeTint() end)
+
 -- the buttons' spells change with assignments and rebuilt bars
 for _, name in ipairs({ "ButtonsUpdate", "UpdateDynamicTotemIcons", "RecreateCooldownBar" }) do
 	if type(SP[name]) == "function" then
-		hooksecurefunc(SP, name, function() if SP.opt and SP.opt.manaTint == true and not SP:IsOff() then SP:UpdateManaTint() end end)
+		hooksecurefunc(SP, name, function()
+			if SP.opt and (SP.opt.manaTint == true or SP._rangeTintRed) and not SP:IsOff() then SP:UpdateManaTint() end
+		end)
 	end
 end
 
@@ -117,6 +167,14 @@ do
 			disabled = function() return SP.opt.manaTint ~= true end,
 			get = function() local c = SP.opt.manaTintColor or SP.MANA_TINT_DEFAULT; return c.r, c.g, c.b end,
 			set = function(_, r, g, b) SP.opt.manaTintColor = { r = r, g = g, b = b }; SP:UpdateManaTint() end,
+		}
+		-- (3.0.9.24, Trevan) off to start
+		sec.args.rangeTint = {
+			order = 52, type = "toggle", name = "Tint Red When Your Target Is Out of Range", width = "full",
+			desc = "The totem bar and Drop All turn red while your enemy target is past Lightning Bolt's range (30 yards)."
+				.. " Your totems won't reach the melee around it from there.",
+			get = function() return SP.opt.rangeTint == true end,
+			set = function(_, v) SP.opt.rangeTint = v or nil; SP._rangeTintRed = nil; SP:UpdateManaTint(); SP:UpdateRangeTint() end,
 		}
 	end
 end

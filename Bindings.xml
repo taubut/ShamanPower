@@ -11,6 +11,11 @@
 	<Binding name="SHAMANPOWER_SHIELD_LINE" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_TOTEMIC_CALL" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_FLYOUT_HOVER" category="SHAMANPOWER">--[[dummy]]</Binding>
+	<Binding name="SHAMANPOWER_POPOUT_HOVER" category="SHAMANPOWER">if ShamanPower and ShamanPower.PopOutKey then ShamanPower:PopOutKey() end</Binding>
+	<Binding name="SHAMANPOWER_WHEEL1" category="SHAMANPOWER">--[[dummy]]</Binding>
+	<Binding name="SHAMANPOWER_WHEEL2" category="SHAMANPOWER">--[[dummy]]</Binding>
+	<Binding name="SHAMANPOWER_WHEEL3" category="SHAMANPOWER">--[[dummy]]</Binding>
+	<Binding name="SHAMANPOWER_WHEEL4" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_WINDFURY_LOG" category="SHAMANPOWER">if ShamanPower and ShamanPower.ToggleWindfuryLog then ShamanPower:ToggleWindfuryLog() end</Binding>
 	<Binding name="SHAMANPOWER_CD_SHIELD" category="SHAMANPOWER" header="SHAMANPOWER_CD">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_CD_RECALL" category="SHAMANPOWER">--[[dummy]]</Binding>
@@ -24,6 +29,7 @@
 	<Binding name="SHAMANPOWER_CD_RAGE_OF_THE_FARSEER" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_CD_TOTEMIC_PROJECTION" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_CD_RIPTIDE" category="SHAMANPOWER">--[[dummy]]</Binding>
+	<Binding name="SHAMANPOWER_CD_GROUNDING" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_FLYOUT_EARTH" category="SHAMANPOWER" header="SHAMANPOWER_FLYOUT">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_FLYOUT_FIRE" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_FLYOUT_WATER" category="SHAMANPOWER">--[[dummy]]</Binding>
