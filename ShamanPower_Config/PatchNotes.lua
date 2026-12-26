@@ -9,6 +9,15 @@ local _, ns = ...
 -- line at the bottom of the version's Patch Notes (never on the card).
 ns.PATCH_NOTES = {
 	{
+		v = "3.0.9.25",
+		date = "2026-12-26",
+		headline = "A fix for Action Bar 2 vanishing in fights",
+		fixes = {
+			"Blizzard's action bars (WoW: Forever): Action Bar 2 (and sometimes the main bar and Action Bar 3) could vanish in a fight, with an error saying ShamanPower tried to call a protected function, until a reload. ShamanPower hides Blizzard's totem bar a new way now that leaves Blizzard's other bars alone, and the hidden bar can't be clicked or moused over.",
+		},
+		thanks = "Thanks to S3xoFoN and Elflamingo for the reports.",
+	},
+	{
 		v = "3.0.9.24",
 		date = "2026-12-17",
 		headline = "Totem Wheels, keybinds on Ready Reminders, totem buffs on nameplates and a lot more",

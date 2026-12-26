@@ -633,13 +633,39 @@ installHooks()
 -- ---------------------------------------------------------------------------
 -- Blizzard's own bar while ShamanPower's bar is the style: hidden by default,
 -- so the player does not get two totem bars ("Hide Blizzard's Totem Bar" on
--- Mode & Twisting turns this off). Blizzard shows the bar from
--- UpdateShownState (whenever a totem slot is active); a secure post-hook hides
--- it again. Left alone in Edit Mode (to position it) and while the Blizzard-
--- bar style is on. In combat a frame holding action buttons cannot be hidden,
--- so it only goes invisible there and is properly hidden once combat ends.
+-- Mode & Twisting turns this off). Left alone in Edit Mode (to position it)
+-- and while the Blizzard-bar style is on.
+-- Hidden means invisible (alpha 0) with its mouse off, never Hide()/Show() or
+-- UpdateShownState: Blizzard shows and hides the bar itself, and showing it
+-- lays out every bottom action bar at once. Run from here, that layout counted
+-- as ShamanPower's, and in a later fight Blizzard's own re-layout of Action
+-- Bar 2 (and the bars beside it) was blocked and the bar vanished (S3xoFoN,
+-- Elflamingo; measured with SPBarTest, 2026-12-26). Alpha and mouse leave
+-- Blizzard's bars alone. The buttons are protected, so in combat the bar only
+-- goes invisible (or visible again) and its mouse follows when combat ends.
 -- ---------------------------------------------------------------------------
 local nativeHideHooked, nativeHiddenByUs, nativeHideApplying, nativeHidePending
+local nativeMouseOff = {}   -- [frame] = true: frames on Blizzard's bar whose mouse we turned off
+
+local function eachNativeFrame(frame, fn)
+	fn(frame)
+	for _, child in ipairs({ frame:GetChildren() }) do eachNativeFrame(child, fn) end
+end
+
+-- Out of combat only. Turning off: every frame on the bar whose mouse is on;
+-- turning back on: only those we turned off.
+local function setNativeMouse(bar, on)
+	if on then
+		for frame in pairs(nativeMouseOff) do pcall(frame.EnableMouse, frame, true) end
+		wipe(nativeMouseOff)
+	else
+		pcall(eachNativeFrame, bar, function(frame)
+			if frame.IsMouseEnabled and frame:IsMouseEnabled() and pcall(frame.EnableMouse, frame, false) then
+				nativeMouseOff[frame] = true
+			end
+		end)
+	end
+end
 
 local function wantNativeHidden(bar)
 	local o = SP.opt
@@ -661,20 +687,25 @@ function SP:ApplyBlizzardTotemBarHiding()
 		end
 	end
 	if wantNativeHidden(bar) then
+		bar:SetAlpha(0)
 		if InCombatLockdown() then
-			bar:SetAlpha(0)
-			nativeHidePending = true
+			nativeHidePending = true   -- its mouse goes off when combat ends
 		else
-			bar:SetAlpha(1)
-			if bar:IsShown() then bar:Hide() end
+			setNativeMouse(bar, false)
 			nativeHidePending = nil
 		end
 		nativeHiddenByUs = true
 	elseif nativeHiddenByUs then
-		-- give the bar back: Blizzard's own rule decides whether it shows
-		nativeHiddenByUs = nil
+		-- give the bar back: visible at once (Blizzard already decides whether it is
+		-- shown), its mouse back on out of combat
 		bar:SetAlpha(1)
-		if not InCombatLockdown() and type(bar.UpdateShownState) == "function" then pcall(bar.UpdateShownState, bar) else nativeHidePending = true end
+		if InCombatLockdown() then
+			nativeHidePending = true
+		else
+			setNativeMouse(bar, true)
+			nativeHiddenByUs = nil
+			nativeHidePending = nil
+		end
 	end
 	nativeHideApplying = nil
 end

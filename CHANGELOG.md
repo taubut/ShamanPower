@@ -1,5 +1,13 @@
 # ShamanPower Changelog
 
+## v3.0.9.25 (2026-12-26)
+
+### Fixes
+- **Blizzard's action bars (WoW: Forever):** Action Bar 2 (and sometimes the main bar and Action Bar 3) could vanish in the middle of a fight, with an error saying ShamanPower tried to call a protected function, and only a reload brought it back. It came from the way ShamanPower hid Blizzard's totem bar and gave it back (Hide Blizzard's Totem Bar, the Blizzard's Totem Bar style, Enable ShamanPower). ShamanPower hides Blizzard's totem bar a new way now that leaves Blizzard's other bars alone, and the hidden bar can't be clicked or moused over.
+
+### Thanks
+- Thanks to S3xoFoN and Elflamingo for the reports.
+
 ## v3.0.9.24 (2026-12-17)
 
 ### After updating
