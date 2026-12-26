@@ -19,6 +19,7 @@ ns.SUPPORTERS = {
 		"Afren",
 		"Bobjee",
 		"Sophos",
+		"Tony Linthicum",
 		"Zegma",
 	},
 }
