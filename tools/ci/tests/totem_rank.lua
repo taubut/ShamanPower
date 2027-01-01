@@ -102,10 +102,14 @@ if rk then
 	check("marked as changed", own == true)
 	local sub = rk.sub()
 	checkEq("Highest first", sub[1].text, "Highest")
+	-- (the rank choices: the rows before 3.0.9.26's Also Show part, whose rows add copies instead)
 	local n = 0
-	for _, x in ipairs(sub) do if type(x.text) == "string" and x.text:match("^Rank %d+$") then n = n + 1 end end
+	for _, x in ipairs(sub) do
+		if x.text == "Also Show" and x.label then break end
+		if type(x.text) == "string" and x.text:match("^Rank %d+$") then n = n + 1 end
+	end
 	checkEq("one row per rank", n, #ranks)
-	for _, x in ipairs(sub) do if x.text == "Rank 2" then x.onClick() end end
+	for _, x in ipairs(sub) do if x.text == "Rank 2" then x.onClick() break end end
 	checkEq("Rank 2 picked from the menu", SP:TotemRankChoice(SEARING), 2)
 	sub = rk.sub()
 	sub[1].onClick()

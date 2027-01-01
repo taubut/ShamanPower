@@ -117,6 +117,17 @@ local DEFAULTS = {
 	oomEffect = "none",    -- none | glow | pulse | both
 	oomColor = { r = 0.45, g = 0.45, b = 1.0 },
 	oomGlowColor = { r = 0.45, g = 0.45, b = 1.0 },
+	-- (3.0.9.26) Show the Global Cooldown (R.Gcd): the page's, off to start
+	showGCD = false,
+	-- (3.0.9.26, A155) a totem's Time Left (ShamanPower_ReadyTotems.lua): the seconds it has left on its icon, white, then
+	-- yellow, then red as it runs out, red for its last 5 seconds, tenths under 3. Where and Text Size are the
+	-- countdown's own textPosition / textSize. Its Show (totemShow) has no saved default: Then Its Cooldown for a totem
+	-- with a cooldown, else While It's Down
+	totemTime = true,
+	totemColor = "fade",   -- white | fade (Changes As It Runs Out) | own (Your Own Color)
+	totemColorOwn = { r = 1, g = 1, b = 1 },
+	totemRed = 5,          -- seconds (0 = never)
+	totemTenths = 3,       -- seconds (0 = never)
 	-- flashPos = { anchor, x, y }: its spot (nil = the default, a little above the middle)
 	flashPositions = {},   -- [key] = { point, x, y }: a spell's own flash spot (none: the shared one)
 	layout = "row",        -- row | column: arrangement used by Reset Positions
@@ -248,12 +259,15 @@ local Buff = { of = {}, list = {}, formatters = {}, proxies = {},
 	-- (3.0.9.2) Maelstrom Weapon's own settings
 	STACK = { stackLook = true, stackShow = true, stackNumber = true, stackLeft = true, stackColor = true, stackColor5 = true, stackBarHeight = true },
 	-- (3.0.9.17) Shield's own settings
-	SHIELD = { shieldShow = true, shieldCount = true, shieldCountPos = true, shieldBar = true } }
+	SHIELD = { shieldShow = true, shieldCount = true, shieldCountPos = true, shieldBar = true },
+	-- (3.0.9.26) a totem's own settings (Where and Text Size are every icon's countdown settings: not these)
+	TOTEM = { totemShow = true, totemTime = true, totemColor = true, totemColorOwn = true, totemRed = true, totemTenths = true } }
 -- a buff setting copied or pasted onto an icon whose spell puts no buff on you here: left out
--- (and a stacks setting onto an icon that shows no stacks, a shield setting onto any other icon)
+-- (and a stacks setting onto an icon that shows no stacks, a shield setting onto any other icon, a totem's onto a spell)
 function Buff.Skip(key, opt)
 	local e = catalogByKey[key]
 	if Buff.STACK[opt] then return not (e and e.stacks) end
+	if Buff.TOTEM[opt] then return not (e and e.totem) end
 	if Buff.SHIELD[opt] then return not (e and e.shield) end
 	return Buff.KEY[opt] == true and not (e and e.buff)
 end
@@ -389,14 +403,20 @@ local ICON_KEYS = { "totemMoveText", "totemMoveBorder", "suggestTotemicCall", "s
 	"mwHide",
 	-- (3.0.9.24) Fire Nova: Dim While No Fire Totem Is Down (R.FireNova)
 	"noFireDim",
+	-- (3.0.9.26) Fire Nova: Only Show While a Fire Totem Is Down (R.FireNova.hides)
+	"noFireHide",
 	-- (3.0.9.24) Glow For (Seconds) (playEffects)
 	"glowFor",
 	-- (3.0.9.24) Show Keybind (R.Keys), its Keybind Size (nil: a quarter of the icon) and Keybind Color (nil: light gray)
-	"showKeybind", "keySize", "keyColor" }
+	"showKeybind", "keySize", "keyColor",
+	-- (3.0.9.26, A155) a totem's Show and Time Left (ShamanPower_ReadyTotems.lua)
+	"totemShow", "totemTime", "totemColor", "totemColorOwn", "totemRed", "totemTenths" }
 local ICON_KEY = {}
 for _, k in ipairs(ICON_KEYS) do ICON_KEY[k] = true end
 local resolved = {}   -- [catalog key] = { gen = n, <setting> = value }: one table per icon, made once
 local function IconOpt(entry, key)
+	-- (3.0.9.26) a totem: on screen exactly while ShamanPower_ReadyTotems.lua shows it (its own Show decides)
+	if key == "mode" and entry and entry.totem then return "always" end
 	if key == "mode" and entry and (entry.imbue or entry.shield or entry.weaponSet or entry.stacks or entry.proc) then return "ready" end   -- (Maelstrom Weapon: its stacks)   -- Weapon Imbue: only while it is missing; Weapon Set: always (always ready)
 	local r = resolved[entry.key]
 	if not r then r = {}; resolved[entry.key] = r end
@@ -420,6 +440,8 @@ local function IconOpt(entry, key)
 			or (entry.key == "recall" and r.suggestTotemicRecall ~= false))
 		-- its own cooling look (Gray Out / Opacity While On Cooldown) set (see coolingLook)
 		r.ownCoolLook = own ~= nil and (own.desaturate ~= nil or own.dimOpacity ~= nil)
+		-- (3.0.9.26) a totem's When It Runs Out is a moment: its effect plays 3 seconds unless it sets its own Glow For
+		if entry.totem and r.glowFor == nil then r.glowFor = 3 end
 		r.gen = optGen
 	end
 	return r[key]
@@ -906,6 +928,22 @@ local function defaultPos(entry)
 		if sv.layout == "column" then return { point = "CENTER", x = 260 + 2 * step, y = -off } end
 		return { point = "CENTER", x = off, y = -140 - 2 * step }
 	end
+	if entry.totem then
+		-- (3.0.9.26) a totem: a row of its own under the Custom Reminders' (the totems you know, centered), so every
+		-- other spot is as it was
+		local width, before = -gap, 0
+		for _, e in ipairs(SP.ReadyReminderSpells) do
+			if e.totem and usable(e) and playerKnows(e) then
+				local cell = (IconOpt(e, "iconSize") or 48) + gap
+				width = width + cell
+				if rankOf(e) < rankOf(entry) then before = before + cell end
+			end
+		end
+		local size = IconOpt(entry, "iconSize") or 48
+		local off, step = before + size / 2 - width / 2, size + gap
+		if sv.layout == "column" then return { point = "CENTER", x = 260 + 3 * step, y = -off } end
+		return { point = "CENTER", x = off, y = -140 - 3 * step }
+	end
 	if entry.races then
 		-- (3.0.9.9) a racial: a short row of its own under the spells' (only your race's racials,
 		-- centered), so every spell's spot is as it was
@@ -927,7 +965,7 @@ local function defaultPos(entry)
 		-- (3.0.9.17) Shield: just before its start; (3.0.9.24, Miska's PR) Totemic Recall: one step past Shield
 		local width = -gap
 		for _, e in ipairs(SP.ReadyReminderSpells) do
-			if not (e.combo or e.races or e.proc or e.shield or e.besideShield or e.custom) then width = width + (IconOpt(e, "iconSize") or 48) + gap end
+			if not (e.combo or e.races or e.proc or e.shield or e.besideShield or e.custom or e.totem) then width = width + (IconOpt(e, "iconSize") or 48) + gap end
 		end
 		local past = width / 2 + gap + (IconOpt(entry, "iconSize") or 48) / 2
 		if entry.besideShield then past = past + (IconOpt(catalogByKey.shield, "iconSize") or 48) + gap end
@@ -937,7 +975,7 @@ local function defaultPos(entry)
 	end
 	local total, before = -gap, 0
 	for _, e in ipairs(SP.ReadyReminderSpells) do
-		if not (e.combo or e.races or e.proc or e.shield or e.besideShield or e.custom) then
+		if not (e.combo or e.races or e.proc or e.shield or e.besideShield or e.custom or e.totem) then   -- (3.0.9.26: a totem's row is its own)
 			local cell = (IconOpt(e, "iconSize") or 48) + gap
 			total = total + cell
 			if rankOf(e) < rankOf(entry) then before = before + cell end
@@ -1029,6 +1067,99 @@ end
 -- alpha 0) go after the visible ones, so they never leave a hole
 -- (3.0.8: the grid fills in the Spells row's order, the one you drag on the settings page;
 -- before, in the order the icons came on screen)
+-- (3.0.9.26, A11) a totem on screen with its Time Left Below The Icon: every other name on that row (or grid line) goes
+-- under the number's line, so no name runs into the number. Only then: a spell's own Countdown Position is as it was.
+-- R.labelSpot says where a name sits by its own look, as UpdateReadyReminderAppearance (and Maelstrom Weapon's Charge
+-- Bar look, ShamanPower_ReadyStacks.lua S.Appearance) put it: under its own number ("count", y) or under the icon
+-- ("frame", y). Keep them alike.
+function R.labelSpot(f)
+	local e = f.entry
+	local tp = f.countPlace or "center"
+	local namesOn = f.label:IsShown()
+	local barStyle = IconOpt(e, "barStyle")
+	local bh = IconOpt(e, "barHeight") or 4
+	local rel, y = "frame", -3
+	if tp == "below" then rel, y = "count", -1 end
+	if barStyle == "above" and namesOn then rel, y = "frame", -3 end
+	if (e.proc or e.totem) and barStyle == "below" and namesOn and not (e.totem and tp == "below") then rel, y = "frame", -(bh + 4) end
+	if e.totem and tp == "below" and namesOn then rel, y = "count", -1 end
+	local S = SP.ReadyStacks
+	if e.stacks and S and S.Look and S.Look(e) == "bar" then
+		rel, y = "frame", -(math.max(4, math.floor((IconOpt(e, "iconSize") or 48) * 0.16 + 0.5)) + 6)
+	end
+	return rel, y
+end
+function R.labelHome(f)
+	local rel, y = R.labelSpot(f)
+	f.label:ClearAllPoints()
+	if rel == "count" then f.label:SetPoint("TOP", f.count, "BOTTOM", 0, y) else f.label:SetPoint("TOP", f, "BOTTOM", 0, y) end
+end
+-- the number's height under a frame whose number sits Below The Icon (0: none there)
+function R.belowHeight(f)
+	local _, size = f.count:GetFont()   -- (the size we set: never a hidden value)
+	local h = (tonumber(size) or 12) + 2
+	local e = f.entry
+	if e.totem and IconOpt(e, "barStyle") == "below" then h = h + (IconOpt(e, "barHeight") or 4) + 2 end
+	return h
+end
+-- list[first..last]: one line of icons. The room its names and numbers need under the line, beyond today's: 0 unless a
+-- shown totem on it has its Time Left Below The Icon (then the tallest Below number on the line, a spell's countdown
+-- below too). off: never (a column)
+function R.lineDrop(list, first, last, off)
+	if off then return 0 end
+	local totemBelow = false
+	for i = first, last do
+		local f = list[i]
+		local e = f.entry
+		if f.gridVis and e.totem and IconOpt(e, "totemTime") ~= false and IconOpt(e, "textPosition") == "below" then totemBelow = true break end
+	end
+	if not totemBelow then return 0 end
+	local drop = 0
+	for i = first, last do
+		local f = list[i]
+		local e = f.entry
+		local below = f.countPlace == "below"
+			and ((e.totem and IconOpt(e, "totemTime") ~= false) or (not e.totem and IconOpt(e, "showCountdown") ~= false))
+		if f.gridVis and below then
+			local h = R.belowHeight(f)
+			if h > drop then drop = h end
+		end
+	end
+	return drop
+end
+-- the line's names under that room (a name under its own number stays there), or back where their own look puts them
+function R.namesDrop(list, first, last, drop)
+	for i = first, last do
+		local f = list[i]
+		local want
+		if drop > 0 and f.label:IsShown() then
+			local rel, y = R.labelSpot(f)
+			if rel ~= "count" then want = math.max(drop + 1, -y) end   -- (never shallower than its own spot)
+		end
+		if f.labelDrop ~= want then
+			f.labelDrop = want
+			if want then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f, "BOTTOM", 0, -want)
+			else R.labelHome(f) end
+		end
+	end
+end
+-- the room the next line (or the row stacked under it) moves down by: the drop, and with names on the line their height
+-- too, so a dropped name never sits on the next line's icons (0 with no drop: today's spacing)
+function R.lineRoom(list, first, last, drop)
+	if drop <= 0 then return 0 end
+	local nh = 0
+	for i = first, last do
+		local f = list[i]
+		if f.gridVis and f.label:IsShown() then
+			local _, size = f.label:GetFont()   -- (the size we set)
+			local h = (tonumber(size) or 11) + 2
+			if h > nh then nh = h end
+		end
+	end
+	return drop + nh
+end
+R.rowDrop = {}   -- [row index] = its line's room (Rows: the rows stacked by default under it move down by it)
+SP.ReadyNameSpot = function(f) return R.labelSpot(f) end   -- (the test round reaches it here)
 local function gridBefore(p, q)
 	if p.gridVis ~= q.gridVis then return p.gridVis end
 	return rankBefore(p.entry, q.entry)
@@ -1091,6 +1222,18 @@ local function layoutGrid(byCatalog)
 	local cols = math.max(1, math.min(perRow, n))
 	local rows = math.ceil(n / cols)
 	local W, H = cols * cell - gap, rows * cell - gap
+	-- (3.0.9.26) a line with a totem's number Below The Icon needs room under it for the number and its names: the
+	-- lines after it move by that much, and the block grows by it (0 everywhere else: today's grid exactly)
+	local drops, rooms = R.gridDrops or {}, R.gridRooms or {}
+	R.gridDrops, R.gridRooms = drops, rooms
+	wipe(drops); wipe(rooms)
+	for first = 1, #gridList, cols do
+		local last = math.min(#gridList, first + cols - 1)
+		local d = R.lineDrop(gridList, first, last)
+		drops[#drops + 1] = d
+		rooms[#rooms + 1] = R.lineRoom(gridList, first, last, d)
+		H = H + rooms[#rooms]
+	end
 	-- Grow or Align changed: keep the block where it is, measured from its new origin
 	if (sv.gridPos and sv.gridPos.point or "TOP") ~= gridOrigin(sv) then saveGridPos(); applyGridPos() end
 	if a.gridW ~= W or a.gridH ~= H then a:SetSize(W, H); a.gridW, a.gridH = W, H end
@@ -1102,8 +1245,12 @@ local function layoutGrid(byCatalog)
 	local up = grow == "up"
 	local count = #gridList
 	local rowTop = 0   -- down: this row's top under the block's top; up: its bottom over the block's bottom
+	local line = 0
 	for first = 1, count, cols do
 		local last = math.min(count, first + cols - 1)
+		line = line + 1
+		local d, room = drops[line] or 0, rooms[line] or 0
+		if up then rowTop = rowTop + room end   -- (growing up: its room sits under it, before it)
 		local inRow = math.min(cols, nVis - (first - 1))   -- icons on screen in this row
 		local rowW, rowH = 0, 0
 		if inRow > 0 then
@@ -1132,7 +1279,9 @@ local function layoutGrid(byCatalog)
 			end
 			x = x + sz + gap
 		end
+		R.namesDrop(gridList, first, last, d)   -- (3.0.9.26) a totem's number Below The Icon on this line
 		rowTop = rowTop + rowH + gap
+		if not up then rowTop = rowTop + room end   -- (growing down: the next line starts under its room)
 	end
 end
 
@@ -1176,7 +1325,11 @@ function R.applyRowPos(i)
 	else
 		-- by default the rows stack where the default row of icons sits, one under the other
 		local size = SV().iconSize or 48
-		a:SetPoint("TOP", UIParent, "TOP", 0, -140 + size / 2 - (i - 1) * (size + 12))
+		-- (3.0.9.26) a row stacked above by default with a totem's number Below The Icon: down by its room (0: as always)
+		local below = 0
+		local rows = rowsList()
+		for j = 1, i - 1 do if rows[j] and not rows[j].pos then below = below + (R.rowDrop[j] or 0) end end
+		a:SetPoint("TOP", UIParent, "TOP", 0, -140 + size / 2 - (i - 1) * (size + 12) - below)
 	end
 end
 function R.ensureRowAnchor(i)
@@ -1233,6 +1386,7 @@ local function layoutRows(byCatalog)
 	gridDirty = false
 	gridByCatalog = byCatalog
 	local list = R.list
+	local dropsMoved = false   -- (3.0.9.26: a row's room for a totem's number below changed)
 	for i, r in ipairs(rows) do
 		local a = R.ensureRowAnchor(i)
 		a.spMoverLabel = r.name or ("Row " .. i)
@@ -1256,9 +1410,20 @@ local function layoutRows(byCatalog)
 			end
 			if column then y = y + sz + gap else x = x + sz + gap end
 		end
+		-- (3.0.9.26) a totem's number Below The Icon on this row (a column: none): its names under it, its box taller,
+		-- and the rows stacked by default under it moved down by that much (below)
+		local d = R.lineDrop(list, 1, #list, column)
+		R.namesDrop(list, 1, #list, d)
+		local room = R.lineRoom(list, 1, #list, d)
 		if nVis == 0 then W, H = sv.iconSize or 48, sv.iconSize or 48 end   -- (an empty row keeps a box)
+		if room > 0 and nVis > 0 then H = H + room end
+		if (R.rowDrop[i] or 0) ~= room then R.rowDrop[i] = room; dropsMoved = true end
 		if a.gridW ~= W or a.gridH ~= H then a:SetSize(W, H); a.gridW, a.gridH = W, H end
 		a:Show()
+	end
+	for i = #rows + 1, #R.rowDrop do R.rowDrop[i] = nil end
+	if dropsMoved then
+		for i, r in ipairs(rows) do if not r.pos and R.anchors[i] and not R.anchors[i].isMoving then R.applyRowPos(i) end end
 	end
 	for i = #rows + 1, #R.anchors do R.anchors[i]:Hide() end
 end
@@ -1397,6 +1562,7 @@ end
 -- the catalog in the page's order
 function SP:ReadyOrderedSpells(out)
 	if SP.ReadyCustom then SP.ReadyCustom.Sync() end   -- (3.0.9.24) a profile, an import: its Custom Reminders
+	if SP.ReadyTotems then SP.ReadyTotems.Fresh() end   -- (3.0.9.26) the totems' order, if spells changed while it was off
 	wipe(out)
 	for _, entry in ipairs(SP.ReadyReminderSpells) do out[#out + 1] = entry end
 	table.sort(out, rankBefore)
@@ -1653,7 +1819,7 @@ local function paintIcon(f)
 	if f.slices then
 		for i = 2, 3 do if f.slices[i] then lookOn(f, f.slices[i]) end end
 	end
-	if f.oomSet and R.Oom then R.Oom.tint(f) end   -- (3.0.9.2) When Out of Mana's tint, over the look just painted
+	if (f.oomSet or f.boxTinted) and R.Oom then R.Oom.tint(f) end   -- (3.0.9.2) When Out of Mana's tint, over the look just painted (3.0.9.26: and taken off a theme's box)
 end
 local function setDesat(f, on)
 	f.desatCool = on and true or false
@@ -1833,6 +1999,7 @@ function SP:UpdateReadyReminderAppearance(key)
 	elseif tp == "above" then f.count:SetPoint("BOTTOM", f, "TOP", 0, 2)
 	else f.count:SetPoint("CENTER", f, "CENTER", 0, 0) end
 	-- name goes under the text when the text is below the icon
+	if f.labelDrop then f.labelDrop = nil; gridDirty = true end   -- (3.0.9.26: the next layout drops it again if a totem's number below asks: R.namesDrop)
 	f.label:ClearAllPoints()
 	if tp == "below" then f.label:SetPoint("TOP", f.count, "BOTTOM", 0, -1) else f.label:SetPoint("TOP", f, "BOTTOM", 0, -3) end
 	-- the border (Hide Border: just the border); round a Rounded / Circle icon it
@@ -1888,7 +2055,11 @@ function SP:UpdateReadyReminderAppearance(key)
 	f.bar:SetStatusBarColor(color(IconOpt(e, "barColor"), 0.3, 0.8, 1.0))
 	if barStyle == "above" and namesOn then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f, "BOTTOM", 0, -3) end
 	-- (3.0.9.22) Clearcasting's Progress Bar shows whenever it does (ShamanPower_ReadyProcs.lua): its name under the bar
-	if e.proc and barStyle == "below" and namesOn then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f, "BOTTOM", 0, -(bh + 4)) end
+	-- (3.0.9.26) and a totem's, its time left; a totem's number Below / Above The Icon sits past its bar on that side
+	if e.totem and tp == "below" and barStyle == "below" then f.count:ClearAllPoints(); f.count:SetPoint("TOP", f, "BOTTOM", 0, -(bh + 4)) end
+	if e.totem and tp == "above" and barStyle == "above" then f.count:ClearAllPoints(); f.count:SetPoint("BOTTOM", f, "TOP", 0, bh + 4) end
+	if (e.proc or e.totem) and barStyle == "below" and namesOn and not (e.totem and tp == "below") then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f, "BOTTOM", 0, -(bh + 4)) end
+	if e.totem and tp == "below" and namesOn then f.label:ClearAllPoints(); f.label:SetPoint("TOP", f.count, "BOTTOM", 0, -1) end   -- (its name under the number)
 	if f.entry.combo then
 		applyShockLook(f)
 	elseif f.entry.imbue then
@@ -1907,6 +2078,7 @@ function SP:UpdateReadyReminderAppearance(key)
 	f:SetAlpha((IconOpt(e, "opacity") or 1) * (f.fade or 1))   -- (D51: below 1 only while faded)
 	if e.stacks and SP.ReadyStacks then SP.ReadyStacks.Appearance(f) end   -- (3.0.9.2) its stacks draw it
 	if e.proc and SP.ReadyProcs then SP.ReadyProcs.Appearance(f) end      -- (3.0.9.14) Clearcasting: the buff's look draws it
+	if e.totem and SP.ReadyTotems then SP.ReadyTotems.Appearance(f) end   -- (3.0.9.26) a totem: its look drawn whole on the next pass
 	if e.key == "lightningbolt" and SP.ReadyStacks and SP.ReadyStacks.Bolt then SP.ReadyStacks.Bolt.Appearance(f) end   -- (3.0.9.22)
 	applyPos(f)
 	styleEngine(f)
@@ -2164,7 +2336,7 @@ end
 -- ---------------------------------------------------------------------------
 R.Oom = { n = 0 }
 function R.Oom.on(e)
-	if e.weaponSet or e.stacks or e.proc or e.shield then return false end   -- (Shield: two spells, not one cost)
+	if e.weaponSet or e.stacks or e.proc or e.shield or e.totem then return false end   -- (Shield: two spells, not one cost; 3.0.9.26: a totem's icon is its time left)
 	return IconOpt(e, "oomTint") == true or (IconOpt(e, "oomEffect") or "none") ~= "none"
 end
 -- true / false, a hidden value in a fight, or nil (no answer)
@@ -2192,7 +2364,19 @@ function R.Oom.paintTex(tex, v, r, g, b)
 end
 -- the tint, over the look paintIcon just painted (it calls this)
 function R.Oom.tint(f)
-	if f.oorLook or IconOpt(f.entry, "oomTint") ~= true then return end
+	local on = f.oomSet and not f.oorLook and IconOpt(f.entry, "oomTint") == true
+	-- (3.0.9.26, sandoichi on CurseForge 12-26: "using tiny icons theme ... don't seem to show oom effects") a theme's
+	-- flat box over the icon (ShamanPower Minimal) shows the tint too (ShamanPowerThemeBoxes.lua SP:ThemeBoxTint)
+	if SP.ThemeBoxTint and (on or f.boxTinted) then
+		if on then
+			SP:ThemeBoxTint(f.icon, f.oomV, color(IconOpt(f.entry, "oomColor"), 0.45, 0.45, 1.0))
+			f.boxTinted = true
+		else
+			SP:ThemeBoxTint(f.icon, nil)
+			f.boxTinted = nil
+		end
+	end
+	if not on then return end
 	local r, g, b = color(IconOpt(f.entry, "oomColor"), 0.45, 0.45, 1.0)
 	R.Oom.paintTex(f.icon, f.oomV, r, g, b)
 	if f.icon2 then R.Oom.paintTex(f.icon2, f.oomV, r, g, b) end
@@ -2312,6 +2496,118 @@ function R.FireNova.sync()
 		if not have then look = "dim" end
 	end
 	if f.noFireLook ~= look then f.noFireLook = look; paintIcon(f) end
+	-- Only Show While a Fire Totem Is Down: the answer flipped, the icon follows on the next pass
+	local hid = R.FireNova.hid
+	R.FireNova.hides(f.entry)
+	if R.FireNova.hid ~= hid then SP.readyWake = true end
+end
+-- (3.0.9.26, Joonetic on Discord 12-18: "I see an option to dim it when fire totem is dropped but not to completely
+-- hide"; the owner: next update) Only Show While a Fire Totem Is Down (When Ready, off to start; WoW: Forever, where
+-- Fire Nova needs a fire totem: on TBC Anniversary the reminder is Fire Nova Totem, itself a fire totem): the icon is
+-- hidden while no fire totem of yours is down, in fights too (the totem bar's own read, as Dim's). A hidden answer
+-- keeps the last one. readyPass hides it, so coming back because a totem went down is first sight: no Ready sound.
+function R.FireNova.hides(e)
+	if not (SPCompat.FOREVER and IconOpt(e, "noFireHide") == true) then R.FireNova.hid = nil return false end
+	local have = SP.GetElementTotemInfo and SP:GetElementTotemInfo(2)
+	if not (issecretvalue and issecretvalue(have)) then R.FireNova.hid = not have end
+	return R.FireNova.hid == true
+end
+
+-- (3.0.9.26, Paton on Discord general 12-02: "Is it possible to the ready reminder to have the global cooldown ?")
+-- Show the Global Cooldown (the page's, off to start): when a cast starts the global cooldown, the totem bar's short
+-- sweep on every ready icon whose spell waits for it too. A spell with a cast time starts it when the cast starts
+-- (UNIT_SPELLCAST_START), an instant one when it goes off (SUCCEEDED). Timed as the totem bar times its own
+-- (ShamanPower.lua TriggerGCDSwipe): the game's global cooldown, read from a spell with no cooldown of its own (Healing
+-- Wave; the totem bar's Earthbind Totem has 15 seconds of its own); in a fight on WoW: Forever, where the game hides
+-- it, the cast spell's own global cooldown from its spell data, from now. Readable and not running: nothing drawn.
+-- An icon drawing its own cooldown keeps that.
+R.Gcd = { off = {} }
+function R.Gcd.frame(f)
+	local g = f.gcdSwipe
+	if g then return g end
+	g = CreateFrame("Cooldown", nil, f, "CooldownFrameTemplate")   -- (the totem bar's own: ShamanPower.lua SetupGCDSwipes)
+	g:SetAllPoints(f.icon)
+	g:SetDrawEdge(true)
+	g:SetDrawSwipe(true)
+	g:SetSwipeColor(0, 0, 0, 0.6)
+	g:SetHideCountdownNumbers(true)
+	if SP.ShapeCooldown then SP:ShapeCooldown(g, "ready") end   -- Icon Shape
+	f.gcdSwipe = g
+	return g
+end
+-- the spell's own global cooldown from its spell data (plain in fights too): 0 = none; nil = can't tell
+function R.Gcd.baseOf(id)
+	if type(id) ~= "number" or not GetSpellBaseCooldown then return nil end
+	local ok, _, ms = pcall(GetSpellBaseCooldown, id)
+	if not ok or type(ms) ~= "number" or (issecretvalue and issecretvalue(ms)) then return nil end
+	return ms
+end
+function R.Gcd.wants(f)
+	local e = f.entry
+	if e.stacks or e.proc or e.weaponSet or e.item or e.totem then return false end   -- (no spell of yours to wait on; 3.0.9.26: a totem's icon is its time left)
+	if f.cooldown:IsShown() or f.overlay:IsShown() or (f.engineSheet and f.engineSheet:IsShown()) then return false end
+	local off = R.Gcd.off[e.key]
+	if off == nil then
+		off = R.Gcd.baseOf(clientSpellID(e)) == 0   -- off the global cooldown (Nature's Swiftness, the racials)
+		R.Gcd.off[e.key] = off
+	end
+	return not off
+end
+-- the global cooldown running now: start, duration (plain numbers), or nil (none running)
+function R.Gcd.times(spellID)
+	local hidden = SPCompat.AnyRestrictionActive and SPCompat.AnyRestrictionActive()
+	if not hidden then
+		-- a fresh read (the kept answer may be from before this cast)
+		local start, duration
+		if SPCompat.CooldownTableNow then
+			local c = SPCompat.CooldownTableNow(331)   -- Healing Wave
+			if type(c) == "table" then start, duration = c.startTime, c.duration end
+		else
+			start, duration = (SPCompat.GetSpellCooldown or GetSpellCooldown)(331)
+		end
+		if issecretvalue and (issecretvalue(start) or issecretvalue(duration)) then   -- luacheck: ignore 542
+			-- hidden after all: the spell data, below
+		elseif type(start) == "number" and start > 0 and type(duration) == "number" and duration > 0 and duration <= 2 then
+			return start, duration
+		else
+			return nil   -- the game says none is running
+		end
+	end
+	local ms = R.Gcd.baseOf(spellID)
+	if not ms or ms <= 0 or ms > 2000 then ms = 1500 end
+	return GetTime(), ms / 1000
+end
+function R.Gcd.draw(spellID)
+	local start, duration = R.Gcd.times(spellID)
+	if not start then return end
+	for _, f in pairs(frames) do
+		if f:IsShown() and R.Gcd.wants(f) then R.Gcd.frame(f):SetCooldown(start, duration); f.gcdOn = true end
+	end
+end
+-- a cast's own spell ID, plainly, when it touches the global cooldown
+function R.Gcd.spell(spellID)
+	if SV().showGCD ~= true or SP:IsOff() then return nil end
+	if (issecretvalue and issecretvalue(spellID)) or type(spellID) ~= "number" then return nil end
+	if R.Gcd.baseOf(spellID) == 0 then return nil end   -- a cast off the global cooldown starts none
+	return spellID
+end
+-- UNIT_SPELLCAST_START: a cast with a cast time starts the global cooldown now
+function R.Gcd.start(spellID)
+	local id = R.Gcd.spell(spellID)
+	if not id then return end
+	R.Gcd.startID, R.Gcd.startAt = id, GetTime()
+	R.Gcd.draw(id)
+end
+-- UNIT_SPELLCAST_SUCCEEDED: an instant cast starts it now; a cast that started earlier already drew it
+function R.Gcd.cast(spellID)
+	local id = R.Gcd.spell(spellID)
+	if not id then return end
+	if R.Gcd.startID == id and GetTime() - (R.Gcd.startAt or 0) < 15 then R.Gcd.startID = nil return end
+	R.Gcd.draw(id)
+end
+-- switched off: any sweep running goes
+function R.Gcd.clear()
+	for _, f in pairs(frames) do if f.gcdSwipe then f.gcdSwipe:Clear(); f.gcdOn = nil end end
 end
 if hooksecurefunc and SP.PLAYER_TOTEM_UPDATE then hooksecurefunc(SP, "PLAYER_TOTEM_UPDATE", function() R.FireNova.sync() end) end
 
@@ -3347,14 +3643,16 @@ local function setReady(f, ready)
 		if f.engineSheet then f.engineSheet:Hide() end
 		local a = IconOpt(f.entry, "opacity") or 1
 		f:SetAlpha(a * fade); f.fadeBase = a
-		if fade < 1 then stopGlowPulse(f) else playEffects(f) end   -- faded: quiet
+		-- faded: quiet; (3.0.9.26) a totem down: no Effect (it plays when the totem runs out, ShamanPower_ReadyTotems.lua)
+		if fade < 1 or f.entry.totem then stopGlowPulse(f) else playEffects(f) end
 		if f.entry.combo then shockIcon(f, true) end
 	else
 		local gray, dim = coolingLook(f)
 		setDesat(f, gray)
 		if Reset.stop then Reset.stop(f) end   -- (A25) on cooldown again: the reset's burst and word off
 		f:SetAlpha(dim * fade); f.fadeBase = dim
-		if IconOpt(f.entry, "mode") == "cooldown" then
+		-- (3.0.9.26) a totem that has just run out: its Effect while it stays on screen (f.totemFx)
+		if IconOpt(f.entry, "mode") == "cooldown" or f.totemFx then
 			-- runs on untouched each pass: only a change starts or stops it (faded: quiet)
 			if fade < 1 then stopGlowPulse(f) else playEffects(f) end
 			if f.entry.combo then showCastShock(f) end   -- Shocks: no cycling while not ready
@@ -4737,6 +5035,43 @@ local function drawCooldown(f, start, duration, remaining)
 	elseif f.bar:IsShown() then f.bar:Hide() end
 end
 
+-- (3.0.9.26) a totem's own cooldown, read as a spell's is in the pass below (WoW: Forever: the game's flags decide,
+-- the estimate times it): cooling (true / false), then start, duration, remaining for drawCooldown (a start may stand
+-- for a run the game draws). ShamanPower_ReadyTotems.lua asks while the totem is not down.
+function R.totemCooldown(f, entry, now)
+	local st
+	if FLAGS then
+		if f.flagFresh then f.flagFresh = nil; readFlags(entry, true, false, false)
+		elseif flagState[entry.key] == "cooling" then readFlags(entry, false, false, false) end
+		st = flagState[entry.key]
+	end
+	local start, duration = cooldownOf(entry, st ~= nil)
+	local timed = start and duration and duration > GCD_MAX
+	local remaining = 0
+	if timed then remaining = start + duration - now end
+	local ready = not timed or remaining <= 0
+	if st == "cooling" and timed and ready and not f.flagRecheck then
+		f.flagRecheck = true   -- the estimate's run is over: ask the game once
+		readFlags(entry, true, false, false)
+		st = flagState[entry.key]
+	end
+	if FLAGS then
+		if st == "cooling" and f.flagWas ~= "cooling" then f.flagRun = (f.flagRun or 0) + 1; f.realDone = nil end
+		if st ~= "cooling" then f.flagRecheck = nil end
+		f.flagWas = st
+	end
+	if st == "ready" then return false end
+	if st == "cooling" then
+		if remaining < 0 then remaining = 0 end
+		if not timed then
+			if engineOn() then start, duration = -f.flagRun, nil else start, duration = now, 0 end
+		end
+		return true, start, duration, remaining
+	end
+	if ready then return false end
+	return true, start, duration, remaining
+end
+
 -- The 0.2 s pass and the events that wake it run only while Ready Reminders is
 -- on (off is the Anniversary default). Everything that changes the setting (the
 -- settings, /spready on|off, the setup tour, an import) calls
@@ -4758,11 +5093,22 @@ local function setTicking(on)
 		if SP.DisableUpdateSubsystem then SP:DisableUpdateSubsystem("readyReminders") end
 		wakeFrame:UnregisterAllEvents()
 	end
+	R.Gcd.sync()
+end
+-- (3.0.9.26) Show the Global Cooldown: a cast's start, heard only while the setting is on
+function R.Gcd.sync()
+	if not wakeFrame then return end
+	if ticking and SV().showGCD == true then
+		pcall(wakeFrame.RegisterUnitEvent, wakeFrame, "UNIT_SPELLCAST_START", "player")
+	else
+		pcall(wakeFrame.UnregisterEvent, wakeFrame, "UNIT_SPELLCAST_START")
+	end
 end
 
 local function readyPass(self)
 	local sv = SV()
 	if SP.ReadyCustom then SP.ReadyCustom.Sync() end   -- (3.0.9.24) a profile, an import: its Custom Reminders
+	if SP.ReadyTotems then SP.ReadyTotems.Fresh() end   -- (3.0.9.26) the totems' order, if spells changed while it was off
 	if self.readyPositioning or self.readyDemoActive then return end
 	local hideAll = not sv.enabled or self:IsOff()
 	if hideAll then
@@ -4772,6 +5118,7 @@ local function readyPass(self)
 			if f.stack and SP.ReadyStacks then SP.ReadyStacks.Idle() end   -- (3.0.9.2) nothing to read
 			if f.procSt and SP.ReadyProcs then SP.ReadyProcs.Idle(f) end   -- (3.0.9.14) Clearcasting
 			if f.shieldSt and SP.ReadyShieldCharges then SP.ReadyShieldCharges.Idle(f) end   -- (3.0.9.17) Shield's charges
+			if f.entry.totem and SP.ReadyTotems then SP.ReadyTotems.Idle(f) end   -- (3.0.9.26) a totem: first sight again
 		end
 		Buff.Pass(false, true)   -- (D52) their buffs too
 		SP.ReadyShield.setWanted(false)   -- (3.0.9.17)
@@ -4795,7 +5142,7 @@ local function readyPass(self)
 		local want = can and spellOn(entry) and placed(entry)
 		-- (A26) off on the Icons tab, on in Ready Flash: timed like the rest, never on screen
 		local flashOnly = false
-		if not want and can and R.FlashTab.on(entry) and not entry.stacks and not entry.proc then want = true; flashOnly = true end
+		if not want and can and not entry.totem and R.FlashTab.on(entry) and not entry.stacks and not entry.proc then want = true; flashOnly = true end   -- (3.0.9.26: a totem has no Ready Flash)
 		if entry.shield then SP.ReadyShield.setWanted(want) end   -- (3.0.9.17) the shield-gone hook kept bound while it is used
 		if f then f.inUse = want end   -- its flags are read on the cooldown events (Forever)
 		-- Only In Combat (the icon's own, else the page's): hidden out of combat, or faded
@@ -4810,6 +5157,8 @@ local function readyPass(self)
 		if want and not flashOnly and SP.TownHides and SP:TownHides("rr") then
 			if SP:TownFades() then faded = true; townFade = SP:TownFadeAlpha() else want = false end
 		end
+		-- (3.0.9.26) Fire Nova: Only Show While a Fire Totem Is Down (R.FireNova.hides)
+		if want and not flashOnly and entry.key == "firenova" and R.FireNova.hides(entry) then want = false end
 		-- Keep the countdown clear until the spell is ready.
 		local recall = entry.key == "recall"
 		local suggest = want and not flashOnly and (recall or entry.key == "projection") and IconOpt(entry, "moveAdvice")
@@ -4826,6 +5175,13 @@ local function readyPass(self)
 			f.inUse = false   -- (no cooldown flags to read)
 			setFade(f, faded and (townFade or fadedOpacity(entry)) or 1)
 			if SP.ReadyProcs then SP.ReadyProcs.Pass(f, inCombat) end
+			if f.fadeGlide then fadeGlideNow(f) end
+		elseif want and entry.totem and SP.ReadyTotems then
+			-- (3.0.9.26) a totem: its time left while it's down, then as its Show says (ShamanPower_ReadyTotems.lua)
+			if not f then f = self:CreateReadyReminderFrame(entry) end
+			f.inUse = true   -- (its cooldown's flags are read on the cooldown events, as a spell's)
+			setFade(f, faded and (townFade or fadedOpacity(entry)) or 1)
+			if SP.ReadyTotems.Pass(f, now) then cooling = true end   -- (a number ticking: the passes keep coming)
 			if f.fadeGlide then fadeGlideNow(f) end
 		elseif want then
 			if not f then f = self:CreateReadyReminderFrame(entry); f.inUse = true end
@@ -4882,6 +5238,7 @@ local function readyPass(self)
 			end
 			if not ready then
 				cooling = true
+				if f.gcdOn then f.gcdOn = nil; f.gcdSwipe:Clear() end   -- (3.0.9.26) its own cooldown now: that one shows
 				if timed and not f.flashedEarly and not faded then flashEarlyCheck(f, duration, remaining) end
 			end
 			-- (3.0.9.20) Show Early: Only When Ready comes up its seconds before the spell is ready, drawn as a cooling
@@ -4992,6 +5349,7 @@ local function readyPass(self)
 			if entry.stacks and SP.ReadyStacks then SP.ReadyStacks.Idle() end   -- (3.0.9.2) nothing to read
 			if entry.proc and SP.ReadyProcs then SP.ReadyProcs.Idle(f) end   -- (3.0.9.14) Clearcasting
 			if entry.shield and SP.ReadyShieldCharges then SP.ReadyShieldCharges.Idle(f, can and spellOn(entry) and placed(entry)) end   -- (3.0.9.17) its charges
+			if entry.totem and SP.ReadyTotems then SP.ReadyTotems.Idle(f) end   -- (3.0.9.26) a totem: first sight again when it comes back
 		end
 		-- (3.0.9.14) Clearcasting hidden out of combat by Only In Combat (or Hide In Town): its game parts made
 		-- now, still hidden, because a fight cannot make them
@@ -5160,6 +5518,11 @@ function SP:ReadyRemindersDemo(on)
 						readyCount = readyCount + 1
 						if not f:IsShown() then f:Show() end
 						if SP.ReadyProcs then SP.ReadyProcs.Demo(f) end
+					elseif entry.totem and SP.ReadyTotems then
+						-- (3.0.9.26) a totem: as if it were down, its time left counting
+						readyCount = readyCount + 1
+						if not f:IsShown() then f:Show() end
+						SP.ReadyTotems.Demo(f, now - t0 + idx * 1.7)
 					elseif entry.shield and SP.ReadyShield.always(entry) and t < DEMO_CD then
 						-- (3.0.9.17, A116) Shield, Show: Always: on screen with its charges, 3, 2, 1, then gone (below)
 						if not f:IsShown() then f:Show() end
@@ -5326,6 +5689,7 @@ function SP:ReadyRemindersDiag()
 	if SP.ReadyStacks and catalogByKey.maelstrom and usable(catalogByKey.maelstrom) then
 		out[#out + 1] = SP.ReadyStacks.Diag(frames.maelstrom)
 	end
+	if SP.ReadyTotems and SP.ReadyTotems.Diag then out[#out + 1] = SP.ReadyTotems.Diag() end   -- (3.0.9.26) the totems
 	-- (D52) each buff's display: its look, how the game draws it, on / off (never what the buff reads)
 	for _, entry in ipairs(Buff.list) do
 		local B = Buff.of[entry.key]
@@ -5846,7 +6210,10 @@ local function InjectOptions()
 					-- (3.0.9.2) Maelstrom Weapon (WoW: Forever)
 					.. (catalogByKey.maelstrom and usable(catalogByKey.maelstrom) and (" Maelstrom Weapon: Look (Icon + Stack Number, Charge Bar,"
 						.. " Charge Bar Only, Number Only, Wings, Fill, Fill The Icon, Storm Glow), Show While You Have Stacks or Only At 5 Stacks, Stacks: Stack Number,"
-						.. " Time Left (Number or Drain), Stack Color, Color At 5 Stacks, At 5 Stacks.") or "") },
+						.. " Time Left (Number or Drain), Stack Color, Color At 5 Stacks, At 5 Stacks.") or "")
+					-- (3.0.9.26, A155) every totem you know, under Totems
+					.. " Totems: Show While It's Down, While It's Down, Then Its Cooldown or Always (Dim When It's Not Down);"
+					.. " Time Left: Show Time Left, Where, Text Size, Color, Red For The Last, Tenths Of A Second; When It Runs Out." },
 
 			-- Rows placement: the spells on no row (ShamanPower_Config ReadyIcons.lua, the unplaced row)
 			yourUnplaced = { order = 0.21, type = "description", width = "full", name = " " },
@@ -5911,7 +6278,7 @@ local function InjectOptions()
 				values = { left = "Left", center = "Center", right = "Right" }, sorting = { "left", "center", "right" },
 				get = function() return SV().gridAlign or "center" end, set = function(_, v) SV().gridAlign = v; refresh() end },
 			addRow = { order = 4.95, type = "execute", name = "Add a Row", width = 1.0,
-				desc = "A new empty row under the others. Put spells on it in the Spells row above (click a spell on Not On A Row, or drag it); right-click the row's name for its spacing, direction and spot.",
+				desc = "A new empty row under the others. Put spells and totems on it on this page (click one on the Spells or Totems line, or drag it); right-click the row's name for its spacing, direction and spot.",
 				hidden = function() return not rowsOn() end,
 				func = function() SP:ReadyRowAdd() end },
 			layout = { order = 5.1, type = "select", name = "Layout After Reset", width = 1.0,
@@ -5988,6 +6355,18 @@ local function InjectOptions()
 			.. " Works with every Icon Shape. The same switch as on Appearance > Themes; the Dark theme card turns it on.",
 		get = function() return SP.IconDarkOf and SP:IconDarkOf("ready") end,
 		set = function(_, v) if SP.SetIconDark then SP:SetIconDark(v, "ready") end end }
+	-- (3.0.9.26, Paton on Discord 12-02) the global cooldown's sweep on the icons (R.Gcd), with the page's other switches
+	-- for how every icon draws
+	args.showGCD = { order = 3005, type = "toggle", width = "full", name = "Show the Global Cooldown",
+		desc = "While a spell you cast holds the global cooldown, a short sweep on every ready icon, the one the totem bar"
+			.. " shows. In fights too. An icon showing its own cooldown keeps it.",
+		get = function() return SV().showGCD == true end,
+		set = function(_, v)
+			SV().showGCD = v and true or false
+			if not v then R.Gcd.clear() end
+			R.Gcd.sync()
+			settingsChanged()
+		end }
 	root.args.fluffy.args.readyreminders_section = { order = 9.5, type = "group", name = "Ready Reminders", args = args }
 	R.FlashTab.migrate()   -- (A26) once: the icons' flash settings become the tab's
 	R.FlashTab.inject(root)
@@ -6020,6 +6399,20 @@ SP.ReadyStacksAPI = { IconOpt = IconOpt, SV = SV, Buff = Buff, color = color, sp
 SP.ReadyProcAPI = { IconOpt = IconOpt, Buff = Buff, color = color, mouseOff = curveMouseOff, mouseBack = curveMouseBack,
 	readySound = readySound,
 	readyFlash = readyFlash }   -- (3.0.9.20, Kai on Discord 11-21) the Ready Flash when it procs
+-- (3.0.9.26, A155) the totems (ShamanPower_ReadyTotems.lua, loaded next): what they use from here. add: a totem's entry
+-- in the list (after the spells; false: that key is taken); changed: the page and the layouts told
+SP.ReadyTotemAPI = { IconOpt = IconOpt, color = color, setReady = setReady, drawCooldown = drawCooldown,
+	playEffects = playEffects, stopGlowPulse = stopGlowPulse, readySound = readySound, mouseBack = curveMouseBack,
+	engineOn = engineOn, cooldown = R.totemCooldown,
+	add = function(e)
+		if type(e) ~= "table" or type(e.key) ~= "string" or catalogByKey[e.key] then return false end
+		local cat = SP.ReadyReminderSpells
+		cat[#cat + 1] = e
+		e.order = e.order or (2000 + #cat)
+		catalogByKey[e.key] = e
+		return true
+	end,
+	changed = function() R.gen = R.gen + 1; gridDirty = true; settingsChanged() end }
 
 -- ---------------------------------------------------------------------------
 -- (3.0.9.24, the owner's ask 12-09, A123-A125) Custom Reminders, WoW: Forever: a reminder of your own, added with
@@ -6417,7 +6810,7 @@ function SP.ReadyCustom.BuiltIn(t, id, name)
 		if not e.custom and usable(e) then
 			if t == "buff" then
 				if (e.proc and e.proc.buff == id) or (e.stacks and (e.stacks.buff == id or e.stacks.ready == id)) then return e end
-			elseif not (e.proc or e.stacks or e.combo or e.imbue or e.shield or e.weaponSet) then
+			elseif not (e.proc or e.stacks or e.combo or e.imbue or e.shield or e.weaponSet or e.totem) then   -- (3.0.9.26: a totem's reminder is its time left, not its spell's cooldown)
 				for _, sid in ipairs(e.ids) do
 					if sid == id or (name and SPCompat.SpellName(sid) == name) then return e end
 				end
@@ -6547,7 +6940,8 @@ ef:SetScript("OnEvent", function(_, event)
 			local wake = CreateFrame("Frame")   -- its events follow the setting (setTicking)
 			if SPCompat and SPCompat.StressRegister then SPCompat.StressRegister(wake, "Ready Reminders (wake)") end
 			wake:SetScript("OnEvent", function(_, event, _, _, spellID)
-				if event == "UNIT_SPELLCAST_SUCCEEDED" then noteShockCast(spellID); Reset.noteCast(spellID); SP.ReadyShield.cast(spellID) return end
+				if event == "UNIT_SPELLCAST_SUCCEEDED" then noteShockCast(spellID); Reset.noteCast(spellID); SP.ReadyShield.cast(spellID); R.Gcd.cast(spellID) return end
+				if event == "UNIT_SPELLCAST_START" then R.Gcd.start(spellID) return end   -- (3.0.9.26, Show the Global Cooldown)
 				if event == "GET_ITEM_INFO_RECEIVED" then if R.WeaponSet.pending then R.WeaponSet.changed() end return end   -- (A28: an item answered late)
 				if event == "PLAYER_EQUIPMENT_CHANGED" or event == "UNIT_INVENTORY_CHANGED" then R.WeaponSet.changed() end   -- (A28)
 				SP.readyWake = true
@@ -6574,6 +6968,7 @@ ef:SetScript("OnEvent", function(_, event)
 		SP.ReadySpec.cur = false   -- (3.0.9.14) Show For: a respec, a talent point
 		wipe(rangeIDs)   -- the spells known (and so which one a range is checked with) may have changed
 		for _, entry in ipairs(SP.ReadyReminderSpells) do entry.clientID = nil end
+		wipe(R.Gcd.off)   -- (3.0.9.26) which spells wait on the global cooldown: asked again
 		SP:UpdateAllReadyReminderAppearance()
 	end
 end)

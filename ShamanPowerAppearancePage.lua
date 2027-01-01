@@ -151,7 +151,7 @@ do
 		desc = "The panel's color while none of your assigned totems are down." })
 	a.tb_border_color = ThemeColorRow("tb.frame", "border", "Border Color",
 		"The color of the line round the panel. The same as Border on Appearance > Themes > Totem Bar > Frame Background and Border.", grayed)
-	a.tb_indicator_desc = desc("Choose where the separate dropped-totem indicator appears. This also places the Earth Shield indicator when there is one.")
+	a.tb_indicator_desc = desc("Choose where the separate dropped-totem indicator appears and how far from its button it sits. This also places the Earth Shield indicator when there is one.")
 
 	SP.OrderSettingsBands(tb, {
 		{ header = "tb_size_header", name = "Size & Spacing", keys = { "tb_size_desc", "buffscale", "totemBarPadding" },
@@ -162,10 +162,10 @@ do
 		{ header = "tb_panel_header", name = "Background & Border", keys = { "tb_panel_desc", "hide_totem_bar_frame", "tb_panel_note",
 			"tb_skin", "tb_edges", "tb_color_good", "tb_color_partial", "tb_color_missing", "tb_border_color" },
 		  names = { hide_totem_bar_frame = "Hide Background and Border" } },
-		{ header = "tb_indicator_header", name = "Dropped Totem Indicator", keys = { "tb_indicator_desc", "activeOverlayDirection" } },
+		{ header = "tb_indicator_header", name = "Dropped Totem Indicator", keys = { "tb_indicator_desc", "activeOverlayDirection", "activeOverlayDistance" } },
 	})
 	local W = { buffscale = 1.0, totemBarPadding = 1.0, icon_shape = "full", icon_dark = "full", totemBarOpacity = 1.0,
-		totemBarFullOpacityWhenActive = "full", hide_totem_bar_frame = "full", activeOverlayDirection = "full" }
+		totemBarFullOpacityWhenActive = "full", hide_totem_bar_frame = "full", activeOverlayDirection = "full", activeOverlayDistance = "full" }
 	for k, w in pairs(W) do if a[k] then a[k].width = w end end
 	if a.hide_totem_bar_frame then a.hide_totem_bar_frame.desc = "Hide the panel behind the totem buttons, its background and its border, and show the icons alone." end
 
@@ -406,6 +406,26 @@ do
 		"Gives every button on the cooldown bar a border in the color of what it shows: shields in your Shield Colors, weapon imbues and element spells in their element color, other spells in the logo blue.",
 		function() return not bordersOn() end)
 	a.cb_size_cd = ThemeSize("borderSizeCooldown", "Cooldown Icon Border Thickness", "the cooldown bar", function() return not cdBordersOn() end)
+	-- (3.0.9.26, Raylan on Discord 12-10: "Right now you have double the borders between the different totems") Icon
+	-- Border Sides: each side of the edge around the icons (colored or dark), on to start (today's look). Shown while
+	-- a bar draws a square edge; the same rows are on Appearance > Themes.
+	local function sidesHidden() return not SP:ThemeBorderSidesApply() end
+	a.cb_sides_desc = desc("Turn a side off to leave it out of the edge around each icon on the totem bar, the cooldown bar and their"
+		.. " flyouts: the colored border, the Dark Icons edge and the icon's own dark frame. Where two icons meet, turning off"
+		.. " Right (or Bottom on a vertical bar) leaves one line between them.", sidesHidden)
+	local function side(i, name)
+		return {
+			type = "toggle", name = name, width = 1.0, hidden = sidesHidden,
+			desc = "Draws the " .. name:lower() .. " side of the edge around each icon, colored or dark. Rounded and Circle icons keep"
+				.. " their whole ring unless Keep Icon Borders Square is on. The same setting as on Appearance > Themes.",
+			get = function() return SP:ThemeBorderSideOn(i) end,
+			set = function(_, v) SP:SetThemeField(SP.BORDER_SIDE_FIELDS[i], (not v) or nil) end,
+		}
+	end
+	a.cb_side_top = side(1, "Top")
+	a.cb_side_bottom = side(2, "Bottom")
+	a.cb_side_left = side(3, "Left")
+	a.cb_side_right = side(4, "Right")
 	a.sg_desc = desc("Shared shading for the totem icons' borders, both bars' panel borders and ShamanPower's other panels.")
 	local G = {
 		outlineGradient = { "Border Gradient", 1.0 }, outlineGradient_direction = { "Border Gradient Direction", 1.0 },
@@ -468,6 +488,7 @@ do
 	SP.OrderSettingsBands(b, {
 		{ keys = { "sb_desc", "frame_edge", "sb_hidden_note", "icon_borders_square" } },
 		{ header = "cb_header", name = "Colored Icon Borders", keys = { "cb_desc", "cb_borders", "cb_size", "cb_borders_cd", "cb_size_cd" } },
+		{ header = "cb_sides_header", name = "Icon Border Sides", keys = { "cb_sides_desc", "cb_side_top", "cb_side_bottom", "cb_side_left", "cb_side_right" } },
 		{ header = "sg_header", name = "Shared Border Shading", keys = { "sg_desc", "outlineGradient", "outlineGradient_direction", "outlineGradient_own",
 			"outlineGradient_color1", "outlineGradient_color2", "outlineGradient_fade" } },
 		{ header = "cc_header", name = "Cooldown Numbers", keys = { "cc_desc", "cc_preset", "cc_color1", "cc_color2", "cc_color3", "cc_totem", "cc_cdbar", "cc_ready" } },
@@ -501,7 +522,8 @@ do
 	local t = S.settings_town
 	if t and t.args then
 		local a = t.args
-		a.town_desc = desc("Hide or fade the displays below outside a fight, while you have no target you can attack.")
+		a.town_desc = desc("Hide or fade the displays below outside a fight, while you have no target you can attack."
+			.. " The Show switches under Where bring them back at more times.")   -- (3.0.9.26)
 		a.town_fade_opacity = {
 			type = "range", name = "Shared Faded Opacity", width = "full", min = 0, max = 0.9, step = 0.01, isPercent = true,
 			desc = "The same value as Totem Bar Auto-Hide's Faded Opacity. It also sets how faint every display faded by Out Of The Way is.",
@@ -519,7 +541,8 @@ do
 		if a.hideInTown then a.hideInTown.width = "full" end
 		if a.townMod_tb then a.townMod_tb.name = "Totem Bar and Its Flyouts" end
 		SP.OrderSettingsBands(t, {
-			{ keys = { "town_desc", "hideInTown", "townWhere", "townHow", "town_fade_opacity" } },
+			{ keys = { "town_desc", "hideInTown", "townWhere", "townShowAnyTarget", "townShowMouseover", "townShowTotems",   -- (3.0.9.26)
+				"townHow", "town_fade_opacity" } },
 			{ header = "town_which_header", name = "Displays to Hide or Fade", keys = { "townWhich", "townMod_tb", "townMod_cd", "townMod_lb", "townMod_ctl",
 				"townMod_rr", "townMod_sc", "townMod_ea", "townMod_es", "townMod_pb", "townMod_mb" } },
 		})

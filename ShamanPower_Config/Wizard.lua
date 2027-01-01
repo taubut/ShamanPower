@@ -997,10 +997,14 @@ function SP.Wizard.BuildTotemBarStep(card, inner, y)
 				if w then t:SetWidth(w) else t:SetHeight(h) end
 				t:SetColorTexture(br, bgc, bb, 1)
 			end
-			edge("TOPLEFT", "TOPRIGHT", 0, 0, 0, 0, nil, 2)
-			edge("BOTTOMLEFT", "BOTTOMRIGHT", 0, 0, 0, 0, nil, 2)
-			edge("TOPLEFT", "BOTTOMLEFT", 0, -2, 0, 2, 2, nil)
-			edge("TOPRIGHT", "BOTTOMRIGHT", 0, -2, 0, 2, 2, nil)
+			-- (3.0.9.26) Icon Border Sides, as the real bar: a side turned off is left out, and the left and right
+			-- edges run on into that corner
+			local function on(side) return not SP.ThemeBorderSideOn or SP:ThemeBorderSideOn(side) end
+			local cT, cB = 0, 0
+			if on(1) then cT = 2; edge("TOPLEFT", "TOPRIGHT", 0, 0, 0, 0, nil, 2) end
+			if on(2) then cB = 2; edge("BOTTOMLEFT", "BOTTOMRIGHT", 0, 0, 0, 0, nil, 2) end
+			if on(3) then edge("TOPLEFT", "BOTTOMLEFT", 0, -cT, 0, cB, 2, nil) end
+			if on(4) then edge("TOPRIGHT", "BOTTOMRIGHT", 0, -cT, 0, cB, 2, nil) end
 		end
 	end
 	-- Totem Rows (its switch, with an icon style): every element's totems in a row of their own, apart from the bar
@@ -3067,7 +3071,8 @@ function SP.Wizard.BuildReadyRemindersStep(card, inner, y)
 	-- the spells this client has
 	local any = false
 	for _, entry in ipairs(SP.ReadyReminderSpells or {}) do
-		if SP.ReadyReminderUsable and SP.ReadyReminderUsable(entry) then
+		-- (3.0.9.26) the spells only: the totems are on the Ready Reminders page, off to start
+		if SP.ReadyReminderUsable and SP.ReadyReminderUsable(entry) and not entry.totem then
 			any = true
 			row("Toggle", { label = entry.optName or entry.name, disabled = off,
 				get = function() return SP.ReadyReminderOn(entry) end,

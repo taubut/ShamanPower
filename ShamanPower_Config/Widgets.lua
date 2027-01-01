@@ -1574,7 +1574,7 @@ do
 	end
 	local GOLD_R, GOLD_G, GOLD_B = 1, 0.82, 0
 	local function SPx() return rawget(_G, "ShamanPower") end
-	for id, def in pairs(KEYBOXES) do
+	local function MakeKeyBox(id, def)
 		local R = {}
 		ns.CustomRows["keybox_" .. id] = R
 		local function Paint()
@@ -1670,6 +1670,12 @@ do
 				self.frame:Hide()
 			end
 		end
+	end
+	for id, def in pairs(KEYBOXES) do MakeKeyBox(id, def) end
+	-- (3.0.9.26) a key box made later, once per id: an added Totem Wheel's (WheelIcons.lua SP.TotemWheelKeyBoxes)
+	function ns.KeyBoxRow(id, def)
+		if not ns.CustomRows["keybox_" .. id] then MakeKeyBox(id, def) end
+		return ns.CustomRows["keybox_" .. id]
 	end
 end
 

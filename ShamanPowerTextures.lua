@@ -160,8 +160,9 @@ local function barKind(area)
 	if SHIELD_GRAD[area] then local sc = shieldStore(); return sc and sc[SHIELD_GRAD[area]] or nil end
 	return SP.opt and SP.opt.barGradient
 end
--- a bar fill: t colored r, g, b, a, the bar running left-right (vertical: bottom-top)
-local function paintBarGradient(t, r, g, b, a, vertical, kindOverride, area)
+-- a bar fill's gradient as numbers (3.0.9.26, split out of paintBarGradient for Orb Curve's own orbs): way, the
+-- SetGradient orientation, then its min-side and max-side colors (r1, g1, b1, a1, r2, g2, b2, a2); nil: no gradient
+local function barGradientEnds(r, g, b, a, vertical, kindOverride, area)
 	local o = SP.opt
 	local kind = kindOverride or barKind(area)
 	local charge = (area == "shieldcharges")
@@ -173,11 +174,7 @@ local function paintBarGradient(t, r, g, b, a, vertical, kindOverride, area)
 	else
 		way, r1, g1, b1, a1, r2, g2, b2, a2 = gradientEnds(kind, charge and "chargeGradient" or "barGradient", r, g, b, a or 1)
 	end
-	local A, B = gradColors()
-	if not way or not (A and t.SetGradient) then
-		if t.spGrad then t.spGrad = nil; t:SetVertexColor(r, g, b, a or 1) end
-		return false
-	end
+	if not way then return nil end
 	local dir
 	if shieldPrefix then
 		dir = sc and GRAD_DIRS[sc[shieldPrefix .. "Direction"]] or nil
@@ -198,12 +195,24 @@ local function paintBarGradient(t, r, g, b, a, vertical, kindOverride, area)
 	else
 		orient = vertical and "HORIZONTAL" or "VERTICAL"
 	end
+	return way, orient, r1, g1, b1, a1, r2, g2, b2, a2
+end
+-- a bar fill: t colored r, g, b, a, the bar running left-right (vertical: bottom-top)
+local function paintBarGradient(t, r, g, b, a, vertical, kindOverride, area)
+	local way, orient, r1, g1, b1, a1, r2, g2, b2, a2 = barGradientEnds(r, g, b, a, vertical, kindOverride, area)
+	local A, B = gradColors()
+	if not way or not (A and t.SetGradient) then
+		if t.spGrad then t.spGrad = nil; t:SetVertexColor(r, g, b, a or 1) end
+		return false
+	end
 	A:SetRGBA(r1, g1, b1, a1); B:SetRGBA(r2, g2, b2, a2)
 	t:SetGradient(orient, A, B)
 	t.spGrad = true
 	return true
 end
 SP.PaintBarGradient = function(_, t, r, g, b, a, vertical, kindOverride, area) return paintBarGradient(t, r, g, b, a, vertical, kindOverride, area) end
+-- (3.0.9.26) the same gradient's ends for one kind of bar (area), as numbers: way, orientation, r1..a2 (nil: none)
+SP.BarGradientEnds = function(_, area, r, g, b, a, vertical) return barGradientEnds(r, g, b, a, vertical, nil, area) end
 -- the settings' preview cards: a gradient kind's two ends on a color (see gradientEnds)
 function SP:GradientEnds(kind, prefix, r, g, b, a) return gradientEnds(kind, prefix, r, g, b, a or 1) end
 
@@ -1049,21 +1058,39 @@ local iconKind = setmetatable({}, { __mode = "k" })    -- [icon] = its bar: text
 local shapedCd = setmetatable({}, { __mode = "k" })    -- [cooldown] = its bar
 local ownShape = setmetatable({}, { __mode = "k" })    -- [icon region | cooldown] = its own shape key (SetIconShapeOwn)
 -- the icon picture itself: Flat / Rounded / Circle trim its frame where it shows
--- the whole picture; back on Square the trim comes off again
-local function trimArt(t, on)
+-- the whole picture; back on Square the trim comes off again. (3.0.9.26, Raylan) On
+-- Square, Icon Border Sides trims the frame on each side turned off (Ready Reminders
+-- keep theirs). The trim set is kept on the texture (spTrimL / T / R / B; a mark from
+-- before them meant all four), so only a picture showing it, or the whole picture, is
+-- changed: coordinates set by anything else are left alone.
+local function trimArt(t, on, kind)
 	local ulx, uly, _, _, _, _, lrx, lry = t:GetTexCoord()
 	if isSecret(ulx) or type(ulx) ~= "number" then return end
+	local l, top, r, b = 0, 0, 0, 0
 	if on then
-		if ulx == 0 and uly == 0 and lrx == 1 and lry == 1 then
-			t:SetTexCoord(TRIM, 1 - TRIM, TRIM, 1 - TRIM)
-			t.spTrimmed = true
-		end
-	elseif t.spTrimmed then
-		t.spTrimmed = nil
-		if math.abs(ulx - TRIM) < 0.001 and math.abs(uly - TRIM) < 0.001
-			and math.abs(lrx - (1 - TRIM)) < 0.001 and math.abs(lry - (1 - TRIM)) < 0.001 then
-			t:SetTexCoord(0, 1, 0, 1)
-		end
+		l, top, r, b = TRIM, TRIM, TRIM, TRIM
+	elseif kind ~= "ready" and SP.ThemeBorderSideOn then
+		if not SP:ThemeBorderSideOn(1) then top = TRIM end
+		if not SP:ThemeBorderSideOn(2) then b = TRIM end
+		if not SP:ThemeBorderSideOn(3) then l = TRIM end
+		if not SP:ThemeBorderSideOn(4) then r = TRIM end
+	end
+	local mine = ulx == 0 and uly == 0 and lrx == 1 and lry == 1
+	if not mine and t.spTrimmed then
+		mine = math.abs(ulx - (t.spTrimL or TRIM)) < 0.001 and math.abs(uly - (t.spTrimT or TRIM)) < 0.001
+			and math.abs(lrx - (1 - (t.spTrimR or TRIM))) < 0.001 and math.abs(lry - (1 - (t.spTrimB or TRIM))) < 0.001
+	end
+	if not mine then
+		t.spTrimmed, t.spTrimL, t.spTrimT, t.spTrimR, t.spTrimB = nil, nil, nil, nil, nil
+		return
+	end
+	if math.abs(ulx - l) > 0.001 or math.abs(uly - top) > 0.001 or math.abs(lrx - (1 - r)) > 0.001 or math.abs(lry - (1 - b)) > 0.001 then
+		t:SetTexCoord(l, 1 - r, top, 1 - b)
+	end
+	if l + top + r + b > 0 then
+		t.spTrimmed, t.spTrimL, t.spTrimT, t.spTrimR, t.spTrimB = true, l, top, r, b
+	else
+		t.spTrimmed, t.spTrimL, t.spTrimT, t.spTrimR, t.spTrimB = nil, nil, nil, nil, nil
 	end
 end
 -- (3.0.9.14, a CurseForge report from battlegrounds) a part the game has made forbidden (one drawn on its own
@@ -1084,8 +1111,9 @@ local function guarded(fn, x, y)
 	geterrorhandler()(err)
 end
 local function shapeTextureNow(t, icon)
-	local shape = shapeOr(texKind[t] or "totem", ownShape[icon])
-	if t == icon then trimArt(t, shape ~= nil) end
+	local kind = texKind[t] or "totem"
+	local shape = shapeOr(kind, ownShape[icon])
+	if t == icon then trimArt(t, shape ~= nil, kind) end
 	local file = MASK_FILE[shape]
 	if t.spShapeMask then t:RemoveMaskTexture(t.spShapeMask); t.spShapeMask = nil end
 	if not file then return end
@@ -1129,7 +1157,8 @@ function SP:ShapeIconTexture(t, icon, kind)
 	kind = kind or iconKind[icon] or texKind[t] or "totem"
 	texKind[t] = kind
 	if t == icon then iconKind[icon] = kind end
-	if shapedTex[t] == nil and not shapeOr(kind, ownShape[icon]) then shapedTex[t] = icon return end   -- Square: nothing to do
+	-- Square: nothing to do (unless Icon Border Sides trims the picture's frame: ApplyIconShapes' last pass does it)
+	if shapedTex[t] == nil and not shapeOr(kind, ownShape[icon]) then shapedTex[t] = icon return end
 	shapedTex[t] = icon
 	shapeTexture(t, icon)
 end
@@ -1177,7 +1206,9 @@ end
 -- every button ShamanPower has made so far (built again after a bar or flyout is rebuilt)
 function SP:ApplyIconShapes()
 	local o = self.opt
-	if not (o and (o.iconShape or o.iconShapeCooldown or o.iconShapeReady or self._iconShaped)) then return end   -- never shaped: today's code path
+	-- never shaped and every Icon Border Side drawn: today's code path
+	local sidesOff = self.ThemeBorderSidesOff and self:ThemeBorderSidesOff() or 0
+	if not (o and (o.iconShape or o.iconShapeCooldown or o.iconShapeReady or self._iconShaped or sidesOff > 0)) then return end
 	self._iconShaped = true
 	for e = 1, 4 do
 		shapeButton(self.totemButtons and self.totemButtons[e], "totem")
@@ -1286,8 +1317,23 @@ function SP:DarkIcon(host, icon, kind, on, own)
 		host.spDark = d
 	end
 	if d.spIcon ~= icon then d:ClearAllPoints(); d:SetAllPoints(icon); d.spIcon = icon end
-	local file = SHAPES .. "Dark_" .. (DARK.file[shapeOr(kind, own)] or "Square") .. "_" .. (DARK.k[kind] or 6)
+	local round = DARK.file[shapeOr(kind, own)]
+	local file = SHAPES .. "Dark_" .. (round or "Square") .. "_" .. (DARK.k[kind] or 6)
 	if d.spFile ~= file then d:SetTexture(file); d.spFile = file end
+	-- (3.0.9.26, Raylan) Icon Border Sides: the square edge loses each side turned off (its black band is k / 64 of
+	-- the picture); Rounded / Circle stay whole, Ready Reminders keep theirs
+	local l, r, t, b = 0, 1, 0, 1
+	if kind ~= "ready" and not round and SP.ThemeBorderSideOn then
+		local e = (DARK.k[kind] or 6) / 64
+		if not SP:ThemeBorderSideOn(1) then t = e end
+		if not SP:ThemeBorderSideOn(2) then b = 1 - e end
+		if not SP:ThemeBorderSideOn(3) then l = e end
+		if not SP:ThemeBorderSideOn(4) then r = 1 - e end
+	end
+	if (d.spL or 0) ~= l or (d.spR or 1) ~= r or (d.spT or 0) ~= t or (d.spB or 1) ~= b then   -- (unset: the whole picture)
+		d:SetTexCoord(l, r, t, b)
+		d.spL, d.spR, d.spT, d.spB = l, r, t, b
+	end
 	d:Show()
 end
 local function darkButton(btn, kind, on)

@@ -196,42 +196,90 @@ local function StepTotem(list, cur, delta)
 	return list[at]
 end
 
--- Drop All: an element's place among the elements it drops (nil: Not Dropped)
-local function Excluded(e) return O()[EXCLUDE_KEY[e]] and true or false end
-local function DroppedCount()
+-- Drop All: an element's place among the elements it drops (nil: Not Dropped). (3.0.9.26, the owner: "can we make
+-- DIFFERENT drop orders?") call: whose order. Call of the Ancestors or Call of the Spirits (2, 3) once it has its own
+-- (opt.callDropOrders[call] = { order, skip }, ShamanPower:DropAllOrder); nil, Call of the Elements, or a Call still
+-- following it: Drop All's own order and its Not Dropped switches, as before
+local function CallOwnOrder(call)
+	if call ~= 2 and call ~= 3 then return nil end
+	local all = O().callDropOrders
+	local t = type(all) == "table" and all[call]
+	return (type(t) == "table" and ValidOrder(t.order)) and t or nil
+end
+local function Excluded(e, call)
+	local own = CallOwnOrder(call)
+	if own then return (type(own.skip) == "table" and own.skip[e]) and true or false end
+	return O()[EXCLUDE_KEY[e]] and true or false
+end
+local function DropOrderOf(call)
+	local own = CallOwnOrder(call)
+	return own and CopyOrder(own.order) or DropOrder()
+end
+local function DroppedCount(call)
 	local n = 0
-	for e = 1, 4 do if not Excluded(e) then n = n + 1 end end
+	for e = 1, 4 do if not Excluded(e, call) then n = n + 1 end end
 	return n
 end
-local function DropPlace(e)
-	if Excluded(e) then return nil end
+local function DropPlace(e, call)
+	if Excluded(e, call) then return nil end
 	local p = 0
-	for _, x in ipairs(DropOrder()) do
-		if not Excluded(x) then
+	for _, x in ipairs(DropOrderOf(call)) do
+		if not Excluded(x, call) then
 			p = p + 1
 			if x == e then return p end
 		end
 	end
 	return nil
 end
-local function ElementOwn(e)
-	if Excluded(e) then return true end
-	return DropOrder()[e] ~= e
+local function ElementOwn(e, call)
+	if Excluded(e, call) then return true end
+	return DropOrderOf(call)[e] ~= e
+end
+-- a Call still following Call of the Elements gets its own copy of that order (and its Not Dropped) the first time it
+-- is changed
+local function OwnOrderFor(call)
+	local o = O()
+	if type(o.callDropOrders) ~= "table" then o.callDropOrders = {} end
+	local t = CallOwnOrder(call)
+	if not t then
+		local skip = {}
+		for e = 1, 4 do if o[EXCLUDE_KEY[e]] then skip[e] = true end end
+		t = { order = DropOrder(), skip = skip }
+		o.callDropOrders[call] = t
+	end
+	if type(t.skip) ~= "table" then t.skip = {} end
+	return t
+end
+-- a Call's own order changed: every Drop All, key and macro that drops its totems follows (the extra bars, the Call
+-- keys and the Call flyout's lists through UpdateDropAllButton's own hooks)
+local function CallOrderChanged()
+	Run("UpdateDropAllButton")
+	if not InCombatLockdown() then Run("UpdateSPMacros") end
+end
+-- back to following Call of the Elements' order
+local function FollowElements(call)
+	local all = O().callDropOrders
+	if type(all) == "table" then
+		all[call] = nil
+		if next(all) == nil then O().callDropOrders = nil end
+	end
+	CallOrderChanged()
 end
 
 -- the element to `place` among the dropped ones; picked while Not Dropped: dropped again, and
 -- where it was when that is already the place asked for
-local function SetDropPlace(e, place)
+local function SetDropPlace(e, place, call)
 	if InCombatLockdown() then return end
-	local order = DropOrder()
+	local own = (call == 2 or call == 3) and OwnOrderFor(call) or nil
+	local order = DropOrderOf(call)
 	local from
 	for i, x in ipairs(order) do if x == e then from = i break end end
 	local rank = 1
-	for i = 1, from - 1 do if not Excluded(order[i]) then rank = rank + 1 end end
+	for i = 1, from - 1 do if not Excluded(order[i], call) then rank = rank + 1 end end
 	if rank ~= place then
 		table.remove(order, from)
 		local dropped = {}
-		for i, x in ipairs(order) do if not Excluded(x) then dropped[#dropped + 1] = i end end
+		for i, x in ipairs(order) do if not Excluded(x, call) then dropped[#dropped + 1] = i end end
 		local at
 		if place <= #dropped then
 			at = dropped[place]
@@ -241,17 +289,29 @@ local function SetDropPlace(e, place)
 			at = from
 		end
 		table.insert(order, math.max(1, math.min(#order + 1, at)), e)
-		O().dropOrder = order
-		Run("LoadoutOrderChanged")   -- (3.0.9.9) the loadout in use keeps it (Loadouts Remember the Totem Bar and Drop Order)
+		if own then
+			own.order = order
+		else
+			O().dropOrder = order
+			Run("LoadoutOrderChanged")   -- (3.0.9.9) the loadout in use keeps it (Loadouts Remember the Totem Bar and Drop Order)
+		end
 	end
-	if Excluded(e) then
+	if own then
+		own.skip[e] = nil
+		CallOrderChanged()
+	elseif Excluded(e) then
 		SP:SetDropAllExclude(e, false)   -- (the active loadout keeps it too; the button and macros follow)
 	else
 		Run("UpdateDropAllButton")
 	end
 end
-local function SetNotDropped(e)
-	if InCombatLockdown() or Excluded(e) then return end
+local function SetNotDropped(e, call)
+	if InCombatLockdown() or Excluded(e, call) then return end
+	if call == 2 or call == 3 then
+		OwnOrderFor(call).skip[e] = true
+		CallOrderChanged()
+		return
+	end
 	SP:SetDropAllExclude(e, true)
 end
 
@@ -281,6 +341,7 @@ local function DropAllOwn()
 	if SP.DropAllOwnIcon and SP:DropAllOwnIcon() then return true end
 	for e = 1, 4 do if Excluded(e) then return true end end
 	if not IsDefaultOrder(DropOrder()) then return true end
+	if type(O().callDropOrders) == "table" and next(O().callDropOrders) then return true end   -- (3.0.9.26: a Call's own order)
 	if SetsBar() then
 		local o = O()
 		if o.dropAllUsesTotemSets == false or o.totemSetsSyncAssignments == false or o.totemSetsAdoptFromBar == false then return true end
@@ -406,12 +467,14 @@ local function SetInFlyout(item, v)
 end
 
 local function TotemOwn(item)
+	if item.copy then return false end   -- (3.0.9.26: a copy's settings are its totem's)
 	local pk = PulseKey(item.key)
 	if pk and not (PulseBarOn(pk) and PulseFlashOn(pk)) then return true end
 	if TempApplies(item.key) and TempOn(item.key) ~= TempDefault(item.key) then return true end
 	local own = SP.opt and type(SP.opt.totemOwn) == "table" and SP.opt.totemOwn[item.key]   -- (3.0.9.2) its own effects
 	if type(own) == "table" and next(own) ~= nil then return true end
 	if SP.TotemRankChoice and SP:TotemRankChoice(item.key) then return true end   -- (3.0.9.17) a rank picked
+	if SP.HasTotemCopies and SP:HasTotemCopies(item.key) then return true end   -- (3.0.9.26) Also Show
 	return false
 end
 
@@ -431,17 +494,32 @@ local function Totems()
 		end
 		for _, idx in ipairs(order) do
 			local id = t[idx]
+			-- (3.0.9.26) a copy (Also Show in its totem's Rank menu): a tile of its own, keyed by its totem and rank
+			local base, rank
+			if not id and SP.TotemCopyParts then
+				base, rank = SP:TotemCopyParts(idx)
+				id = base and t[base]
+			end
 			if id and (not (SPCompat and SPCompat.SpellExists) or SPCompat.SpellExists(id)) then
-				TOTEMS[#TOTEMS + 1] = { key = id, e = e, idx = idx, name = SP.GetTotemName and SP:GetTotemName(e, idx) or tostring(id) }
+				local name = SP.GetTotemName and SP:GetTotemName(e, base or idx) or tostring(id)
+				if rank then
+					TOTEMS[#TOTEMS + 1] = { key = id .. ":" .. rank, id = id, copy = true, rank = rank, e = e, idx = idx,
+						name = name .. " (Rank " .. rank .. ")", baseName = name }
+				else
+					TOTEMS[#TOTEMS + 1] = { key = id, e = e, idx = idx, name = name }
+				end
 			end
 		end
 	end
 	return TOTEMS
 end
 local function TotemsChanged() wipe(TOTEMS) end   -- (the order changed: listed again)
+-- (3.0.9.26) a copy shown or taken out (Also Show), or another profile's copies: listed again too
+if type(SP.RefreshTotemCasts) == "function" then hooksecurefunc(SP, "RefreshTotemCasts", TotemsChanged) end
 local function TotemLearned(item) return not SP.KnowsTotem or SP:KnowsTotem(item.e, item.idx) end
 local function TotemIcon(item)
-	return SpellTexture(item.key) or (SP.GetTotemIcon and SP:GetTotemIcon(item.e, item.idx)) or 134400
+	local id = item.id or item.key   -- (3.0.9.26: a copy's totem)
+	return SpellTexture(id) or (SP.GetTotemIcon and SP:GetTotemIcon(item.e, SP:TotemBaseIndex(item.idx))) or 134400
 end
 
 -- (3.0.9.22, Dumb on Discord 12-02: "move the empty totem to the end of queue") the Empty choice on each element's
@@ -548,8 +626,25 @@ local function LockedSay()
 	Say("|cffe64a4aThe Totem Bar's settings can't change in combat - try again after the fight.|r")
 end
 
--- Drop All's place, one element's row (the same setting in Drop All's menu > Drop Order)
-local function DropAllTip(e)
+-- (3.0.9.26) a Call's name (Call of the Elements, the Ancestors, the Spirits) and its macro's
+local CALL_SPELL, CALL_WORD = { 66842, 66843, 66844 }, { "Elements", "Ancestors", "Spirits" }
+local function CallNameOf(call) return (GetSpellInfo(CALL_SPELL[call])) or ("Call of the " .. CALL_WORD[call]) end
+
+-- Drop All's place, one element's row (the same setting in Drop All's menu > Drop Order). (3.0.9.26) call 2 or 3: that
+-- Call's own order
+local function DropAllTip(e, call)
+	if call == 2 or call == 3 then
+		local name = CallNameOf(call)
+		local t = "Its place when " .. name .. "'s totems drop one per click: your bar's Drop All while it is on " .. name
+			.. ", its extra totem bar's Drop All, its key and the SP_" .. CALL_WORD[call] .. " macro. Skip: they leave "
+			.. ELEM[e] .. " out."
+		if not CallOwnOrder(call) then t = t .. "\n\nIt follows Call of the Elements' order until you change it here." end
+		if SetsOwnDropAll() then
+			t = t .. "\n\n|cffffa040\"Drop All Casts Call of the Elements\" is on, so " .. name .. " drops all four totems at"
+				.. " once and this order is not used.|r"
+		end
+		return t
+	end
 	local t = "Its place when Drop All drops your totems, one per click. Not Dropped: Drop All leaves " .. ELEM[e]
 		.. " out (your own " .. ELEM[e] .. " button still casts it). The same setting as Drop All's menu > Drop Order."
 	if AssignedEmpty(e) then
@@ -571,21 +666,79 @@ local function DropAllTip(e)
 	end
 	return t
 end
-local function DropPlaceRow(row, e, text, icon)
-	local n = DroppedCount() + (Excluded(e) and 1 or 0)
+local function DropPlaceRow(row, e, text, icon, call)
+	local n = DroppedCount(call) + (Excluded(e, call) and 1 or 0)
 	local list = {}
 	-- the pictures: its place as a number on the icon; Not Dropped: the icon grayed (Drop All skips it)
 	for p = 1, n do list[#list + 1] = { p, ORD[p], nil, { kind = "number", text = tostring(p) } } end
 	list[#list + 1] = "-"
 	list[#list + 1] = { "not", "Skip", nil, { kind = "gray" } }
 	local r = Choice(text, list, function()
-		return DropPlace(e) or "not", ElementOwn(e)
+		return DropPlace(e, call) or "not", ElementOwn(e, call)
 	end, function(v)
-		if v == "not" then SetNotDropped(e) else SetDropPlace(e, v) end
+		if v == "not" then SetNotDropped(e, call) else SetDropPlace(e, v, call) end
 		return Changed(row)
-	end, DropAllTip(e))
+	end, DropAllTip(e, call))
 	r.icon = icon
 	return r
+end
+
+-- (3.0.9.26) a row's icon: the totem that Call drops for the element (your bar's Call: your assignments)
+local function OrderIcon(e, call)
+	if (call == 2 or call == 3) and SP.CallPage and SP:CallPage() ~= call and SP.CallTotems then
+		local t = SP:CallTotems(call)
+		local idx = type(t) == "table" and t[e] or 0
+		if idx and idx > 0 and SP.GetTotemIcon then return SP:GetTotemIcon(e, idx) end
+		return SP.ElementIcons and SP.ElementIcons[e] or 134400
+	end
+	return AssignedIcon(e)
+end
+
+-- Drop All's Drop Order, for a Call (3.0.9.26, the owner: "if they click ANCESTORS in the settings they can right click
+-- that drop all icon and set a different drop order"): in Drop All's menu it is the Call your bar is on (the line Drop
+-- All sits on), and each Call's own right-click menu has its own (your bar can't go on another Call without Call Flyout
+-- on Drop All). Call of the Ancestors and Call of the Spirits follow Call of the Elements' order until changed.
+local function CallsShown() return (FOREVER and SP.HasTotemBar and SP:HasTotemBar() and not Native()) and true or false end
+local function DropOrderRow(call)
+	local sub2 = call == 2 or call == 3
+	local tip = "The order Drop All drops your totems in, one per click, and which ones it leaves out. The same setting as each"
+		.. " element's menu > Drop All." .. (SetsOwnDropAll() and ("\n\n|cffffa040\"Drop All Casts Call of the Elements\" is"
+		.. " on, and that spell drops all four totems at once, so the order is not used by the button. It still orders the"
+		.. " SP_DropAll macro.|r") or "")
+	if sub2 then
+		local name = CallNameOf(call)
+		tip = "The order " .. name .. "'s totems drop in, one per click, and which ones are left out: your bar's Drop All while"
+			.. " it is on " .. name .. ", its extra totem bar's Drop All, its key and the SP_" .. CALL_WORD[call] .. " macro. It"
+			.. " follows Call of the Elements' order until you change it here." .. (SetsOwnDropAll() and ("\n\n|cffffa040\"Drop"
+			.. " All Casts Call of the Elements\" is on, so " .. name .. " drops all four totems at once and this order is not"
+			.. " used.|r") or "")
+	elseif call == 1 and CallsShown() then
+		tip = tip .. "\n\nCall of the Ancestors and Call of the Spirits follow this order until you give them their own (your"
+			.. " bar on that Call, or its own right-click menu)."
+	end
+	return { text = "Drop Order", value = function()
+			if sub2 and not CallOwnOrder(call) then return "Same As Elements", false end
+			local n = DroppedCount(call)
+			return (n == 4) and "All Four" or (n .. " Of 4"), sub2 or DropAllOwn()
+		end,
+		tip = tip,
+		words = "the drop order, and the ones left out",
+		sub = function()
+			local o = {}
+			if call and CallsShown() then o[#o + 1] = { text = CallNameOf(call), label = true } end
+			for e = 1, 4 do o[#o + 1] = DropPlaceRow(BtnRow, e, ELEM[e], OrderIcon(e, call), call) end
+			if sub2 then
+				o[#o + 1] = SEP
+				o[#o + 1] = { text = "Same As Call of the Elements", selected = not CallOwnOrder(call),
+					tip = CallNameOf(call) .. " drops its totems in Call of the Elements' order, leaving out the same ones.",
+					onClick = function()
+						if InCombatLockdown() then return end
+						FollowElements(call)
+						return Changed(BtnRow)
+					end }
+			end
+			return o
+		end }
 end
 
 -- words: its card's line on the icon's own screen
@@ -599,7 +752,8 @@ local function KeyRows(button, flyout)
 	return r
 end
 
-local function ElementMenu(e)
+-- (3.0.9.26) call: the Call whose line the totem is on (its place in that Call's drop order; nil: Drop All's own)
+local function ElementMenu(e, call)
 	local r = {}
 	-- the button itself
 	local on = ElementShown(e)
@@ -610,7 +764,7 @@ local function ElementMenu(e)
 	end }
 	r[#r + 1] = SEP
 	-- what it does
-	local place = DropPlaceRow(BtnRow, e, "Drop All")
+	local place = DropPlaceRow(BtnRow, e, "Drop All", nil, call)
 	place.words = "its place in Drop All, or left out of it"
 	r[#r + 1] = place
 	r[#r + 1] = SEP
@@ -618,16 +772,24 @@ local function ElementMenu(e)
 	r[#r + 1] = Keybind(function() return KeyRows(BIND_BUTTON[e], BIND_FLYOUT[e]) end, "its button key and its flyout key")
 	r[#r + 1] = SEP
 	-- reset
-	r[#r + 1] = { text = "Reset This Button", disabled = not (ElementOwn(e) or not on),
+	r[#r + 1] = { text = "Reset This Button", disabled = not (ElementOwn(e, call) or not on),
 		tip = "Shows this button again and puts it back in its own place in Drop All (" .. ORD[e] .. " of the four).",
 		onClick = function()
 			O()[SHOW_KEY[e]] = true
-			local order = DropOrder()
+			local own = CallOwnOrder(call)
+			local order = DropOrderOf(call)
 			for i, x in ipairs(order) do if x == e then table.remove(order, i) break end end
 			table.insert(order, e, e)
-			O().dropOrder = order
-			Run("LoadoutOrderChanged")   -- (3.0.9.9) the loadout in use keeps it
-			if Excluded(e) then SP:SetDropAllExclude(e, false) else Run("UpdateDropAllButton") end
+			if own then
+				-- (3.0.9.26) a Call's own order: its own place there, dropped again
+				own.order = order
+				if own.skip then own.skip[e] = nil end
+				CallOrderChanged()
+			else
+				O().dropOrder = order
+				Run("LoadoutOrderChanged")   -- (3.0.9.9) the loadout in use keeps it
+				if Excluded(e) then SP:SetDropAllExclude(e, false) else Run("UpdateDropAllButton") end
+			end
 			Run("UpdateMiniTotemBar")
 			BtnRow:Changed(false)
 		end }
@@ -662,20 +824,8 @@ local function DropAllMenu()
 	end
 	-- what it does
 	if SetsBar() then r[#r + 1] = { text = "Behavior", label = true } end
-	r[#r + 1] = { text = "Drop Order", value = function()
-			local n = DroppedCount()
-			return (n == 4) and "All Four" or (n .. " Of 4"), DropAllOwn()
-		end,
-		tip = "The order Drop All drops your totems in, one per click, and which ones it leaves out. The same setting as each"
-			.. " element's menu > Drop All." .. (SetsOwnDropAll() and ("\n\n|cffffa040\"Drop All Casts Call of the Elements\" is"
-			.. " on, and that spell drops all four totems at once, so the order is not used by the button. It still orders the"
-			.. " SP_DropAll macro.|r") or ""),
-		words = "the drop order, and the ones left out",
-		sub = function()
-			local o = {}
-			for e = 1, 4 do o[#o + 1] = DropPlaceRow(BtnRow, e, ELEM[e], AssignedIcon(e)) end
-			return o
-		end }
+	-- (3.0.9.26) the drop order of the Call your bar is on: Drop All sits on its line
+	r[#r + 1] = DropOrderRow((CallsShown() and SP.CallPage) and SP:CallPage() or nil)
 	if SetsBar() then
 		r[#r + 1] = { text = "Blizzard Totem Sets", tip = "WoW: Forever's totem sets: Call of the Elements drops the four totems"
 			.. " Blizzard's totem bar holds.", words = "Drop All with Blizzard's sets", sub = function()
@@ -684,6 +834,9 @@ local function DropAllMenu()
 				SetsRow("Drop All Casts Call of the Elements", "dropAllUsesTotemSets", "With totem sets available, Drop All casts"
 					.. " Call of the Elements instead of one totem per click. Shift casts Call of the Ancestors. Ctrl casts Call of"
 					.. " the Spirits. Right-click casts Totemic Recall. The SP_DropAll macro still drops one totem per press."
+					-- (3.0.9.26, A158-A160) off: every Drop All one per click, the Calls' too
+					.. "\n\nOff: every Drop All drops one totem per click, the Calls' too: the Call your bar is on (Call Flyout"
+					.. " on Drop All), each extra totem bar's, and the Call of the Ancestors and Call of the Spirits keys."
 					.. (O().showDropAllButton == false and "\n\n|cffffa040\"Show Drop All Button\" is off, so there is no button"
 					.. " for this to change.|r" or ""), true,
 					function() if not InCombatLockdown() then Run("UpdateDropAllButton") end end,
@@ -700,6 +853,26 @@ local function DropAllMenu()
 					function(v) if v then Run("AdoptTotemBarAssignments") end end, { kind = "none" }),
 			}
 		end }
+		-- (3.0.9.26, A161; the owner: "make the flyout for this SHIFT+CLICK if they want" / "OR also RIGHT CLICK") how the
+		-- Call flyout on Drop All opens. Not picked: as the totem flyouts open (Flyout Requires Right-Click), as before
+		local flyOff = O().dropAllCallFlyout ~= true
+		r[#r + 1] = Choice("Open Call Flyout", {
+			{ "hover", "Hover", "Opens when your mouse is over Drop All." },
+			{ "right", "Right-Click", "Opens when you right-click Drop All. A left-click drops as usual. With Drop All Casts"
+				.. " Call of the Elements on, a right-click no longer casts Totemic Recall." },
+			{ "shift", "Shift+Click", "Opens when you Shift+Click Drop All. A plain click drops as usual. With Drop All Casts"
+				.. " Call of the Elements on, Shift no longer casts Call of the Ancestors: pick it in the flyout. A Drop All key"
+				.. " with Shift in it still drops, unless your mouse is over Drop All when you press it." },
+		}, function()
+			return SP.CallFlyoutOpens and SP:CallFlyoutOpens() or "hover", O().dropAllCallFlyoutOpen ~= nil
+		end, function(v)
+			O().dropAllCallFlyoutOpen = v
+			Run("UpdateDropAllButton")   -- (the Call flyout follows, out of a fight)
+			return Changed(BtnRow)
+		end, "How the Call flyout on Drop All opens: Hover, Right-Click or Shift+Click. Until you pick one it opens the way"
+			.. " your totem flyouts do (on right-click with Flyout Requires Right-Click on)."
+			.. (flyOff and "\n\n|cffffa040Call Flyout on Drop All is off, so there is no Call flyout for this to open.|r" or ""),
+			flyOff, { kind = "none" })
 	end
 	r[#r + 1] = SEP
 	-- how it looks. Icon (a player's request): the button's usual icon, or one picked in the icon picker
@@ -742,6 +915,32 @@ local function DropAllMenu()
 					pic = pickPic, onClick = pick },
 			}
 		end }
+	-- (3.0.9.26, A158-A160; the owner's name and corner) the Call a Drop All drops, small in its bottom-right corner
+	-- (ShamanPowerTotemSets.lua SP:PaintCallCorner), off to start: every Drop All's, your bar's and the extra bars'
+	if SetsBar() then
+		r[#r + 1] = Choice("Show Call Icon In Corner", { { true, "On" }, { false, "Off" } }, function()
+			local v = O().dropAllCallCorner == true
+			return v, v
+		end, function(v)
+			O().dropAllCallCorner = v or nil
+			Run("UpdateDropAllButton")   -- (its corner, and the extra bars' through their own refresh)
+			return Changed(BtnRow)
+		end, "The Call a Drop All drops, small in the bottom-right corner of its icon: Call of the Elements, Call of the"
+			.. " Ancestors or Call of the Spirits. For every Drop All: your bar's and each extra totem bar's. It shows while"
+			.. " Drop All drops one totem per click (Drop All Casts Call of the Elements off) and your Calls are in use (Call"
+			.. " Flyout on Drop All, or Show Extra Totem Bars).", nil, { kind = "none" })
+		-- (3.0.9.26, the owner) the Call your bar is on, edged in blue in the Call flyout: off to start
+		r[#r + 1] = Choice("Highlight My Call", { { true, "On" }, { false, "Off" } }, function()
+			local v = O().dropAllCallLit == true
+			return v, v
+		end, function(v)
+			O().dropAllCallLit = v or nil
+			Run("UpdateDropAllButton")   -- (the Call flyout follows)
+			return Changed(BtnRow)
+		end, "A blue edge on the Call your bar is on, in the Call flyout on Drop All. It shows while Drop All drops one"
+			.. " totem per click (Drop All Casts Call of the Elements off): the flyout then shows all three Calls.", nil,
+			{ kind = "none" })
+	end
 	-- Start Over After (a Discord ask, 3.0.9.1): the sequence's reset time, the button's and SP_DropAll's alike
 	r[#r + 1] = Slider("Start Over After", 0, 60, 1, function() return O().dropAllResetSeconds or 15 end,
 		function(v)
@@ -757,7 +956,8 @@ local function DropAllMenu()
 	r[#r + 1] = Keybind(function() return KeyRows("SHAMANPOWER_DROPALL") end, "the key that presses it")
 	r[#r + 1] = SEP
 	-- reset
-	r[#r + 1] = { text = "Reset This Button", disabled = not (DropAllOwn() or O().showDropAllButton == false or O().dropAllResetSeconds ~= nil),
+	r[#r + 1] = { text = "Reset This Button", disabled = not (DropAllOwn() or O().showDropAllButton == false or O().dropAllResetSeconds ~= nil
+			or O().dropAllCallCorner ~= nil or O().dropAllCallLit ~= nil or O().dropAllCallFlyoutOpen ~= nil),
 		tip = "Back to how it came: on the bar with its usual icon, dropping Earth, Fire, Water, Air in that order"
 			.. (SetsBar() and ", the Blizzard Totem Sets switches on." or "."),
 		onClick = function()
@@ -765,6 +965,10 @@ local function DropAllMenu()
 			o.showDropAllButton = true
 			o.dropAllIcon = nil
 			o.dropAllResetSeconds = nil
+			o.dropAllCallCorner = nil   -- (3.0.9.26: Show Call Icon In Corner, off)
+			o.dropAllCallLit = nil      -- (3.0.9.26: Highlight My Call, off)
+			o.dropAllCallFlyoutOpen = nil   -- (3.0.9.26: Open Call Flyout, as the totem flyouts open)
+			o.callDropOrders = nil          -- (3.0.9.26: every Call following Call of the Elements' order again)
 			o.dropOrder = { 1, 2, 3, 4 }
 			Run("LoadoutOrderChanged")   -- (3.0.9.9) the loadout in use keeps it
 			if SetsBar() then o.dropAllUsesTotemSets, o.totemSetsSyncAssignments, o.totemSetsAdoptFromBar = nil, nil, nil end
@@ -1033,7 +1237,7 @@ local function ApplyRows(item, keys)
 		{ text = "Apply to All " .. ELEM[e] .. " Totems", tip = "Every " .. ELEM[e] .. " totem takes these settings of this one.",
 			onClick = function()
 				for _, t in ipairs(Totems()) do
-					if t.e == e and t.key ~= id then
+					if t.e == e and t.key ~= id and not t.copy then   -- (3.0.9.26: a copy has its totem's)
 						local own = TOwn(t.key, true)
 						for _, k in ipairs(keys) do
 							local v, mine = TGet(id, k)
@@ -1197,7 +1401,7 @@ end
 local function CopyTo(item, element)
 	local snap = TotemSnapshot(item)
 	for _, t in ipairs(Totems()) do
-		if t.key ~= item.key and (not element or t.e == element) then PasteTotem(snap, t) end
+		if t.key ~= item.key and not t.copy and (not element or t.e == element) then PasteTotem(snap, t) end   -- (3.0.9.26: not a copy)
 	end
 end
 
@@ -1226,16 +1430,32 @@ local function SetRank(item, n)
 	if InCombatLockdown() then Say("The new rank is used once the fight ends.") end
 	return Changed(TotRow)
 end
+-- (3.0.9.26, Vaxum on Discord 12-28 and 12-29, mockup A147) Also Show, under the choices: one more of this totem at
+-- each rank picked there (several at once; none to start), in its flyout and on this row, marked R1, R2...
+-- (SP:SetTotemCopy). Each rank you know is listed, and one picked but not learned here (a profile shared with another
+-- character), so it can be let go.
+local function CopyRanks(item) return (SP.TotemCopyRanks and SP:TotemCopyRanks(item.key)) or {} end
+local function CopyText(list)
+	local t = {}
+	for i, n in ipairs(list) do t[i] = "R" .. n end
+	return table.concat(t, ", ")
+end
 local function RankRow(item, ranks)
 	return {
 		text = "Rank",
-		tip = "The rank the bar, its flyout, Drop All, Quick Totems and the SP_ macros cast. A lower rank costs less mana."
-			.. " A rank you haven't learned yet casts the closest lower one you know.",
+		tip = "The rank the bar, its flyout, Drop All, Quick Totems and the SP_ macros cast (an Also Show rank picked as"
+			.. " your totem casts its own rank). A lower rank costs less mana."
+			.. " A rank you haven't learned yet casts the closest lower one you know."
+			.. (SP.SetTotemCopy and ("\n\nAlso Show: one more " .. item.name .. " in its flyout for each rank picked there,"
+			.. " always cast at that rank and marked with it (R1 for Rank 1).") or ""),
 		words = "cast a lower rank to save mana",
 		pic = { kind = "none" },
 		value = function()
 			local n = RankOf(item)
-			return n == 0 and "Highest" or ("Rank " .. n), n ~= 0
+			local copies = CopyRanks(item)
+			local text = n == 0 and "Highest" or ("Rank " .. n)
+			if #copies > 0 then text = text .. " + " .. CopyText(copies) end
+			return text, n ~= 0 or #copies > 0
 		end,
 		sub = function()
 			local cur, top = RankOf(item), RankTop(ranks)
@@ -1252,6 +1472,30 @@ local function RankRow(item, ranks)
 					tip = (not learned) and "Not learned yet. Until it is, the closest lower rank you know is cast." or nil,
 					onClick = function() return SetRank(item, n) end }
 			end
+			if SP.SetTotemCopy then
+				local shown = {}
+				for _, n in ipairs(CopyRanks(item)) do shown[n] = true end
+				items[#items + 1] = SEP
+				items[#items + 1] = { text = "Also Show", label = true }
+				for n = 1, #ranks do
+					local learned = n <= top
+					if learned or shown[n] then
+						items[#items + 1] = { text = "Rank " .. n, selected = shown[n] or false,
+							value = (not learned) and function() return "not learned", false end or nil,
+							tip = learned and ("One more " .. item.name .. " in your " .. ELEM[item.e] .. " flyout, always cast at"
+								.. " Rank " .. n .. " and marked R" .. n .. ". Pick it as your " .. ELEM[item.e] .. " totem like any"
+								.. " other. Click it again to take it out."
+								-- (WoW: Forever) the game's Call drops its own totem set: never a copy's rank
+								.. (FOREVER and ("\n\nDrop All set to cast Call of the Elements drops the game's own totem"
+								.. " set, so it can't use a copy's rank.") or ""))
+								or "Not learned yet, so it isn't in your flyout. Click it to take it out.",
+							onClick = function()
+								SP:SetTotemCopy(item.key, n, not shown[n])
+								return OrderChanged()
+							end }
+					end
+				end
+			end
 			return items
 		end,
 	}
@@ -1266,8 +1510,38 @@ local function EmptyMenu(item)
 	end } }
 end
 
+-- (3.0.9.26) a copy's menu: in its flyout or not, its totem's Rank (Also Show takes it out), its place and its key.
+-- Its effects, pulse and the rest are its totem's (the same totem, the same buff).
+local function CopyMenu(item)
+	local r = {}
+	local base = { key = item.id, e = item.e, idx = SP:TotemBaseIndex(item.idx), name = item.baseName }
+	if not Native() then
+		local on = InFlyout(item)
+		r[#r + 1] = { text = on and "Hide From The Flyout" or "Show In The Flyout", onClick = function()
+			SetInFlyout(item, not on)
+			TotRow:Changed(false)
+		end }
+	end
+	local ranks = TotemRanks(base)
+	if ranks then r[#r + 1] = RankRow(base, ranks) end
+	r[#r + 1] = SEP
+	local pos, n = TotemPlace(item)
+	if not Native() then
+		r[#r + 1] = { text = "Position & Keys", label = true }
+		r[#r + 1] = { text = "Earlier in Flyout", disabled = (pos <= 1) or nil,
+			tip = "One place earlier in its flyout. Drag it along its line on the row for any place.",
+			onClick = function() SetTotemPlace(item, pos - 1) return OrderChanged() end }
+		r[#r + 1] = { text = "Later in Flyout", disabled = (pos >= n) or nil,
+			tip = "One place later in its flyout. Drag it along its line on the row for any place.",
+			onClick = function() SetTotemPlace(item, pos + 1) return OrderChanged() end }
+	end
+	r[#r + 1] = Keybind(function() return KeyRows(nil, FlyoutBinding(item)) end, "the key that casts it from its flyout")
+	return r
+end
+
 local function TotemMenu(item)
 	if item.empty then return EmptyMenu(item) end
+	if item.copy then return CopyMenu(item) end
 	local r = {}
 	local id = item.key
 	local pk = PulseKey(id)
@@ -1406,13 +1680,16 @@ local function TotemMenu(item)
 	r[#r + 1] = { text = "Reset This Totem", disabled = not (TotemOwn(item) or TOwn(id) or not InFlyout(item)),
 		tip = "Back to how it came: in its flyout" .. (pk and ", Pulse Bar and Pulse Flash on" or "")
 			.. (TempApplies(id) and (", Counts As Temporary " .. (TempDefault(id) and "on" or "off")) or "")
-			.. (TotemRanks(item) and ", its highest rank" or "") .. ".",
+			.. (TotemRanks(item) and ", its highest rank, no other rank shown (Also Show)" or "") .. ".",
 		onClick = function()
 			if not InFlyout(item) then SetInFlyout(item, true) end
 			if pk then SetPulseBar(pk, true); SetPulseFlash(pk, true) end
 			if TempApplies(id) then SetTemp(id, TempDefault(id)) end
 			if type(O().totemOwn) == "table" then O().totemOwn[id] = nil; FxApplied() end   -- (3.0.9.2) its own effects
 			if RankOwn(item) then SP:SetTotemRank(id, nil) end   -- (3.0.9.17) its highest rank again
+			local copies = CopyRanks(item)   -- (3.0.9.26) its copies (Also Show) go: the row lists it again
+			for _, n in ipairs(copies) do SP:SetTotemCopy(id, n, false) end
+			if #copies > 0 then return OrderChanged() end
 			TotRow:Changed(false)
 		end }
 	-- its test (3.0.9.2: was Totem Bar > Effects' Test button)
@@ -1501,6 +1778,14 @@ BtnRow = ns.IconRow.New({
 	end,
 	shown = BtnShown,
 	learned = BtnLearned,
+	-- (3.0.9.26) an element whose main totem is a copy (Also Show): its R1, as on the bar's button
+	cornerMark = function(item)
+		local k = item.key
+		if type(k) ~= "number" or not ELEM[k] or not SP.TotemCopyParts then return nil end
+		local rank = select(2, SP:TotemCopyParts(SP:AssignedChoice(k)))
+		if rank then return "R" .. rank end
+		return nil
+	end,
 	hasOwn = function(item)
 		local k = item.key
 		if k == DROPALL then return DropAllOwn() end
@@ -1529,6 +1814,10 @@ BtnRow = ns.IconRow.New({
 			local idx = SP.AssignedIndex and SP:AssignedIndex(k) or 0
 			t = "Your " .. ELEM[k] .. " button: " .. ((idx and idx > 0 and SP.GetTotemName) and SP:GetTotemName(k, idx)
 				or "no totem assigned (Empty)") .. "."
+			-- (3.0.9.26) its main totem is a copy (Also Show): at that rank
+			local rank
+			if SP.TotemCopyParts then rank = select(2, SP:TotemCopyParts(SP:AssignedChoice(k))) end
+			if rank then t = t:sub(1, -2) .. ", at Rank " .. rank .. "." end
 			if not ElementLearned(k) then
 				t = t .. " You haven't learned " .. ((k == 1 or k == 4) and "an " or "a ") .. ELEM[k] .. " totem yet. You can"
 					.. " still set it up; Only Show Learned Elements decides whether the bar shows it before then."
@@ -1562,7 +1851,7 @@ BtnRow = ns.IconRow.New({
 		if k == DROPALL then return DropAllMenu() end
 		if k == ES then return EarthShieldMenu() end
 		if CdbarItem(k) then return CdbarItem(k).menu(BtnRow, item) end
-		return ElementMenu(k)
+		return ElementMenu(k, item.call)   -- (3.0.9.26: on a Call's line, its place in that Call's drop order)
 	end,
 	move = function(item, index)
 		if InCombatLockdown() then return end
@@ -1655,6 +1944,7 @@ TotRow = ns.IconRow.New({
 	shown = function(item) return Native() or InFlyout(item) end,
 	learned = function(item) return item.empty or TotemLearned(item) end,
 	hasOwn = function(item) return not item.empty and TotemOwn(item) end,
+	cornerMark = function(item) if item.copy then return "R" .. item.rank end end,   -- (3.0.9.26) a copy's R1, as on the bar
 	tooltip = function(item)
 		if item.empty then
 			return "Empty: leave " .. ELEM[item.e] .. " with no totem assigned. " .. (InFlyout(item) and ("In your " .. ELEM[item.e]
@@ -1662,6 +1952,12 @@ TotRow = ns.IconRow.New({
 		end
 		local t = Native() and ("A " .. ELEM[item.e] .. " totem.")
 			or (InFlyout(item) and ("In your " .. ELEM[item.e] .. " flyout.") or ("Hidden from your " .. ELEM[item.e] .. " flyout."))
+		-- (3.0.9.26) a copy: what it is and where it comes from
+		if item.copy then
+			t = item.baseName .. ", always cast at Rank " .. item.rank .. " (Also Show, in its Rank menu). " .. t
+			if not TotemLearned(item) then t = t .. " You haven't learned Rank " .. item.rank .. " yet: it shows once learned." end
+			return t
+		end
 		if not TotemLearned(item) then t = t .. " You haven't learned it yet: set it up now, it shows once learned." end
 		if TotemOwn(item) then t = t .. "\n\nIt has settings of its own (right-click to see them)." end
 		return t
@@ -1723,9 +2019,10 @@ function Calls.Totems(c)
 	return t or {}, early
 end
 function Calls.Bar(c) return SP.CallPage and SP:CallPage() == c end
--- your bar can be on another Call only while Call Flyout on Drop All is on (and Drop All casts the Calls):
--- without it the bar goes back to Elements at once (ShamanPowerTotemSets.lua RefreshCallFlyout)
-function Calls.CanSwitch() return O().dropAllCallFlyout == true and O().dropAllUsesTotemSets ~= false end
+-- your bar can be on another Call only while Call Flyout on Drop All is on: without it the bar goes back to Elements at
+-- once (ShamanPowerTotemSets.lua RefreshCallFlyout). (3.0.9.26, A158-A160) Drop All casting the Calls or not: with one
+-- per click it drops that Call's totems one at a time.
+function Calls.CanSwitch() return O().dropAllCallFlyout == true end
 function Calls.Set(c, e, idx)
 	if InCombatLockdown() then
 		if UIErrorsFrame then UIErrorsFrame:AddMessage("Can't change totems in combat", 1, 0.25, 0.25) end
@@ -1925,11 +2222,20 @@ do
 		if Calls.On() and item.e and BtnRow.picking == item.key then return Calls.Picker(item) end
 		if item.isCall then
 			local c = item.call
-			if Calls.Bar(c) then return { { text = "Your Bar Is On This Call", disabled = true } } end
-			return { { text = "Put Your Bar On It", disabled = not (Calls.Known(c) and Calls.CanSwitch()),
-				onClick = function() def.toggle(item) end } }
+			local r
+			if Calls.Bar(c) then
+				r = { { text = "Your Bar Is On This Call", disabled = true } }
+			else
+				r = { { text = "Put Your Bar On It", disabled = not (Calls.Known(c) and Calls.CanSwitch()),
+					onClick = function() def.toggle(item) end } }
+			end
+			-- (3.0.9.26, the owner) its own drop order here too: your bar can't go on another Call without Call Flyout
+			-- on Drop All (Show Extra Totem Bars, the Call keys)
+			r[#r + 1] = SEP
+			r[#r + 1] = DropOrderRow(c)
+			return r
 		end
-		if Other(item) then return base.menu({ key = item.e }) end
+		if Other(item) then return base.menu({ key = item.e, call = item.call }) end
 		return base.menu(item)
 	end
 	def.menuElement = function(item)
@@ -2023,9 +2329,13 @@ function SP.TotemBarResetPage(sp)
 	o.dropAllFirst = nil     -- (3.0.9.14) Drop All back at the end of the bar
 	o.recallFirst, o.callFirst = nil, nil   -- (3.0.9.24) Totemic Recall and Totemic Call too
 	o.quickTotemPicks = nil  -- (3.0.9.14) no totem in a Quick Totem spot (their switches are this page's rows)
-	local ranked = o.totemRank ~= nil
+	local ranked = o.totemRank ~= nil or o.totemCopies ~= nil
 	o.totemRank = nil        -- (3.0.9.17) every totem at its highest rank again
+	if sp.ClearTotemCopies then sp:ClearTotemCopies() end   -- (3.0.9.26) and no copies (Also Show)
 	o.dropOrder = { 1, 2, 3, 4 }
+	o.callDropOrders = nil   -- (3.0.9.26) every Call following Call of the Elements' order again
+	-- (3.0.9.26) Drop All's Show Call Icon In Corner, Highlight My Call and Open Call Flyout, as they came
+	o.dropAllCallCorner, o.dropAllCallLit, o.dropAllCallFlyoutOpen = nil, nil, nil
 	o.dropAllUsesTotemSets, o.totemSetsSyncAssignments, o.totemSetsAdoptFromBar = nil, nil, nil
 	for e = 1, 4 do if Excluded(e) and sp.SetDropAllExclude then sp:SetDropAllExclude(e, false) end end
 	o.flyoutTotems = nil

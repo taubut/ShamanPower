@@ -219,14 +219,20 @@ local ALERT_SWITCH = { earth = "earth", fire = "fire", water = "water", air = "a
 local OWN_TOTEM = { destroyed = "notFalse", destroyedChat = "notFalse", destroyedCenter = "bool", destroyedParty = "bool",
 	expired = "bool", sound = "bool", soundName = "name" }
 local OWN_IMBUE = { sound = "bool", soundName = "name" }
+-- (3.0.9.26, corrado on Discord 12-08 and 12-15: "persistent sound or message") each shield alert's Stay Until Your
+-- Shield Is Back and Repeat the Sound Until It's Back, off to start. There is no shared switch for them: the shared
+-- value they fall back on is always off (nothing in sv.shields).
+local OWN_SHIELD = { stay = "bool", repeatSound = "bool" }
 local SOUND_DEFAULT = { totems = "Alarm Clock Warning 3", weaponImbues = "Raid Warning" }
 SP.ExpiringAlertTotemNames = { "destroyed", "destroyedChat", "destroyedCenter", "destroyedParty", "expired", "sound", "soundName" }
 SP.ExpiringAlertImbueNames = { "sound", "soundName" }
+SP.ExpiringAlertShieldNames = { "stay", "repeatSound" }
 
 local function OwnSpec(key)
 	local g = ALERT_GROUP[key]
 	if g == "totems" then return OWN_TOTEM, g end
 	if g == "weaponImbues" then return OWN_IMBUE, g end
+	if g == "shields" then return OWN_SHIELD, g end
 	return nil, g
 end
 local function Normal(kind, v, group)
@@ -273,6 +279,13 @@ function SP:SetExpiringAlertOpt(key, name, v)
 		own[name] = v
 	end
 	if next(sv.alertOwn) == nil then sv.alertOwn = nil end
+	if OWN_SHIELD[name] and ALERT_GROUP[key] == "shields" then
+		-- (3.0.9.26) turned off: a held alert or a repeating sound stops now. Turned on for Lightning or Water Shield:
+		-- in a fight on WoW: Forever only the Cooldown Manager says the shield is back, so Set Up The Cooldown Manager
+		-- comes on (Shield Charges' SP:ShieldCdmAuto, as a While Shield Is Missing Effect does)
+		if SP.ExpiringAlertHoldsCheck then SP:ExpiringAlertHoldsCheck() end
+		if v and key ~= "ES" and SP.ShieldCdmAuto then SP:ShieldCdmAuto() end
+	end
 end
 -- the blue corner: any value of its own that differs from the shared one
 function SP:ExpiringAlertOwnChanged(key)
@@ -291,6 +304,7 @@ function SP:ResetExpiringAlert(key)
 		sv.alertOwn[key] = nil
 		if next(sv.alertOwn) == nil then sv.alertOwn = nil end
 	end
+	if ALERT_GROUP[key] == "shields" and SP.ExpiringAlertHoldsCheck then SP:ExpiringAlertHoldsCheck() end   -- (3.0.9.26)
 end
 -- the alert on / off: on, offByGroup (off only through its group's old Enable switch)
 function SP:ExpiringAlertOn(key)
@@ -483,6 +497,89 @@ SP.alertPool = {}
 SP.activeAlerts = {}
 SP.alertQueue = {}
 
+-- (3.0.9.26, corrado on Discord 12-08 and 12-15: "persistent sound or message") each shield alert's Stay Until Your
+-- Shield Is Back and Repeat the Sound Until It's Back. held[LS / WS / ES]: the alert standing still on screen until
+-- that shield is back; gone[...]: that shield's alert said it went and it isn't back yet; repeats[...]: the ticker
+-- playing its sound again. "Back": Lightning or Water Shield on you again (either one: you have a shield), or your
+-- Earth Shield on someone again; in a fight on WoW: Forever the Cooldown Manager's word (ExpiringAlertShieldHook),
+-- the way the alert itself hears the shield go. Nothing runs while no shield is missing: a ticker exists only from a
+-- shield going until it is back, with Repeat on.
+local hold = { held = {}, gone = {}, repeats = {}, which = { LS = 1, WS = 2, ES = 3 },
+	-- the gap between repeats: no other repeat exists in the addon; 3 s is the gap the Expiring Alerts preview leaves
+	-- between its sample alerts, longer than an alert's own 2.5 s, so one sound never runs into the next
+	EVERY = 3 }
+function hold.StayOn(key) return (SP:ExpiringAlertOpt(key, "stay")) and true or false end
+function hold.RepeatOn(key)
+	if not (SP:ExpiringAlertOpt(key, "repeatSound")) then return false end
+	return SP.ShieldSoundOn ~= nil and SP:ShieldSoundOn(hold.which[key]) == true   -- (it repeats the alert's own sound)
+end
+-- the module, ShamanPower and this alert are on: what is held or repeating may stay
+function hold.Live(key)
+	local sv = ShamanPowerExpiringAlertsDB
+	return type(sv) == "table" and sv.enabled ~= false and not SP:IsOff() and (SP:ExpiringAlertOn(key)) == true
+end
+function hold.Release(key)
+	local f = hold.held[key]
+	if not f then return end
+	hold.held[key], f.spHeld = nil, nil
+	for i = #SP.activeAlerts, 1, -1 do
+		if SP.activeAlerts[i] == f then tremove(SP.activeAlerts, i) end
+	end
+	SP:ReleaseAlertFrame(f)
+	SP:ProcessAlertQueue()
+end
+function hold.StopRepeat(key)
+	local t = hold.repeats[key]
+	if t then t:Cancel(); hold.repeats[key] = nil end
+end
+-- the shield is back (or no longer watched): its alert goes and its sound stops, at once
+function hold.Back(key)
+	hold.gone[key] = nil
+	hold.StopRepeat(key)
+	hold.Release(key)
+end
+function hold.PlayAgain(key)
+	if not (hold.gone[key] and hold.Live(key) and hold.RepeatOn(key)) then hold.StopRepeat(key) return end
+	if SP.TownHides and SP:TownHides("ea") then return end   -- (A27) nothing nags in town
+	if UnitIsDeadOrGhost then
+		local ok, dead = pcall(UnitIsDeadOrGhost, "player")
+		if ok and not isSecretValue(dead) and dead then return end   -- (dead: nothing to cast it with yet)
+	end
+	local which, vol = hold.which[key], nil
+	-- at the volume its first sound plays at: yours at Shield Sound Volume, Earth Shield's at Alert Volume
+	if which == 3 then
+		if SP.ShieldSoundEarthVolume then vol = SP.ShieldSoundEarthVolume() end
+	elseif SP.ShieldSoundVolume then
+		vol = SP.ShieldSoundVolume()
+	end
+	SP:PlaySoundWithVolume(SP:GetSoundFile(SP:ShieldSoundName(which)), vol or 100, true)
+end
+function hold.StartRepeat(key)
+	hold.StopRepeat(key)
+	if not hold.RepeatOn(key) then return end
+	hold.repeats[key] = C_Timer.NewTicker(hold.EVERY, function() hold.PlayAgain(key) end)
+end
+-- a setting, an alert, the module or ShamanPower switched: what no longer applies stops
+function SP:ExpiringAlertHoldsCheck()
+	for key in pairs(hold.which) do
+		if not hold.Live(key) then
+			hold.Back(key)
+		else
+			if hold.held[key] and not hold.StayOn(key) then hold.Release(key) end
+			if not hold.RepeatOn(key) then
+				hold.StopRepeat(key)
+			elseif hold.gone[key] and not hold.repeats[key] then
+				hold.StartRepeat(key)   -- (turned on while the shield is gone)
+			end
+		end
+	end
+end
+-- (the tests) what is held, gone or repeating for a shield key
+function SP:ExpiringAlertHoldState(key)
+	return hold.held[key] ~= nil, hold.gone[key] == true, hold.repeats[key] ~= nil
+end
+SP.ExpiringAlertRepeatGap = hold.EVERY
+
 function SP:CreateExpiringAlertsFrame()
 	if self.expiringAlertsFrame then return end
 
@@ -554,6 +651,10 @@ function SP:GetAlertFrame()
 end
 
 function SP:ReleaseAlertFrame(frame)
+	if frame.spHeld then   -- (3.0.9.26) a held one let go any way (the preview ending, ShamanPower switched off)
+		hold.held[frame.spHeld] = nil
+		frame.spHeld = nil
+	end
 	frame:Hide()
 	frame:ClearAllPoints()
 	if frame.animGroup then
@@ -670,13 +771,16 @@ end
 -- Queued alerts are small records kept for reuse (ProcessAlertQueue hands them back)
 local alertRecordPool = {}
 -- soundKey: whose sound it plays (a totem's element 1-4, "mh" / "oh"; nil: the shared one)
-local function QueueAlert(queue, alertType, spellName, spellIcon, color, soundKey)
+-- holdKey (3.0.9.26): a shield's alert ("LS" / "WS" / "ES"), held while its Stay Until Your Shield Is Back is on
+local function QueueAlert(queue, alertType, spellName, spellIcon, color, soundKey, holdKey)
 	local r = tremove(alertRecordPool) or {}
 	r.alertType, r.spellName, r.spellIcon, r.color, r.soundKey = alertType, spellName, spellIcon, color, soundKey
+	r.holdKey = holdKey
 	queue[#queue + 1] = r
 end
 local function ReleaseAlertRecord(r)
 	r.alertType, r.spellName, r.spellIcon, r.color, r.soundKey = nil, nil, nil, nil, nil
+	r.holdKey = nil
 	alertRecordPool[#alertRecordPool + 1] = r
 end
 -- empty the queue, keeping its records
@@ -689,13 +793,13 @@ end
 -- "<name> FADED!", made once per name
 local fadedText = {}
 
-function SP:ShowExpiringAlert(alertType, spellName, spellIcon, color, soundKey)
+function SP:ShowExpiringAlert(alertType, spellName, spellIcon, color, soundKey, holdKey)
 	local sv = ShamanPowerExpiringAlertsDB
 	if not sv.enabled then return end
 	if self.expiringAlertsDemoActive then return end
 
 	-- Queue the alert
-	QueueAlert(self.alertQueue, alertType, spellName, spellIcon, color, soundKey)
+	QueueAlert(self.alertQueue, alertType, spellName, spellIcon, color, soundKey, holdKey)
 
 	self:ProcessAlertQueue()
 end
@@ -778,22 +882,57 @@ function SP:ProcessAlertQueue()
 		frame.text:SetPoint("CENTER", frame, "CENTER", 0, 0)
 	end
 
+	-- (3.0.9.26, corrado) Stay Until Your Shield Is Back: the shield's alert stands still at its line, without
+	-- scrolling or fading, until the shield is back (hold.Back lets it go). Only while that shield is still gone: one
+	-- that waited in the queue past its return shows as usual.
+	local holdKey = alertData.holdKey
+	if holdKey and not (hold.gone[holdKey] and hold.StayOn(holdKey) and hold.Live(holdKey)) then holdKey = nil end
+	local old = holdKey and hold.held[holdKey]
+	if old then   -- (the same shield's alert held already: the new one takes its place)
+		for i = #self.activeAlerts, 1, -1 do
+			if self.activeAlerts[i] == old then tremove(self.activeAlerts, i) end
+		end
+		self:ReleaseAlertFrame(old)
+	end
+
 	-- Position based on active alerts (stagger vertically): Line Spacing apart, downward from the
 	-- first, or upward with Grow Upward (3.0.9)
 	local step = tonumber(sv.lineSpacing) or 40
 	if sv.growUp ~= true then step = -step end
-	local yOffset = #self.activeAlerts * step
+	local slot = #self.activeAlerts
+	if next(hold.held) then
+		-- (3.0.9.26) an alert held on screen keeps its line: a new one takes the first line nobody is on
+		for s = 0, #self.activeAlerts do
+			local used = false
+			for i = 1, #self.activeAlerts do
+				if self.activeAlerts[i].spSlot == s then used = true break end
+			end
+			if not used then slot = s break end
+		end
+	end
+	frame.spSlot = slot
+	local yOffset = slot * step
 	frame:ClearAllPoints()
 	frame:SetPoint("CENTER", self.expiringAlertsFrame, "CENTER", 0, yOffset)
 
 	-- Configure and play animation
-	self:ConfigureAlertAnimation(frame, sv.animationStyle or "scrollUp", sv.duration or 2.5)
 	local alpha = (sv.opacity or 100) / 100
+	if holdKey then
+		frame.animGroup:Stop()
+		frame.spHeld = holdKey
+		hold.held[holdKey] = frame
+	else
+		-- (3.0.9.26) while a shield's alert is held on its line, the others fade where they are (Static Fade) instead of
+		-- scrolling, so none runs across it
+		local style = sv.animationStyle or "scrollUp"
+		if next(hold.held) and (style == "scrollUp" or style == "scrollDown") then style = "staticFade" end
+		self:ConfigureAlertAnimation(frame, style, sv.duration or 2.5)
+	end
 	frame:SetAlpha(alpha)
 	frame.icon:SetAlpha(alpha)
 	frame.text:SetAlpha(alpha)
 	frame:Show()
-	frame.animGroup:Play()
+	if not holdKey then frame.animGroup:Play() end
 
 	tinsert(self.activeAlerts, frame)
 
@@ -874,9 +1013,22 @@ end
 
 -- An alert from a state change: none while settling in, one per change. key: what
 -- counts as "the same alert" when the text cannot tell (nil = the text)
-local function Raise(alertType, text, icon, color, key, soundKey)
+-- holdKey (3.0.9.26): a shield's alert ("LS" / "WS" / "ES"): it is gone until it is back (Stay Until Your Shield Is
+-- Back holds the alert, Repeat the Sound Until It's Back plays its sound again)
+local function Raise(alertType, text, icon, color, key, soundKey, holdKey)
 	if Quiet() or (SP.TownHides and SP:TownHides("ea")) or not Fresh(key or text) then return end   -- (A27) nothing nags in town
-	SP:ShowExpiringAlert(alertType, text, icon, color, soundKey)
+	if holdKey then hold.gone[holdKey] = true end
+	SP:ShowExpiringAlert(alertType, text, icon, color, soundKey, holdKey)
+	if holdKey and hold.Live(holdKey) then hold.StartRepeat(holdKey) end
+end
+-- a shield is back: Lightning or Water Shield (either one: you have a shield on), or Earth Shield ("ES")
+local function ShieldBack(key)
+	if key == "ES" then
+		if hold.gone.ES or hold.held.ES or hold.repeats.ES then hold.Back("ES") end
+	elseif hold.gone.LS or hold.gone.WS or hold.held.LS or hold.held.WS or hold.repeats.LS or hold.repeats.WS then
+		hold.Back("LS")
+		hold.Back("WS")
+	end
 end
 
 -- ----------------------------------------------------------------------------
@@ -1146,14 +1298,20 @@ function SP:CheckShieldState(initializing)
 	if previousState.shields.water and not hasWaterShield and not AbsenceKnown(WS_IDS) then
 		hasWaterShield = true
 	end
+	-- (3.0.9.26) a shield on you: a held alert, a repeating sound, done. Held or repeated only while NO shield is on
+	-- (one shield swapped for the other shows today's alert and nothing more)
+	local noShield = not (hasLightningShield or hasWaterShield)
+	if not noShield then ShieldBack("LS") end
+	local holdLS, holdWS
+	if noShield then holdLS, holdWS = "LS", "WS" end
 
 	-- Detect fade
 	if not initializing then
 		if previousState.shields.lightning and not hasLightningShield and sv.shields.lightning then
-			Raise("shield", LS_NAME, ShieldSpells.lightningShield.icon, ElementColors.lightning)
+			Raise("shield", LS_NAME, ShieldSpells.lightningShield.icon, ElementColors.lightning, nil, nil, holdLS)
 		end
 		if previousState.shields.water and not hasWaterShield and sv.shields.water then
-			Raise("shield", WS_NAME, ShieldSpells.waterShield.icon, ElementColors.water)
+			Raise("shield", WS_NAME, ShieldSpells.waterShield.icon, ElementColors.water, nil, nil, holdWS)
 		end
 	end
 
@@ -1175,15 +1333,22 @@ function SP:ExpiringAlertShieldHook(which, up)
 	local sv = ShamanPowerExpiringAlertsDB
 	local key = (which == 1) and "lightning" or (which == 2) and "water" or nil
 	if not key then return end
-	if up then previousState.shields[key] = true return end
+	if up then
+		previousState.shields[key] = true
+		ShieldBack("LS")   -- (3.0.9.26) in a fight too: a held alert, a repeating sound, done the moment it is back
+		return
+	end
 	local was = previousState.shields[key]
 	previousState.shields[key] = false
 	if was == false then return end   -- (already seen down; unknown: the game's removal is the word, it counts)
 	if not sv or not sv.enabled or self:IsOff() or not sv.shields or not sv.shields.enabled or not sv.shields[key] then return end
+	-- (3.0.9.26) held or repeated only while the other shield isn't on you (a swap shows today's alert alone)
+	local other = (key == "lightning") and "water" or "lightning"
+	local free = previousState.shields[other] ~= true
 	if key == "lightning" then
-		Raise("shield", LS_NAME, ShieldSpells.lightningShield.icon, ElementColors.lightning)
+		Raise("shield", LS_NAME, ShieldSpells.lightningShield.icon, ElementColors.lightning, nil, nil, free and "LS" or nil)
 	else
-		Raise("shield", WS_NAME, ShieldSpells.waterShield.icon, ElementColors.water)
+		Raise("shield", WS_NAME, ShieldSpells.waterShield.icon, ElementColors.water, nil, nil, free and "WS" or nil)
 	end
 end
 -- Totem state by addon element (1 Earth, 2 Fire, 3 Water, 4 Air). The core's
@@ -1738,9 +1903,10 @@ function SP:CheckEarthShieldState(unit, initializing, info)
 		return
 	end
 
+	if hasES then ShieldBack("ES") end   -- (3.0.9.26) your Earth Shield on someone again: a held alert, a repeating sound, done
 	if not initializing then
 		if previousState.earthShieldActive and not hasES then
-			Raise("earthshield", EarthShieldAlertName(esTarget), ShieldSpells.earthShield.icon, ElementColors.earth)
+			Raise("earthshield", EarthShieldAlertName(esTarget), ShieldSpells.earthShield.icon, ElementColors.earth, nil, nil, "ES")
 		end
 	end
 
@@ -1991,10 +2157,17 @@ function SP:SetupExpiringAlertsEvents()
 				SP:ReleaseAlertFrame(SP.activeAlerts[i])
 				SP.activeAlerts[i] = nil
 			end
+			SP:ExpiringAlertHoldsCheck()   -- (3.0.9.26) and any repeating shield sound
 		else
 			SP:UpdateExpiringAlertsState()
 		end
 	end)
+	-- (3.0.9.26) the module or a shield's alert switched on or off (every such switch sets the shield sounds up again:
+	-- the page, the setup tour, /spalerts toggle, an alert's icon, Reset This Page): a held alert or a repeating sound
+	-- that no longer applies stops
+	if SP.UpdateShieldSounds then
+		hooksecurefunc(SP, "UpdateShieldSounds", function() SP:ExpiringAlertHoldsCheck() end)
+	end
 
 	-- Weapon imbues on every client: the events above plus one timer at the
 	-- imbue's expiry (CheckWeaponEnchantState), nothing polled while idle.

@@ -37,4 +37,7 @@
 	<Binding name="SHAMANPOWER_FLYOUT_SHIELD" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_FLYOUT_IMBUE" category="SHAMANPOWER">--[[dummy]]</Binding>
 	<Binding name="SHAMANPOWER_FLYOUT_CLOSE" category="SHAMANPOWER">--[[dummy]]</Binding>
+	<Binding name="SHAMANPOWER_REACTIVE_FEAR" category="SHAMANPOWER" header="SHAMANPOWER_REACTIVE">if ShamanPower and ShamanPower.ToggleReactiveAlert then ShamanPower:ToggleReactiveAlert("fear") end</Binding>
+	<Binding name="SHAMANPOWER_REACTIVE_POISON" category="SHAMANPOWER">if ShamanPower and ShamanPower.ToggleReactiveAlert then ShamanPower:ToggleReactiveAlert("poison") end</Binding>
+	<Binding name="SHAMANPOWER_REACTIVE_DISEASE" category="SHAMANPOWER">if ShamanPower and ShamanPower.ToggleReactiveAlert then ShamanPower:ToggleReactiveAlert("disease") end</Binding>
 </Bindings>

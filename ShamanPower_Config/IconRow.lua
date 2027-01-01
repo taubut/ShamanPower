@@ -18,6 +18,8 @@
 --   textures = function(item, out) return n end,     up to three textures into out
 --   texCoords = function(item, i) return l, r, t, b end,   (optional) texture i is a piece of an atlas:
 --                                                     these coordinates instead of the icon's usual crop
+--   cornerMark = function(item) return text end,      (optional, 3.0.9.26) a short mark in the icon's bottom-right
+--                                                     corner (a totem's copy: R1), as the bar draws it
 --   overlay  = function(item) return word end,        (optional) a short word drawn over the icon, outlined
 --                                                     (EARTH over the empty totem art); nil: nothing
 --   shown    = function(item) return on end,
@@ -228,6 +230,26 @@ local function PaintIcons(b, tex, n, on, learned)
 		o:Show()
 	elseif b.overlay then
 		b.overlay:Hide()
+	end
+	-- def.cornerMark (3.0.9.26): a short mark in the icon's bottom-right corner (a totem's copy: R1, R2...), white with
+	-- a black outline in the bar's label font at the bar's size for this icon (SP:CopyMarkSize), as the bar draws it
+	-- (every settings page's R1: Totem Bar > Bar and the Totem Wheel); dimmed with the icon
+	local mark = def and def.cornerMark and Call(def.cornerMark, b.item) or nil
+	if mark and mark ~= "" then
+		local m = b.cornerMark
+		if not m then
+			m = b:CreateFontString(nil, "OVERLAY")
+			m:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -3, 3)
+			m:SetJustifyH("RIGHT")
+			m:SetShadowOffset(0, 0)
+			b.cornerMark = m
+		end
+		SP:SetSPFont(m, "labels", SP.CopyMarkSize and SP:CopyMarkSize(ICON) or 13, "OUTLINE", "Fonts\\ARIALN.TTF")
+		m:SetText(mark)
+		m:SetTextColor(Core:ColorIf(on and learned, "white", "textDim"))
+		m:Show()
+	elseif b.cornerMark then
+		b.cornerMark:Hide()
 	end
 end
 

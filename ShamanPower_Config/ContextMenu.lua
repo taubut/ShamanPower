@@ -23,6 +23,7 @@
 --   items = function() return { item, ... } end,                   read again by :Refresh()
 --   onClose = function() end,
 --   x, y = the root's offset from the anchor's bottom left (default -4, -6)
+--   above = true,       optional: the root over its anchor while there is room (a footer button's menu)
 --   element = "fire",   optional: the menu's element (default: the anchor's page or window)
 -- }
 -- item = { separator = true }  or  {
@@ -859,7 +860,9 @@ local function PlaceRoot(lv)
 	local w, h = lv:GetWidth(), lv:GetHeight()
 	if left + x + w > sw - 4 then x = sw - 4 - w - left end
 	if left + x < 4 then x = 4 - left end
-	if bottom + y - h < 4 and top + h + 6 <= sh - 4 then
+	-- (3.0.9.26) spec.above: over the anchor while it fits there (else below, as any menu)
+	local wantAbove = spec.above and top + h + 6 <= sh - 4
+	if wantAbove or (bottom + y - h < 4 and top + h + 6 <= sh - 4) then
 		lv:ClearAllPoints()
 		lv:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", x, -y)   -- no room below: above it
 	else

@@ -156,6 +156,7 @@ local defaultSettings = {
 	noKeyText = "none",           -- that totem has no key: "none" (show nothing) | "show" ("No Key Bound")
 	fontSize = 14,
 	fontOutline = true,
+	textPos = "below",            -- (3.0.9.26) Text Position: below | inside | above the icon
 
 	-- Effects
 	showGlow = true,
@@ -170,6 +171,8 @@ local defaultSettings = {
 	-- Behavior
 	clickToCast = true,
 	onlyInInstance = false,       -- Only show alerts inside instances (dungeons/raids/PvP)
+	onlyNearMe = false,           -- (3.0.9.26) Only Warn About People Near Me: a party member's alert only within your totems' reach
+	onlyAboutMe = false,          -- (3.0.9.26) Only Warn About Me: your own fears, poisons and diseases only
 	hideWhenTotemActive = true,   -- Hide alert when the relevant totem is already placed
 
 	-- Per-totem tracking toggles
@@ -197,7 +200,7 @@ if SP and SP.SUPPORT_MODULE_DEFAULTS then SP.SUPPORT_MODULE_DEFAULTS.ShamanPower
 -- alert's box sets that alert's own Icon Size (Ctrl: Opacity).
 local RT_OWN_NAMES = { "hideWhenTotemActive", "iconSize", "opacity", "fontSize", "fontOutline", "hideBackground", "hideBorder",
 	"showDebuffName", "showDebuffIcon", "showTotemName", "showSpellKeybind", "noKeyText", "showGlow", "glowIntensity",
-	"playSound", "soundName", "soundVolume" }
+	"playSound", "soundName", "soundVolume", "textPos" }   -- (textPos: 3.0.9.26, Text Position)
 local RT_OWN = {}
 for _, name in ipairs(RT_OWN_NAMES) do RT_OWN[name] = true end
 SP.ReactiveOwnNames = RT_OWN_NAMES
@@ -345,6 +348,37 @@ function SP:SetReactiveAlertOn(id, on)
 	sv[RT_TRACK[id]] = on and true or false
 	self:UpdateReactiveTotems()
 	self:ApplyReactiveEngineVisibility()
+end
+-- (3.0.9.26, Didonko's ask on Discord 12-17: a Hyjal boss's disease must not be cured, and its alert
+-- flashed the whole fight) a key for each alert, Key Bindings > ShamanPower Reactive Totems
+-- (Bindings.xml): the same switch as the alert's icon in the settings, in a fight too. Only the alert's
+-- shown state changes, as it does whenever a debuff comes or goes; nothing is built again. A chat line
+-- says which way it went. The settings page asks to be told (SP:ReactiveAlertWatch) so its icons follow.
+local rtWatchers, rtWatchQueued = {}, false
+local function RunReactiveWatchers()
+	rtWatchQueued = false
+	for i = 1, #rtWatchers do
+		local ok, err = pcall(rtWatchers[i])
+		if not ok then geterrorhandler()(err) end
+	end
+end
+function SP.ReactiveAlertWatch(_, fn)
+	if type(fn) == "function" then rtWatchers[#rtWatchers + 1] = fn end
+end
+local RT_KEY_TITLE = { fear = "Fear", poison = "Poison", disease = "Disease" }
+function SP:ToggleReactiveAlert(id)
+	if not RT_TRACK[id] then return end
+	local on = not self:ReactiveAlertOn(id)
+	self:SetReactiveAlertOn(id, on)
+	local sv = ShamanPower_ReactiveTotems
+	local line = "|cff0070ddShamanPower|r: " .. RT_KEY_TITLE[id] .. " alert "
+		.. (on and "|cff2ECC71on|r." or "|cff8A94A6off|r. Press the key again to turn it back on.")   -- (the style guide's on / textDim)
+	if on and not (sv and sv.enabled) then line = line .. " Reactive Totems itself is off in the settings." end
+	print(line)
+	if #rtWatchers > 0 and not rtWatchQueued then
+		rtWatchQueued = true
+		C_Timer.After(0, RunReactiveWatchers)
+	end
 end
 -- any alert with this on (Show Spell Keybind, Play Sound)
 function SP:ReactiveAnyOpt(name)
@@ -636,6 +670,52 @@ function SP:CreateAllReactiveFrames()
 	end
 end
 
+-- (3.0.9.26, fogell on Discord suggestions 12-27: "the text from reactive totems goes underneath and overlaps with my
+-- action bars. if there was a way we could move that text to be contained within the reactive totem icon, that would be
+-- sick"; A146, the owner: all three) Text Position, each alert's own (Appearance, under Totem Name): Below the Icon
+-- (today's layout, the start), Inside the Icon (both lines on the icon, centered, outlined, wrapped to its width and
+-- smaller: 11 and 10 at the default Text Size 14, following Text Size), Above the Icon (the same two lines over it).
+local function TextPos(id)
+	local p = R(id, "textPos")
+	if p == "inside" or p == "above" then return p end
+	return "below"
+end
+SP.ReactiveTextPos = TextPos
+-- the debuff text's and the totem name's sizes inside the icon
+local function InsideSizes(fontSize) return math.max(6, fontSize - 3), math.max(6, fontSize - 4) end
+SP.ReactiveInsideSizes = InsideSizes
+function SP:ReactiveTextLayout(frame, id)
+	local d, n = frame.debuffText, frame.totemText
+	if not (d and n) then return end
+	local fontSize = R(id, "fontSize") or 14
+	local outline = R(id, "fontOutline") and "OUTLINE" or ""
+	local pos = TextPos(id)
+	d:ClearAllPoints(); n:ClearAllPoints()
+	if pos == "inside" then
+		local ds, ns = InsideSizes(fontSize)
+		SP:SetSPFont(d, "alerts", ds, "OUTLINE")
+		SP:SetSPFont(n, "alerts", ns, "OUTLINE")
+		local w = math.max(8, (R(id, "iconSize") or 64) - 6)
+		d:SetWidth(w); n:SetWidth(w)
+		d:SetWordWrap(true); n:SetWordWrap(true)
+		d:SetJustifyH("CENTER"); n:SetJustifyH("CENTER")
+		d:SetPoint("BOTTOM", frame, "CENTER", 0, 1)
+		n:SetPoint("TOP", frame, "CENTER", 0, -1)
+		return
+	end
+	SP:SetSPFont(d, "alerts", fontSize, outline)
+	SP:SetSPFont(n, "alerts", fontSize - 2, outline)
+	d:SetWidth(0); n:SetWidth(0)
+	if pos == "above" then
+		-- the totem name just over the icon (over its key, when one shows: ReactiveHostKeyCaption), the debuff text over that
+		n:SetPoint("BOTTOM", frame, "TOP", 0, 4)
+		if R(id, "showTotemName") then d:SetPoint("BOTTOM", n, "TOP", 0, 2) else d:SetPoint("BOTTOM", frame, "TOP", 0, 4) end
+	else
+		d:SetPoint("TOP", frame, "BOTTOM", 0, -4)
+		n:SetPoint("TOP", d, "BOTTOM", 0, -2)
+	end
+end
+
 -- Update appearance for one or all frames (noEngine: the game-drawn copies are rebuilt
 -- by the caller, once its change settles)
 function SP:UpdateReactiveFrameAppearance(totemId, noEngine)
@@ -667,11 +747,8 @@ function SP:UpdateReactiveFrameAppearance(totemId, noEngine)
 			frame.borderFrame:Hide()
 		end
 
-		-- Font
-		local fontSize = R(id, "fontSize") or 14
-		local outline = R(id, "fontOutline") and "OUTLINE" or ""
-		SP:SetSPFont(frame.debuffText, "alerts", fontSize, outline)
-		SP:SetSPFont(frame.totemText, "alerts", fontSize - 2, outline)
+		-- Font, and where the text sits (Text Position, 3.0.9.26)
+		self:ReactiveTextLayout(frame, id)
 
 		-- Text visibility
 		if host and R(id, "showDebuffName") then
@@ -850,8 +927,10 @@ end
 function SP:ReactiveHostKeyCaption(frame, totemId)
 	local text, isKey = self:ReactiveKeyCaption(totemId)
 	local fs = frame.keyText
+	local pos = TextPos(totemId)
 	if text == "" then
 		if fs then fs:SetText(""); fs:Hide() end
+		if pos == "above" then self:ReactiveTextLayout(frame, totemId) end   -- (3.0.9.26: the name back on the icon's edge)
 		return
 	end
 	if not fs then
@@ -863,7 +942,18 @@ function SP:ReactiveHostKeyCaption(frame, totemId)
 	end
 	SP:SetSPFont(fs, "alerts", (R(totemId, "fontSize") or 14) - 2, R(totemId, "fontOutline") and "OUTLINE" or "")
 	fs:ClearAllPoints()
-	if R(totemId, "showTotemName") then
+	if pos == "above" then
+		-- (3.0.9.26, Text Position) just over the icon, the totem name over it (as the game-drawn alerts have it)
+		fs:SetPoint("BOTTOM", frame, "TOP", 0, 3)
+		frame.totemText:ClearAllPoints()
+		frame.totemText:SetPoint("BOTTOM", fs, "TOP", 0, 2)
+		if not R(totemId, "showTotemName") then
+			frame.debuffText:ClearAllPoints()
+			frame.debuffText:SetPoint("BOTTOM", fs, "TOP", 0, 2)
+		end
+	elseif pos == "inside" then
+		fs:SetPoint("BOTTOM", frame, "TOP", 0, 3)   -- (Text Position Inside: the key over the icon, as the game-drawn alerts have it; nothing under it)
+	elseif R(totemId, "showTotemName") then
 		fs:SetPoint("TOP", frame.totemText, "BOTTOM", 0, -2)
 	elseif R(totemId, "showDebuffName") then
 		fs:SetPoint("TOP", frame.debuffText, "BOTTOM", 0, -2)
@@ -1031,13 +1121,160 @@ learnFrame:SetScript("OnEvent", function()
 	if SP.reactiveEventsSetup then SP:UpdateReactiveTotemDisplay() end   -- (an alert shown for a spell no longer known goes; one just learned can show)
 end)
 
+-- ============================================================================
+-- Who the alerts are for (3.0.9.26): Only Warn About People Near Me / Only Warn About Me
+-- ============================================================================
+-- A CurseForge comment 12-25, sayanel (Discord help 12-19: "In a BG the cleansing totem alert pops all the time even
+-- if I'm super far away from the target") and Didonko (Discord 12-17); the owner picked both, in the Behavior band
+-- next to Only Alert in Dungeons, Raids, and Battlegrounds, both off to start. They cover the drawn alerts, the
+-- game-drawn ones (WoW: Forever), the sound and the Reactive Totems Bar's light. Your own alerts always show.
+-- "Near" is within reach of the alert's totem (the game's spell data: Tremor Totem 30 yards on both games; Poison and
+-- Disease Cleansing Totem 30 on WoW: Forever, 20 on TBC Anniversary), measured from you, readable in fights out in
+-- the world (the core's totem range reads it the same way). Inside dungeons and raids the game gives out no
+-- positions: there it is a 30-yard spell's range from you (Water Breathing, then Water Walking: 30 yards on both
+-- games, no cooldown of their own). Anything the game won't say counts as near, so no alert is ever lost.
+local NEAR = {
+	reach = { fear = 30, poison = SPCompat.FOREVER and 30 or 20, disease = SPCompat.FOREVER and 30 or 20 },
+	spells = { 131, 546 },
+	ids = { "fear", "poison", "disease" },
+	sig = nil,     -- what the watch saw last (one number)
+	watching = false,
+	-- the last answer per unit and alert: someone standing right at the edge doesn't flicker (2 yards each way)
+	was = { party1 = {}, party2 = {}, party3 = {}, party4 = {} },
+	MARGIN = 2,
+}
+local function NearPos(unit)
+	if not UnitPosition then return nil end
+	local ok, y, x, _, map = pcall(UnitPosition, unit)
+	if not ok or issecretvalue(x) or issecretvalue(y) or issecretvalue(map) then return nil end
+	if type(x) ~= "number" or type(y) ~= "number" then return nil end
+	return x, y, map
+end
+-- one look at a unit: its distance squared from you (plain), or no distance and the answer without one (false: far,
+-- true: near or the game won't say). px, py, pmap: your own position, read once by the caller.
+local function NearMeasure(unit, px, py, pmap)
+	-- out of sight (the game draws nobody past about 100 yards): far
+	local okv, visible = pcall(UnitIsVisible, unit)
+	if okv and not issecretvalue(visible) and not visible then return nil, false end
+	local ux, uy, umap = NearPos(unit)
+	if px and ux and pmap == umap then
+		local dx, dy = px - ux, py - uy
+		return dx * dx + dy * dy
+	end
+	local fn = (C_Spell and C_Spell.IsSpellInRange) or rawget(_G, "IsSpellInRange")
+	if fn then
+		for _, sid in ipairs(NEAR.spells) do
+			local name = GetSpellInfo(sid)
+			local ok, v = pcall(fn, name or sid, unit)
+			if ok and not issecretvalue(v) and v ~= nil then return nil, (v == true or v == 1) end
+		end
+	end
+	return nil, true
+end
+-- the answer for one alert from a look (a distance gets the edge margin, by the last answer)
+local function NearDecide(unit, id, d2, answer)
+	local was = NEAR.was[unit]
+	if not d2 then
+		if was then was[id] = answer end
+		return answer
+	end
+	local r = NEAR.reach[id] or 30
+	local last = was and was[id]
+	if last == true then r = r + NEAR.MARGIN elseif last == false then r = r - NEAR.MARGIN end
+	local near = d2 <= r * r
+	if was then was[id] = near end
+	return near
+end
+-- true / false: within reach of the alert's totem (id) from you; an answer the game keeps to itself counts as near
+function SP:ReactiveUnitNear(unit, id)
+	if unit == "player" then return true end
+	local px, py, pmap = NearPos("player")
+	local d2, answer = NearMeasure(unit, px, py, pmap)
+	return NearDecide(unit, id, d2, answer)
+end
+-- may this unit's alert (id) show, by the two switches?
+function SP:ReactiveUnitWanted(unit, id)
+	if unit == "player" then return true end
+	local sv = ShamanPower_ReactiveTotems
+	if not sv then return true end
+	if sv.onlyAboutMe then return false end
+	if sv.onlyNearMe then return self:ReactiveUnitNear(unit, id) end
+	return true
+end
+
+-- The watch: who is near changes as people move, with no event for it. Twice a second, only while it matters: Only
+-- Warn About People Near Me on, someone in your party, and a party member carrying something an alert is about (the
+-- scan saw it), or a fight on WoW: Forever, where the game draws the alerts and keeps the debuffs to itself.
+local function NearWatchNeeded()
+	local sv = ShamanPower_ReactiveTotems
+	if not (sv and sv.enabled and sv.onlyNearMe and not sv.onlyAboutMe) or SP:IsOff() then return false end
+	-- where no alert can show: Only Alert in Dungeons, Raids, and Battlegrounds outside one, or every alert untracked
+	if sv.onlyInInstance and not IsInInstance() then return false end
+	if sv.trackFear == false and sv.trackPoison == false and sv.trackDisease == false then return false end
+	if not (UnitExists("party1") or UnitExists("party2") or UnitExists("party3") or UnitExists("party4")) then return false end
+	if SP.reactivePartyHit then return true end
+	if SP.reactiveEngineBuilt and (InCombatLockdown() or (SPCompat.AurasUnreadable and SPCompat.AurasUnreadable())) then return true end
+	return false
+end
+local function NearWatchPass()
+	if not NearWatchNeeded() then SP:ReactiveNearSync() return end
+	-- your position once, each party member's once, then each alert's reach
+	local px, py, pmap = NearPos("player")
+	local sig, bit = 0, 1
+	for i = 2, #SCAN_UNITS do
+		local unit = SCAN_UNITS[i]
+		local d2, answer = nil, false
+		local exists = UnitExists(unit)
+		if exists then d2, answer = NearMeasure(unit, px, py, pmap) end
+		for _, id in ipairs(NEAR.ids) do
+			if exists and NearDecide(unit, id, d2, answer) then sig = sig + bit end
+			bit = bit * 2
+		end
+	end
+	if sig == NEAR.sig then return end
+	NEAR.sig = sig
+	if SP.reactiveEngineBuilt then
+		SP:ApplyReactiveEngineVisibility()
+		if SP.ApplyReactiveBarLights then SP:ApplyReactiveBarLights() end
+	end
+	if SP.reactiveEventsSetup then SP:UpdateReactiveTotemDisplay() end
+end
+function SP:ReactiveNearSync()
+	local need = NearWatchNeeded()
+	if need == NEAR.watching or not self.RegisterUpdateSubsystem then return end
+	NEAR.watching = need
+	if not NEAR.registered then
+		NEAR.registered = true
+		self:RegisterUpdateSubsystem("reactiveNear", 0.5, NearWatchPass)
+	end
+	if need then
+		NEAR.sig = nil
+		self:EnableUpdateSubsystem("reactiveNear")
+	else
+		self:DisableUpdateSubsystem("reactiveNear")
+	end
+end
+function SP:ReactiveNearWatching() return NEAR.watching end
+-- the party changed: nobody's last answer carries over to whoever is in that slot now
+function SP:ReactiveNearForget()
+	for _, w in pairs(NEAR.was) do wipe(w) end
+end
+
+-- the scan's end: what it found, and whether a party member carries anything an alert is about (near or not: the watch)
+local function ScanEnd(found, anyFound, partyHit)
+	SP.reactiveAnyFound = anyFound
+	SP.reactivePartyHit = partyHit
+	SP:ReactiveNearSync()
+	return found
+end
+
 function SP:ScanForReactiveDebuffs()
 	local sv = ShamanPower_ReactiveTotems
-	if not sv or not sv.enabled then SP.reactiveAnyFound = false return SCAN_NONE end
+	if not sv or not sv.enabled then return ScanEnd(SCAN_NONE, false, false) end
 
 	if sv.onlyInInstance then
-		local inInstance, instanceType = IsInInstance()
-		if not inInstance then SP.reactiveAnyFound = false return SCAN_NONE end
+		local inInstance = IsInInstance()
+		if not inInstance then return ScanEnd(SCAN_NONE, false, false) end
 	end
 
 	local found = scanFound
@@ -1045,13 +1282,15 @@ function SP:ScanForReactiveDebuffs()
 	local wantFear = sv.trackFear and self:ReactiveCanAnswer("fear")
 	local wantPoison = sv.trackPoison and self:ReactiveCanAnswer("poison")
 	local wantDisease = sv.trackDisease and self:ReactiveCanAnswer("disease")
-	if not (wantFear or wantPoison or wantDisease) then SP.reactiveAnyFound = false return SCAN_NONE end
+	if not (wantFear or wantPoison or wantDisease) then return ScanEnd(SCAN_NONE, false, false) end
+	local aboutMe = sv.onlyAboutMe
+	local partyHit = false
 
 	-- Scan player and party members only (totems are party-wide, not raid-wide)
 	for _, unit in ipairs(SCAN_UNITS) do
-		if UnitExists(unit) and not UnitIsDeadOrGhost(unit) then
+		if UnitExists(unit) and not UnitIsDeadOrGhost(unit) and (unit == "player" or not aboutMe) then
 			for i = 1, 40 do
-				local name, icon, count, debuffType, _, _, _, _, _, spellID = UnitDebuff(unit, i)
+				local name, icon, _, debuffType, _, _, _, _, _, spellID = UnitDebuff(unit, i)
 				if issecretvalue(name) or issecretvalue(spellID) or issecretvalue(debuffType) then break end
 				if not name then break end
 
@@ -1059,31 +1298,32 @@ function SP:ScanForReactiveDebuffs()
 				if wantFear and not found.fear then
 					if debuffType == "Fear" or debuffType == "Charm" or debuffType == "Horrify"
 						or self:IsKnownFearDebuff(name, spellID) then
-						found.fear = Hit("fear", name, icon, unit)
+						if unit ~= "player" then partyHit = true end
+						if self:ReactiveUnitWanted(unit, "fear") then found.fear = Hit("fear", name, icon, unit) end
 					end
 				end
 
 				-- Poison
 				if wantPoison and not found.poison and debuffType == "Poison" then
-					found.poison = Hit("poison", name, icon, unit)
+					if unit ~= "player" then partyHit = true end
+					if self:ReactiveUnitWanted(unit, "poison") then found.poison = Hit("poison", name, icon, unit) end
 				end
 
 				-- Disease
 				if wantDisease and not found.disease and debuffType == "Disease" then
-					found.disease = Hit("disease", name, icon, unit)
+					if unit ~= "player" then partyHit = true end
+					if self:ReactiveUnitWanted(unit, "disease") then found.disease = Hit("disease", name, icon, unit) end
 				end
 
 				-- Early exit if we found all types
 				if (found.fear or not wantFear) and (found.poison or not wantPoison) and (found.disease or not wantDisease) then
-					SP.reactiveAnyFound = true
-					return found
+					return ScanEnd(found, true, partyHit)
 				end
 			end
 		end
 	end
 
-	SP.reactiveAnyFound = (found.fear or found.poison or found.disease) and true or false
-	return found
+	return ScanEnd(found, (found.fear or found.poison or found.disease) and true or false, partyHit)
 end
 
 -- ============================================================================
@@ -1111,7 +1351,14 @@ function SP:UpdateReactiveTotemDisplay()
 		-- and the sound is the one thing left to the scan, while it can read.
 		self:SetReactiveHostMode()
 		self:ApplyReactiveEngineVisibility()
-		if sv and sv.enabled and self:ReactiveAnyOpt("playSound") and not self:IsOff() and not (SPCompat and SPCompat.AurasUnreadable and SPCompat.AurasUnreadable()) then
+		local readable = not (SPCompat and SPCompat.AurasUnreadable and SPCompat.AurasUnreadable())
+		-- (3.0.9.26) Only Warn About People Near Me: whether a party member carries anything (the scan) starts the watch
+		if sv and sv.enabled and sv.onlyNearMe and readable and not self:IsOff() and not self:ReactiveAnyOpt("playSound") then
+			self:ScanForReactiveDebuffs()
+		else
+			self:ReactiveNearSync()
+		end
+		if sv and sv.enabled and self:ReactiveAnyOpt("playSound") and not self:IsOff() and readable then
 			local found = self:ScanForReactiveDebuffs()
 			for totemId, frame in pairs(self.reactiveFrames) do
 				local hit = found[totemId]
@@ -1142,9 +1389,11 @@ function SP:UpdateReactiveTotemDisplay()
 		return
 	end
 	if not sv or not sv.enabled or self:IsOff() then
+		self:ReactiveNearSync()   -- (3.0.9.26) the watch stops
 		-- Hide all frames
 		for id, frame in pairs(self.reactiveFrames) do
 			frame:Hide()
+			if self.ReactiveBarScanLit then self:ReactiveBarScanLit(id, nil) end   -- (3.0.9.26) the bar's light too
 		end
 		return
 	end
@@ -1171,6 +1420,8 @@ function SP:UpdateReactiveTotemDisplay()
 				end
 			end
 		end
+		-- (3.0.9.26) the Reactive Totems Bar's light (Cast the Totem) follows the alert
+		if self.ReactiveBarScanLit then self:ReactiveBarScanLit(totemId, debuffData) end
 
 		if debuffData then
 			-- Show unit name and debuff name (the text only rewritten when it changes)
@@ -1255,7 +1506,7 @@ local function ReactiveAppearanceKey(id)
 	return table.concat({ tostring(R(id, "iconSize") or 64), tostring(R(id, "hideBackground") and 1 or 0), tostring(R(id, "hideBorder") and 1 or 0),
 		tostring(R(id, "showGlow") ~= false and 1 or 0), tostring(R(id, "glowIntensity") or 0.8), tostring(R(id, "fontSize") or 14),
 		tostring(R(id, "fontOutline") and 1 or 0), tostring(R(id, "showDebuffName") ~= false and 1 or 0), tostring(R(id, "showTotemName") ~= false and 1 or 0),
-		tostring(R(id, "showDebuffIcon") and 1 or 0),
+		tostring(R(id, "showDebuffIcon") and 1 or 0), tostring(R(id, "textPos") or "below"),   -- (3.0.9.26: Text Position)
 		tostring(SP.ReactiveTotems[id] and SP.ReactiveTotems[id].showSpellID) }, "|")   -- (3.0.9.20) the totem or the cure
 end
 
@@ -1316,6 +1567,7 @@ function SP:ApplyReactiveEngineVisibility()
 			local c = slot.container
 			local on = show
 			if on and i == 1 and totemId == "fear" then on = PlayerTremorBreakable() end   -- slot 1 is you
+			if on and i > 1 and c then on = self:ReactiveUnitWanted(REACTIVE_UNITS[i], totemId) end   -- (3.0.9.26) Only Warn About Me / People Near Me
 			if c and c:IsShown() ~= on then c:SetShown(on) end
 		end
 	end
@@ -1384,6 +1636,13 @@ local function BuildReactiveContainer(totemId, unitIndex, host)
 	end
 	local caption, captionIsKey = SP:ReactiveKeyCaption(totemId)   -- Show Spell Keybind ("" = none)
 	local kr, kg, kb = KeyCaptionColor(captionIsKey)
+	-- (3.0.9.26) Text Position: Below (today), Above, or Inside (smaller, outlined, the totem name wrapped to the icon)
+	local textPos = TextPos(totemId)
+	local whoSize, totemSize, textOutline = fontSize, fontSize - 2, outline
+	if textPos == "inside" then
+		whoSize, totemSize = InsideSizes(fontSize)
+		textOutline = "OUTLINE"
+	end
 	options.initializeFrame = function(button)
 		button:ClearAllPoints()
 		button:SetAllPoints(host)
@@ -1443,17 +1702,22 @@ local function BuildReactiveContainer(totemId, unitIndex, host)
 		-- who and how long: one row per unit, so several alerts read as a list
 		local carrier = CreateFrame("Frame", nil, button)
 		carrier:SetAllPoints(button)
+		local who
 		if showDebuffName ~= false then
-			local who = carrier:CreateFontString(nil, "OVERLAY")
-			SP:SetSPFont(who, "alerts", fontSize, outline)
+			who = carrier:CreateFontString(nil, "OVERLAY")
+			SP:SetSPFont(who, "alerts", whoSize, textOutline)
 			SP:SPFontGameOwned(who)   -- (on the game's button: a font change waits out fights and hidden auras)
-			who:SetPoint("TOP", button, "BOTTOM", 0, -4 - (unitIndex - 1) * (fontSize + 2))
+			if textPos == "inside" then
+				who:SetPoint("BOTTOM", button, "CENTER", 0, 1 + (unitIndex - 1) * (whoSize + 2))
+			elseif textPos == "below" then
+				who:SetPoint("TOP", button, "BOTTOM", 0, -4 - (unitIndex - 1) * (fontSize + 2))
+			end   -- (Above: placed over the totem name, below)
 			who:SetTextColor(lr, lg, lb)
 			who:SetShadowColor(0, 0, 0, 1)
 			who:SetShadowOffset(1, -1)
 			who:SetText(label)
 			local left = carrier:CreateFontString(nil, "OVERLAY")
-			SP:SetSPFont(left, "alerts", fontSize, outline)
+			SP:SetSPFont(left, "alerts", whoSize, textOutline)
 			SP:SPFontGameOwned(left)
 			left:SetPoint("LEFT", who, "RIGHT", 4, 0)
 			left:SetTextColor(1, 1, 1)
@@ -1468,18 +1732,25 @@ local function BuildReactiveContainer(totemId, unitIndex, host)
 			keyLine = carrier:CreateFontString(nil, "OVERLAY")
 			SP:SetSPFont(keyLine, "alerts", fontSize - 2, outline)
 			SP:SPFontGameOwned(keyLine)
-			keyLine:SetPoint("BOTTOM", button, "TOP", 0, 3)
+			keyLine:SetPoint("BOTTOM", button, "TOP", 0, 3)   -- (every Text Position: over the icon, never under it)
 			keyLine:SetJustifyH("CENTER")
 			keyLine:SetTextColor(kr, kg, kb)
 			keyLine:SetShadowColor(0, 0, 0, 1)
 			keyLine:SetShadowOffset(1, -1)
 			keyLine:SetText(caption)
 		end
+		local totem
 		if showTotemName ~= false then
-			local totem = carrier:CreateFontString(nil, "OVERLAY")
-			SP:SetSPFont(totem, "alerts", fontSize - 2, outline)
+			totem = carrier:CreateFontString(nil, "OVERLAY")
+			SP:SetSPFont(totem, "alerts", totemSize, textOutline)
 			SP:SPFontGameOwned(totem)
-			if keyLine then
+			if textPos == "inside" then
+				-- wrapped to the icon, never cut off
+				totem:SetWidth(math.max(8, size - 6))
+				totem:SetWordWrap(true)
+				totem:SetJustifyH("CENTER")
+				totem:SetPoint("TOP", button, "CENTER", 0, -1)
+			elseif keyLine then
 				totem:SetPoint("BOTTOM", keyLine, "TOP", 0, 2)
 			else
 				totem:SetPoint("BOTTOM", button, "TOP", 0, 3)
@@ -1488,6 +1759,15 @@ local function BuildReactiveContainer(totemId, unitIndex, host)
 			totem:SetTextColor(1, 0.82, 0)
 			totem:SetShadowColor(0, 0, 0, 1)
 			totem:SetShadowOffset(1, -1)
+		end
+		-- Above: who and how long over all of it, one row per unit going up
+		if who and textPos == "above" then
+			local base = totem or keyLine
+			if base then
+				who:SetPoint("BOTTOM", base, "TOP", 0, 2 + (unitIndex - 1) * (fontSize + 2))
+			else
+				who:SetPoint("BOTTOM", button, "TOP", 0, 3 + (unitIndex - 1) * (fontSize + 2))
+			end
 		end
 	end
 	local okAdd, err = pcall(container.AddAuraSlot, container, "alert", filter, options)
@@ -1512,6 +1792,14 @@ function SP:ReactiveEngineReport()
 	self:Print(("Reactive engine: available=%s built=%s live=%s combat=%s enabled=%s instanceOnly=%s hideWhenTotem=%s"):format(
 		tostring(ReactiveEngineAvailable()), tostring(self.reactiveEngineBuilt), tostring(self:ReactiveEngineLive()),
 		tostring(InCombatLockdown()), tostring(sv and sv.enabled), tostring(sv and sv.onlyInInstance), tostring(sv and sv.hideWhenTotemActive)))
+	-- (3.0.9.26) Only Warn About People Near Me / About Me, and each party member's answer now
+	local near = {}
+	for i = 2, #REACTIVE_UNITS do
+		local u = REACTIVE_UNITS[i]
+		if UnitExists(u) then near[#near + 1] = u .. "=" .. (self:ReactiveUnitNear(u, "poison") and "near" or "far") end
+	end
+	self:Print(("  nearMe=%s aboutMe=%s watching=%s  %s"):format(tostring(sv and sv.onlyNearMe), tostring(sv and sv.onlyAboutMe),
+		tostring(self:ReactiveNearWatching()), table.concat(near, " ")))
 	self:Print(("  look: size=%s glow=%s debuffName=%s totemName=%s font=%s border=%s background=%s"):format(
 		tostring(sv and sv.iconSize), tostring(sv and sv.showGlow), tostring(sv and sv.showDebuffName), tostring(sv and sv.showTotemName),
 		tostring(sv and sv.fontSize), tostring(not (sv and sv.hideBorder)), tostring(not (sv and sv.hideBackground))))
@@ -1605,6 +1893,7 @@ function SP:SetupReactiveTotemsEvents()
 	eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 	eventFrame:RegisterEvent("PLAYER_TOTEM_UPDATE")
 	eventFrame:RegisterEvent("PLAYER_REGEN_ENABLED")   -- engine displays rebuilt after a fight if asked for in one
+	eventFrame:RegisterEvent("PLAYER_REGEN_DISABLED")  -- (3.0.9.26) Only Warn About People Near Me: the watch, in a fight
 	-- your Tremor alert follows your loss-of-control list (PlayerTremorBreakable)
 	if SPCompat and SPCompat.secretsRegime and C_LossOfControl and eventFrame.RegisterUnitEvent then
 		local loc = CreateFrame("Frame")
@@ -1655,7 +1944,7 @@ function SP:SetupReactiveTotemsEvents()
 		end
 		local removed = info.removedAuraInstanceIDs
 		if secret(removed) then return true end
-		if removed and SP.reactiveAnyFound ~= false then
+		if removed and (SP.reactiveAnyFound ~= false or SP.reactivePartyHit) then   -- (3.0.9.26: or a far party member's, unshown)
 			if #removed > 0 then return true end
 		end
 		return false
@@ -1666,7 +1955,8 @@ function SP:SetupReactiveTotemsEvents()
 		local sv = ShamanPower_ReactiveTotems
 		if not sv or not sv.enabled then return end   -- switching it on updates at once
 		-- engine mode: aura changes are the engine's business; the scan only serves the sound
-		if SP:ReactiveEngineLive() and not SP:ReactiveAnyOpt("playSound") then return end
+		-- (3.0.9.26: and Only Warn About People Near Me's, whose watch starts on what it finds)
+		if SP:ReactiveEngineLive() and not SP:ReactiveAnyOpt("playSound") and not sv.onlyNearMe then return end
 		if not AuraChangeMatters(info) then return end
 		RequestUpdate()
 	end
@@ -1697,10 +1987,14 @@ function SP:SetupReactiveTotemsEvents()
 			if unit == "player" or unit == "party1" or unit == "party2" or unit == "party3" or unit == "party4" then
 				OnPartyAura()
 			end
+		elseif event == "PLAYER_REGEN_DISABLED" then
+			SP:ReactiveNearSync()
 		elseif event == "PLAYER_REGEN_ENABLED" then
 			SP:ReactiveEngineRegen()
+			if ShamanPower_ReactiveTotems and ShamanPower_ReactiveTotems.onlyNearMe then RequestUpdate() end   -- (3.0.9.26: the watch, after the fight)
 		elseif event == "PLAYER_ENTERING_WORLD" or event == "GROUP_ROSTER_UPDATE"
 			or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_TOTEM_UPDATE" then
+			if event == "GROUP_ROSTER_UPDATE" then SP:ReactiveNearForget() end   -- (3.0.9.26, Only Warn About People Near Me)
 			if event ~= "PLAYER_TOTEM_UPDATE" and ReactiveEngineAvailable() then   -- names / classes may have changed
 				rebuildLast = GetTime()
 				if not rebuildQueued then
@@ -2146,4 +2440,666 @@ if ShamanPower.RegisterPreview then
 		pad = 24,
 		pane = { overlap = true },   -- settings-window pane only: the scene lights one alert at a time, so one centred spot
 	})
+end
+
+-- ============================================================================
+-- Reactive Totems Bar (3.0.9.26, sheet A140; Didonko's ask on Discord 12-17, the owner's picks 12-26)
+-- ============================================================================
+-- A small bar with a button for each alert you can answer (its totem, or the cure until the totem is learned; no
+-- button for one you can't, as the Call Bars). Settings > Reactive Totems > Reactive Totems Bar: Show Reactive Totems
+-- Bar (off to start), What a Click Does, Layout, Icon Size.
+--   Turn the Alert Off or On (to start): a click flips the alert's own switch (SP:ToggleReactiveAlert: the same as
+--   its key and its icon on the page). An alert that's off is gray and half as bright, as on the page.
+--   Cast the Totem (the owner, 12-26): a left-click casts it, a right-click flips the alert, and while someone needs
+--   it the icon lights up in that alert's own look (its menu on the page: Color, Its Color, Pulse, Glow, Border,
+--   Debuff Icon). On WoW: Forever the game draws the light: an AuraContainer per unit over the button, as the alerts
+--   are drawn, with no reads in a fight (the Tremor light is yours only, as its alert). Elsewhere the scan lights it,
+--   as it shows the alerts. The light follows the alert's switch: an alert that's off never lights.
+-- It shows while Reactive Totems is on (inside instances only while Only Alert Inside Instances is ticked) and never
+-- pops in or out in a fight: its buttons are secure (they cast), so it is laid out, shown and moved out of combat (a
+-- change in a fight waits for its end; the gray off look and the light still change at once). It starts above the
+-- totem bar and follows it; Unlock UI gives it a box of its own, and its spot is kept once moved. Each button shows
+-- its key as the bars do (Keybind Shown): the alert's key (Key Bindings > ShamanPower Reactive Totems), or in Cast
+-- the Totem the totem's own key (the action bars, or a key set on the button in Keybind Mode).
+local BAR_IDS = { "fear", "poison", "disease" }
+local BAR_TITLE = { fear = "Fear", poison = "Poison", disease = "Disease" }
+local BAR_BINDING = { fear = "SHAMANPOWER_REACTIVE_FEAR", poison = "SHAMANPOWER_REACTIVE_POISON", disease = "SHAMANPOWER_REACTIVE_DISEASE" }
+local BAR_BTN, BAR_PAD, BAR_GAP = 26, 4, 12          -- the totem bar's button and padding (as the Call Bars)
+local BAR_LIT_DEFAULTS = { color = true, pulse = true, glow = false, border = false, debuffIcon = false }
+-- Its Color: WoW's own green to start (GREEN_FONT_COLOR, #19FF19 on both games)
+local BAR_LIT_RGB = { r = 0.1, g = 1, b = 0.1 }
+do
+	local g = rawget(_G, "GREEN_FONT_COLOR")
+	if type(g) == "table" and type(g.r) == "number" and type(g.g) == "number" and type(g.b) == "number" then
+		BAR_LIT_RGB = { r = g.r, g = g.g, b = g.b }
+	end
+end
+local BAR_ANCHORS = { "CENTER", "TOP", "BOTTOM", "LEFT", "RIGHT", "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT", "BOTTOMRIGHT" }
+local LSM_BAR = LibStub and LibStub("LibSharedMedia-3.0", true)
+local bar                    -- the frame, made the first time it is turned on
+local barPending = false     -- a layout asked for in a fight: done when it ends
+local barQueued = false
+local barEngine = {}         -- [id][unitIndex] = { container = frame, key = string } (WoW: Forever, Cast the Totem)
+
+local function BarDB()
+	local sv = ShamanPower_ReactiveTotems
+	if type(sv) ~= "table" then return nil end
+	if type(sv.bar) ~= "table" then sv.bar = {} end
+	return sv.bar
+end
+-- the bar's settings (sv.bar): on, click ("switch" / "cast"), layout, size, spot
+function SP:ReactiveBarOpt(name)
+	local sv = ShamanPower_ReactiveTotems
+	local v
+	if type(sv) == "table" and type(sv.bar) == "table" then v = sv.bar[name] end
+	if v ~= nil then return v end
+	if name == "click" then return "switch" end
+	if name == "layout" then return "horizontal" end
+	if name == "size" then return BAR_BTN end
+	if name == "on" then return false end
+	return nil
+end
+function SP:SetReactiveBarOpt(name, value)
+	local b = BarDB()
+	if not b then return end
+	b[name] = value
+	self:ReactiveBarRefresh()
+end
+-- each alert's light in Cast the Totem (sv.barLit[id]): color, rgb, pulse, glow, border, debuffIcon
+function SP:ReactiveBarLitOpt(id, name)
+	local sv = ShamanPower_ReactiveTotems
+	local v
+	if type(sv) == "table" and type(sv.barLit) == "table" and type(sv.barLit[id]) == "table" then v = sv.barLit[id][name] end
+	if v ~= nil then return v end
+	if name == "rgb" then return BAR_LIT_RGB end
+	return BAR_LIT_DEFAULTS[name]
+end
+function SP:SetReactiveBarLitOpt(id, name, value)
+	local sv = ShamanPower_ReactiveTotems
+	if type(sv) ~= "table" or not BAR_TITLE[id] then return end
+	if type(sv.barLit) ~= "table" then sv.barLit = {} end
+	if type(sv.barLit[id]) ~= "table" then sv.barLit[id] = {} end
+	sv.barLit[id][name] = value
+	self:ReactiveBarRefresh()
+end
+-- Reset This Page: every alert's light back to how it starts
+function SP:ResetReactiveBarLights()
+	local sv = ShamanPower_ReactiveTotems
+	if type(sv) ~= "table" then return end
+	sv.barLit = nil
+	self:ReactiveBarRefresh()
+end
+-- how each light starts (a copy: Appearance > Themes and ShamanPowerTheme.lua Cards.ADDED read it)
+function SP:ReactiveBarLitDefault(name)
+	if name == "rgb" then return { r = BAR_LIT_RGB.r, g = BAR_LIT_RGB.g, b = BAR_LIT_RGB.b } end
+	return BAR_LIT_DEFAULTS[name]
+end
+-- Appearance > Themes (spot mod.reactive, as each alert's own looks above): each alert's light on the bar is part of a
+-- saved or shared theme, the Custom card names it, and a theme card puts it back on how it starts: Its Color, Color,
+-- Border, Debuff Icon. Pulse and Glow are effects: never a theme's (as the alerts' own glow). ShamanPowerTheme.lua
+-- Cards.ADDED holds the same keys for a theme saved before 3.0.9.26.
+if SP.ThemeSpotSettings then
+	local WHAT = { rgb = "Its Color", color = "Color", border = "Border", debuffIcon = "Debuff Icon" }
+	local entries = {}
+	for _, name in ipairs({ "rgb", "color", "border", "debuffIcon" }) do
+		for _, id in ipairs(BAR_IDS) do
+			entries[#entries + 1] = {
+				key = "barLit." .. name .. "." .. id, label = "Reactive Totems Bar: " .. BAR_TITLE[id] .. " " .. WHAT[name],
+				get = function()
+					local v = SP:ReactiveBarLitOpt(id, name)
+					if name == "rgb" then return { r = v.r, g = v.g, b = v.b } end
+					return v and true or false
+				end,
+				set = function(v)
+					if name == "rgb" then
+						if type(v) == "table" and type(v.r) == "number" and type(v.g) == "number" and type(v.b) == "number" then
+							SP:SetReactiveBarLitOpt(id, "rgb", { r = v.r, g = v.g, b = v.b })
+						end
+					elseif type(v) == "boolean" then
+						SP:SetReactiveBarLitOpt(id, name, v)
+					end
+				end,
+			}
+		end
+	end
+	SP:ThemeSpotSettings("mod.reactive", entries)
+end
+
+local function BarOn()
+	local sv = ShamanPower_ReactiveTotems
+	return type(sv) == "table" and sv.enabled and SP:ReactiveBarOpt("on") == true and not SP:IsOff() or false
+end
+local function BarWanted()
+	if not BarOn() then return false end
+	if ShamanPower_ReactiveTotems.onlyInInstance and not IsInInstance() then return false end
+	return true
+end
+local function CastMode() return SP:ReactiveBarOpt("click") == "cast" end
+function SP:ReactiveBarCasts() return CastMode() end
+
+-- what a button casts: the totem (its picked rank, as the totem bar), or the cure while only the cure is learned
+local function CastSpellFor(id)
+	local data = SP.ReactiveTotems[id]
+	if not data then return nil end
+	local sid = data.showSpellID or data.totemSpellID
+	local name = GetSpellInfo(sid) or data.showName
+	if sid == data.totemSpellID and SPCompat.TotemCastSpell then return SPCompat.TotemCastSpell(sid, name), name end
+	return name, name
+end
+
+-- ---- Its spot (as the Call Bars keep theirs: UIParent units against the nearest of UIParent's points) --------------
+local function AnchorAt(name, w, h)
+	local x = name:find("LEFT") and 0 or (name:find("RIGHT") and w or w / 2)
+	local y = name:find("TOP") and h or (name:find("BOTTOM") and 0 or h / 2)
+	return x, y
+end
+local function PlaceAt(f, rec)
+	local k = UIParent:GetEffectiveScale() / f:GetEffectiveScale()
+	f:ClearAllPoints()
+	f:SetPoint("CENTER", UIParent, rec.anchor, (rec.x or 0) * k, (rec.y or 0) * k)
+end
+local function SpotNow(f)
+	local point, rel, relPoint, x, y = f:GetPoint(1)
+	if not (point and rel and rel.GetLeft and rel:GetLeft()) then return nil end
+	local res = rel:GetEffectiveScale()
+	local rl, rr, rb, rt = rel:GetLeft() * res, rel:GetRight() * res, rel:GetBottom() * res, rel:GetTop() * res
+	local rx = relPoint:find("LEFT") and rl or (relPoint:find("RIGHT") and rr or (rl + rr) / 2)
+	local ry = relPoint:find("TOP") and rt or (relPoint:find("BOTTOM") and rb or (rb + rt) / 2)
+	local fes = f:GetEffectiveScale()
+	local w, h = f:GetWidth() * fes, f:GetHeight() * fes
+	local px = point:find("LEFT") and w / 2 or (point:find("RIGHT") and -w / 2 or 0)
+	local py = point:find("TOP") and -h / 2 or (point:find("BOTTOM") and h / 2 or 0)
+	local ues = UIParent:GetEffectiveScale()
+	local cx, cy = (rx + (x or 0) * fes + px) / ues, (ry + (y or 0) * fes + py) / ues
+	local W, H = UIParent:GetWidth(), UIParent:GetHeight()
+	local best, bestD, bx, by
+	for _, a in ipairs(BAR_ANCHORS) do
+		local ax, ay = AnchorAt(a, W, H)
+		local dd = (cx - ax) ^ 2 + (cy - ay) ^ 2
+		if not bestD or dd < bestD then best, bestD, bx, by = a, dd, ax, ay end
+	end
+	return { anchor = best, x = cx - bx, y = cy - by }
+end
+-- until it is moved: above the totem bar, following it
+local function BarPlace()
+	local rec = SP:ReactiveBarOpt("spot")
+	if type(rec) == "table" and rec.anchor then
+		PlaceAt(bar, rec)
+		return
+	end
+	bar:ClearAllPoints()
+	local main = SP.autoButton
+	if main then
+		bar:SetPoint("BOTTOMLEFT", main, "TOPLEFT", 0, BAR_GAP)
+	else
+		bar:SetPoint("CENTER", UIParent, "CENTER", 0, -160)
+	end
+end
+function SP:SaveReactiveBarSpot()
+	if InCombatLockdown() or not bar then return end
+	local rec = SpotNow(bar)
+	local b = BarDB()
+	if not (rec and b) then return end
+	b.spot = rec
+	PlaceAt(bar, rec)
+end
+function SP:ResetReactiveBarSpot()
+	local b = BarDB()
+	if b then b.spot = nil end
+	self:ReactiveBarRefresh()
+end
+
+-- ---- The light (Cast the Totem): its pieces on `host` (the game's aura button, or the bar's own layer) -------------
+local function LitKey(id, size)
+	local c = SP:ReactiveBarLitOpt(id, "rgb")
+	return table.concat({ tostring(size), tostring(SP:ReactiveBarLitOpt(id, "color") and 1 or 0),
+		tostring(SP:ReactiveBarLitOpt(id, "pulse") and 1 or 0), tostring(SP:ReactiveBarLitOpt(id, "glow") and 1 or 0),
+		tostring(SP:ReactiveBarLitOpt(id, "border") and 1 or 0), tostring(SP:ReactiveBarLitOpt(id, "debuffIcon") and 1 or 0),
+		tostring(c.r), tostring(c.g), tostring(c.b) }, "|")
+end
+-- returns the debuff icon's texture (the game paints it on its own button; the scan sets it)
+local function LitArt(id, host, size)
+	local c = SP:ReactiveBarLitOpt(id, "rgb")
+	local r, g, b = c.r or 0.2, c.g or 1, c.b or 0.2
+	local color, pulse = SP:ReactiveBarLitOpt(id, "color"), SP:ReactiveBarLitOpt(id, "pulse")
+	-- Color: the icon washed in its color; Pulse alone: a white wash that comes and goes
+	if color or pulse then
+		local wash = host:CreateTexture(nil, "OVERLAY")
+		wash:SetAllPoints(host)
+		if color then wash:SetColorTexture(r, g, b, 0.55) else wash:SetColorTexture(1, 1, 1, 0.45) end
+		wash:SetBlendMode("ADD")
+		SP:ShapeIconTexture(wash, wash, "totem")
+		if pulse then
+			local ag = wash:CreateAnimationGroup()
+			ag:SetLooping("REPEAT")
+			local a1 = ag:CreateAnimation("Alpha"); a1:SetFromAlpha(1); a1:SetToAlpha(0.15); a1:SetDuration(0.45); a1:SetOrder(1)
+			local a2 = ag:CreateAnimation("Alpha"); a2:SetFromAlpha(0.15); a2:SetToAlpha(1); a2:SetDuration(0.45); a2:SetOrder(2)
+			ag:Play()
+		end
+	end
+	if SP:ReactiveBarLitOpt(id, "border") then
+		local edge = CreateFrame("Frame", nil, host, "BackdropTemplate")
+		edge:SetPoint("TOPLEFT", -2, 2)
+		edge:SetPoint("BOTTOMRIGHT", 2, -2)
+		edge:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 2 })
+		edge:SetBackdropBorderColor(r, g, b, 1)
+		edge:EnableMouse(false)
+	end
+	if SP:ReactiveBarLitOpt(id, "glow") then
+		local out = math.floor(size * 0.45 + 0.5)
+		local glow = host:CreateTexture(nil, "OVERLAY", nil, 1)
+		glow:SetPoint("TOPLEFT", -out, out)
+		glow:SetPoint("BOTTOMRIGHT", out, -out)
+		glow:SetTexture("Interface\\SpellActivationOverlay\\IconAlert")
+		glow:SetTexCoord(0.00781250, 0.50781250, 0.27734375, 0.52734375)
+		if SP.ShapeGlow then SP:ShapeGlow(glow, "alert") end
+		glow:SetBlendMode("ADD")
+		glow:SetVertexColor(r, g, b)
+		glow:SetAlpha(0.3)
+		local ag = glow:CreateAnimationGroup()
+		ag:SetLooping("REPEAT")
+		local a1 = ag:CreateAnimation("Alpha"); a1:SetFromAlpha(0.3); a1:SetToAlpha(0.9); a1:SetDuration(0.4); a1:SetOrder(1)
+		local a2 = ag:CreateAnimation("Alpha"); a2:SetFromAlpha(0.9); a2:SetToAlpha(0.3); a2:SetDuration(0.4); a2:SetOrder(2)
+		ag:Play()
+	end
+	-- Debuff Icon: the debuff's own icon in the corner (always made: the game wants an icon region; off, invisible)
+	local badge = CreateFrame("Frame", nil, host)
+	local dsize = math.max(8, math.floor(size * 0.45 + 0.5))
+	badge:SetSize(dsize, dsize)
+	badge:SetPoint("BOTTOMRIGHT", host, "BOTTOMRIGHT", 3, -3)
+	badge:SetFrameLevel(host:GetFrameLevel() + 3)
+	badge:EnableMouse(false)
+	if not SP:ReactiveBarLitOpt(id, "debuffIcon") then badge:SetAlpha(0) end
+	local dark = badge:CreateTexture(nil, "BACKGROUND")   -- the 2px black edge the alerts' debuff icon has
+	dark:SetPoint("TOPLEFT", -2, 2)
+	dark:SetPoint("BOTTOMRIGHT", 2, -2)
+	dark:SetColorTexture(0, 0, 0, 1)
+	local debuff = badge:CreateTexture(nil, "ARTWORK")
+	debuff:SetAllPoints(badge)
+	debuff:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	return debuff
+end
+
+-- WoW: Forever: one game-drawn light per unit (player, party1-4; Tremor: you only), built out of combat
+local function BuildBarContainer(id, unitIndex, host, size)
+	local unit = REACTIVE_UNITS[unitIndex]
+	local ok, container = pcall(CreateFrame, "AuraContainer", nil, host, "CustomAuraContainerTemplate")
+	if not ok or not container then return nil end
+	container:SetAllPoints(host)
+	container:SetFrameLevel(host:GetFrameLevel() + 1)
+	local filter, options = "HARMFUL", {}
+	if id == "fear" then
+		filter = "HARMFUL|CROWD_CONTROL"
+	elseif id == "poison" then
+		options.candidateFilters = { includeDispelTypes = { Poison = true } }
+	else
+		options.candidateFilters = { includeDispelTypes = { Disease = true } }
+	end
+	options.initializeFrame = function(button)
+		button:ClearAllPoints()
+		button:SetAllPoints(host)
+		if button.SetMouseClickEnabled then pcall(button.SetMouseClickEnabled, button, false) end
+		if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, false) end
+		local debuff = LitArt(id, button, size)
+		pcall(button.SetIcon, button, debuff)
+	end
+	if not pcall(container.AddAuraSlot, container, "alert", filter, options) then
+		container:Hide()
+		return nil
+	end
+	pcall(container.SetUnit, container, unit)
+	pcall(container.SetEnabled, container, true)
+	pcall(container.UpdateAllAuras, container)
+	container:Hide()   -- SP:ApplyReactiveBarLights decides
+	return container
+end
+
+local function BuildBarLights()
+	if not bar or InCombatLockdown() then return end
+	local cast = CastMode() and bar:IsShown()
+	if ReactiveEngineAvailable() then
+		pcall(C_AddOns.LoadAddOn, "Blizzard_AuraContainer")
+		for _, id in ipairs(BAR_IDS) do
+			barEngine[id] = barEngine[id] or {}
+			local list, b = barEngine[id], bar.buttons[id]
+			local size = b:GetWidth()
+			local look = LitKey(id, size)
+			for i, unit in ipairs(REACTIVE_UNITS) do
+				local wanted = cast and b:IsShown() and UnitExists(unit) and (id ~= "fear" or i == 1)
+				local key = wanted and look or "-"
+				local slot = list[i]
+				if not slot or slot.key ~= key then
+					if slot and slot.container then
+						pcall(slot.container.SetEnabled, slot.container, false)
+						slot.container:Hide()
+					end
+					list[i] = { key = key, container = wanted and BuildBarContainer(id, i, b.spLit, size) or nil }
+				end
+			end
+		end
+		return
+	end
+	-- the scan's light: our own pieces, made again when the look changes
+	for _, id in ipairs(BAR_IDS) do
+		local b = bar.buttons[id]
+		local look = LitKey(id, b:GetWidth())
+		if b.spLitKey ~= look then
+			if b.spLitArt then b.spLitArt:Hide() end
+			local art = CreateFrame("Frame", nil, b.spLit)
+			art:SetAllPoints(b.spLit)
+			art:EnableMouse(false)
+			art.spDebuff = LitArt(id, art, b:GetWidth())
+			art:Hide()
+			b.spLitArt, b.spLitKey = art, look
+		end
+		if not cast then b.spLitArt:Hide() end
+	end
+end
+
+-- the game-drawn lights shown or hidden (the alerts' own rule, in a fight too)
+function SP:ApplyReactiveBarLights()
+	local cast = bar and bar:IsShown() and CastMode() or false
+	for id, list in pairs(barEngine) do
+		local show = cast and ReactiveShouldShow(id) or false
+		for i, slot in pairs(list) do
+			local on = show
+			if on and i == 1 and id == "fear" then on = PlayerTremorBreakable() end
+			local c = slot.container
+			if on and i > 1 and c then on = SP:ReactiveUnitWanted(REACTIVE_UNITS[i], id) end   -- (3.0.9.26) as the alerts
+			if c and c:IsShown() ~= on then c:SetShown(on) end
+		end
+	end
+end
+-- the scan's light for one alert (hit: what the alert shows, or nil)
+function SP:ReactiveBarScanLit(id, hit)
+	local b = bar and bar.buttons[id]
+	local art = b and b.spLitArt
+	if not art then return end
+	local on = hit ~= nil and bar:IsShown() and b:IsShown() and CastMode()
+	if on and art.spDebuff and hit.debuffIcon then art.spDebuff:SetTexture(hit.debuffIcon) end
+	art:SetShown(on and true or false)
+end
+
+-- ---- The bar ------------------------------------------------------------------------------------------------------
+local function BarTip(b)
+	if not (SP.opt and SP.opt.ShowTooltips) then return end
+	local id = b.spId
+	local data = SP.ReactiveTotems[id]
+	local name = data.showName or data.totemName
+	local on = SP:ReactiveAlertOn(id)
+	GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+	-- the bars' click lines: the click in green (the main one) or yellow, what it does in white
+	if CastMode() then
+		GameTooltip:AddLine(name, 1, 1, 1)
+		GameTooltip:AddLine("|cff00ff00Left-click:|r Cast totem", 1, 1, 1)
+		if on then
+			GameTooltip:AddLine("|cffffcc00Right-click:|r Turn the " .. BAR_TITLE[id] .. " alert off", 1, 1, 1)
+		else
+			GameTooltip:AddLine("|cffffcc00Right-click:|r Turn the " .. BAR_TITLE[id] .. " alert back on (it's off)", 1, 1, 1)
+		end
+	else
+		GameTooltip:AddLine(BAR_TITLE[id] .. " Alert (" .. name .. ")", 1, 1, 1)
+		GameTooltip:AddLine(on and "|cff00ff00Click:|r Turn it off" or "|cff00ff00Click:|r Turn it back on (it's off)", 1, 1, 1)
+	end
+	GameTooltip:Show()
+end
+
+-- an alert that's off: gray and half as bright (the Reactive Totems page's off)
+local function BarPaint()
+	if not bar then return end
+	for _, id in ipairs(BAR_IDS) do
+		local b = bar.buttons[id]
+		local on = SP:ReactiveAlertOn(id)
+		b.icon:SetDesaturated(not on)
+		local s = on and 1 or 0.5
+		b.icon:SetVertexColor(s, s, s)
+		if GameTooltip:IsOwned(b) then BarTip(b) end
+	end
+end
+
+-- Keybind Shown (opt.showButtonKeybinds): the alert's key, or in Cast the Totem the totem's own
+local function BarKeys()
+	if not bar then return end
+	local show = SP.opt and SP.opt.showButtonKeybinds
+	for _, id in ipairs(BAR_IDS) do
+		local b = bar.buttons[id]
+		local text
+		if show and b:IsShown() then
+			if CastMode() then
+				text = SP:ButtonKeybindText(b.spSpellName, "CLICK " .. b:GetName() .. ":LeftButton")
+			else
+				text = SP:ButtonKeybindText(nil, BAR_BINDING[id])
+			end
+		end
+		b.keybindText:SetText(text or "")
+		b.keybindText:SetShown(text ~= nil and text ~= "")
+	end
+end
+
+local function NewBarButton(id)
+	local b = CreateFrame("Button", "ShamanPowerReactiveBar_" .. id, bar, "SecureActionButtonTemplate")
+	b:RegisterForClicks("AnyUp", "AnyDown")
+	b.spId = id
+	local icon = b:CreateTexture(nil, "ARTWORK")
+	icon:SetAllPoints(b)
+	b.icon = icon
+	local hl = b:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints(b)
+	hl:SetColorTexture(1, 1, 1, 0.3)
+	hl:SetBlendMode("ADD")
+	b:SetScript("OnEnter", BarTip)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- Turn the Alert Off or On: any click flips it; Cast the Totem: the right-click (the left one casts). Once a click
+	-- (the down and the up both reach here).
+	b:HookScript("OnClick", function(self, button, down)
+		if down then return end
+		if button == "RightButton" or (button == "LeftButton" and not CastMode()) then
+			SP:ToggleReactiveAlert(self.spId)
+		end
+	end)
+	-- the light's layer over the icon, and the key over that: never in the way of a click
+	local lit = CreateFrame("Frame", nil, bar)
+	lit:SetAllPoints(b)
+	lit:SetFrameLevel(b:GetFrameLevel() + 2)
+	lit:EnableMouse(false)
+	b.spLit = lit
+	local top = CreateFrame("Frame", nil, bar)
+	top:SetAllPoints(b)
+	top:SetFrameLevel(b:GetFrameLevel() + 12)
+	top:EnableMouse(false)
+	local key = top:CreateFontString(nil, "OVERLAY")
+	SP:SetSPFont(key, "labels", 9, "OUTLINE", "Fonts\\ARIALN.TTF")
+	key:SetPoint("TOPRIGHT", b, "TOPRIGHT", 1, 0)
+	key:SetTextColor(0.9, 0.9, 0.9, 1)
+	key:Hide()
+	b.keybindText = key
+	return b
+end
+
+local function CreateBar()
+	bar = CreateFrame("Frame", "ShamanPowerReactiveBar", UIParent, "BackdropTemplate")
+	bar:SetClampedToScreen(true)
+	bar:SetFrameStrata("MEDIUM")
+	bar:EnableMouse(false)
+	bar:Hide()
+	bar.buttons = {}
+	for _, id in ipairs(BAR_IDS) do bar.buttons[id] = NewBarButton(id) end
+end
+
+-- the totem bar's panel (its background, border, their colors and Frame Edges) and icon shape, as the Call Bars
+local function BarDress()
+	local o, main = SP.opt, SP.autoButton
+	local framed = LSM_BAR and o and not o.hideTotemBarFrame and main and main.GetBackdrop and main:GetBackdrop() ~= nil
+	if framed then
+		local r, g, b, a = main:GetBackdropColor()
+		local er, eg, eb, ea = main:GetBackdropBorderColor()
+		local sig = tostring(o.skin) .. ":" .. tostring(o.border) .. ":" .. table.concat({ r or 1, g or 1, b or 1, a or 1, er or 1, eg or 1, eb or 1, ea or 1 }, ",")
+		if bar.spPanelSig ~= sig then
+			bar.spPanelSig = sig
+			bar:SetBackdrop({ bgFile = LSM_BAR:Fetch("background", o.skin), edgeFile = LSM_BAR:Fetch("border", o.border), tile = false,
+				tileSize = 8, edgeSize = 8, insets = { left = 0, right = 0, top = 0, bottom = 0 } })
+			bar:SetBackdropColor(r or 1, g or 1, b or 1, a or 1)
+			bar:SetBackdropBorderColor(er or 1, eg or 1, eb or 1, ea or 1)
+			if not bar.spEdged and SP.EdgeFrame then bar.spEdged = true; SP:EdgeFrame(bar) end
+		end
+	elseif bar.spPanelSig then
+		bar.spPanelSig = nil
+		bar:SetBackdrop(nil)
+	end
+	for _, id in ipairs(BAR_IDS) do SP:ShapeIconTexture(bar.buttons[id].icon, bar.buttons[id].icon, "totem") end
+end
+
+-- the buttons laid out (only the alerts you can answer), their casts set; out of combat
+local function BarLayout()
+	local size = math.floor(tonumber(SP:ReactiveBarOpt("size")) or BAR_BTN)
+	local vertical = SP:ReactiveBarOpt("layout") == "vertical"
+	local cast = CastMode()
+	local n = 0
+	for _, id in ipairs(BAR_IDS) do
+		local b = bar.buttons[id]
+		if SP:ReactiveCanAnswer(id) then
+			n = n + 1
+			b:SetSize(size, size)
+			b:ClearAllPoints()
+			local off = BAR_PAD + (n - 1) * (size + BAR_PAD)
+			if vertical then b:SetPoint("TOP", bar, "TOP", 0, -off) else b:SetPoint("LEFT", bar, "LEFT", off, 0) end
+			local data = SP.ReactiveTotems[id]
+			b.icon:SetTexture(data.showIcon or data.icon)
+			if cast then
+				local spell, name = CastSpellFor(id)
+				b:SetAttribute("type1", "spell")
+				b:SetAttribute("spell1", spell)
+				b.spSpellName = name
+			else
+				b:SetAttribute("type1", nil)
+				b:SetAttribute("spell1", nil)
+				b.spSpellName = nil
+			end
+			SP:SetSPFont(b.keybindText, "labels", math.max(7, math.floor(size * 9 / BAR_BTN + 0.5)), "OUTLINE", "Fonts\\ARIALN.TTF")
+			b:Show()
+		else
+			b:SetAttribute("type1", nil)
+			b:SetAttribute("spell1", nil)
+			b:Hide()
+		end
+	end
+	local long = n * size + math.max(n - 1, 0) * BAR_PAD + 2 * BAR_PAD
+	if vertical then bar:SetSize(size + 2 * BAR_PAD, long) else bar:SetSize(long, size + 2 * BAR_PAD) end
+	bar.spCount = n
+end
+
+-- the lights built (out of combat: in a fight they wait for its end), shown as the alerts' rule says, and the
+-- scan's light (not WoW: Forever) set at once rather than at the next debuff change
+local litAt, litWaiting = 0, false
+local function LitSettled()
+	local wait = litAt - GetTime()
+	if wait > 0.02 then C_Timer.After(wait, LitSettled) return end
+	litWaiting = false
+	if not bar then return end
+	if InCombatLockdown() then barPending = true return end
+	BuildBarLights()
+	SP:ApplyReactiveBarLights()
+	if not ReactiveEngineAvailable() and SP.reactiveEventsSetup then SP:UpdateReactiveTotemDisplay() end
+end
+
+-- Everything again: layout, look, spot, keys, shown, lights. In a fight only what may change there (the off look,
+-- the keys' text, the lights); the rest when it ends.
+function SP:ReactiveBarRefresh()
+	if not bar then
+		if not BarOn() or InCombatLockdown() then
+			if BarOn() then barPending = true end
+			return
+		end
+		CreateBar()
+	end
+	if InCombatLockdown() then
+		barPending = true
+		BarPaint()
+		BarKeys()
+		self:ApplyReactiveBarLights()
+		return
+	end
+	barPending = false
+	BarLayout()
+	BarDress()
+	BarPlace()
+	bar:SetShown(BarWanted() and (bar.spCount or 0) > 0)
+	BarPaint()
+	BarKeys()
+	self:ApplyReactiveBarLights()
+	-- the lights are built again once the settings settle (a color or size drag would build them on every step,
+	-- and the game's displays are never freed: as the alerts' own rebuild waits, QueueReactiveRebuild)
+	litAt = GetTime() + 0.4
+	if not litWaiting then
+		litWaiting = true
+		C_Timer.After(0.4, LitSettled)
+	end
+end
+local function BarQueue()
+	if barQueued then return end
+	barQueued = true
+	C_Timer.After(0, function()
+		barQueued = false
+		SP:ReactiveBarRefresh()
+	end)
+end
+SP.ReactiveBarQueue = BarQueue
+
+-- Keybind Mode (ShamanPowerKeybindMode.lua): each shown button and the key it takes. Turn the Alert Off or On: the
+-- alert's own binding (Key Bindings > ShamanPower Reactive Totems); Cast the Totem: a key on the button itself, as
+-- Quick Totems have. { button, binding action, name in Keybind Mode }
+function SP:ReactiveBarKeyButtons()
+	local out = {}
+	if not (bar and bar:IsShown()) then return out end
+	for _, id in ipairs(BAR_IDS) do
+		local b = bar.buttons[id]
+		if b:IsShown() then
+			if CastMode() then
+				out[#out + 1] = { b, "CLICK " .. b:GetName() .. ":LeftButton", (b.spSpellName or BAR_TITLE[id]) .. " (Reactive Totems Bar)" }
+			else
+				out[#out + 1] = { b, BAR_BINDING[id], "Turn the " .. BAR_TITLE[id] .. " Alert Off or On (Reactive Totems Bar)" }
+			end
+		end
+	end
+	return out
+end
+
+-- Unlock UI: a box of its own (a module there needs a preview registration under the same key)
+if SP.RegisterPreview and SP.PreviewRegistry and not SP.PreviewRegistry.reactivebar then
+	SP:RegisterPreview("reactivebar", { frame = "ShamanPowerReactiveBar" })
+end
+if SP.UnlockModules then
+	table.insert(SP.UnlockModules, {
+		key = "reactivebar", label = "Reactive Totems Bar",
+		enabled = function() return BarOn() and bar ~= nil and (bar.spCount or 0) > 0 end,
+		frames = function()
+			if BarOn() and bar and (bar.spCount or 0) > 0 then return { bar } end
+			return {}
+		end,
+		save = function() SP:SaveReactiveBarSpot() end,
+		reset = function() SP:ResetReactiveBarSpot() end,
+	})
+end
+
+-- what redraws it: an alert switched (its off look), Reactive Totems' settings, ShamanPower on / off, the spellbook,
+-- the totem bar's look, the keys, the group (the game-drawn lights are per unit), a zone, a fight's end
+hooksecurefunc(SP, "SetReactiveAlertOn", function() BarPaint() end)
+hooksecurefunc(SP, "ApplyReactiveEngineVisibility", function() SP:ApplyReactiveBarLights() end)
+for _, name in ipairs({ "UpdateReactiveTotems", "ReactiveShownRefresh", "ApplyOnOff", "ApplySkin", "UpdateTotemBarFrame",
+	"RefreshIconShapes", "RebuildReactiveEngine" }) do
+	if type(SP[name]) == "function" then hooksecurefunc(SP, name, BarQueue) end
+end
+if type(SP.UpdateButtonKeybindText) == "function" then hooksecurefunc(SP, "UpdateButtonKeybindText", function() BarKeys() end) end
+do
+	local ev = CreateFrame("Frame")
+	for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PLAYER_REGEN_ENABLED", "UPDATE_BINDINGS",
+		"GROUP_ROSTER_UPDATE" }) do
+		ev:RegisterEvent(e)
+	end
+	ev:SetScript("OnEvent", function(_, event)
+		if event == "UPDATE_BINDINGS" then BarKeys() return end
+		if event == "PLAYER_REGEN_ENABLED" and not barPending then return end
+		if event ~= "PLAYER_REGEN_ENABLED" and not (bar or BarOn()) then return end
+		BarQueue()
+	end)
 end

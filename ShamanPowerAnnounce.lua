@@ -1,8 +1,9 @@
 -- ============================================================================
 -- Cooldown Announce: tell the group when you use Mana Tide (or Bloodlust /
 -- Heroism where the game has them), warn them shortly before it is back, answer
--- "tide?" in group chat with the time left, and show the Mana Tide call on your
--- own screen when a group member asks for it.
+-- "tide?" in group chat with the time left, show the Mana Tide call on your
+-- own screen when a group member asks for it, and, when you die, say whether
+-- Reincarnation is ready.
 --
 -- Everything is event driven: one C_Timer per cast for the "ready soon" line,
 -- nothing polls. Every chat send is optional, off by default, and never fires
@@ -71,6 +72,10 @@ local DEFAULTS = {
 	replyCooldownText = "{spell} ready in {sec} s.",
 	replyThrottle = 10,
 	localCall = false,
+	reincarnation = false,
+	deathReadyText = "{spell} is ready.",
+	deathCooldownText = "{spell} ready in {time}.",
+	deathNotReadyText = "{spell} is not ready.",
 }
 -- the support code (/sp support) reports only what differs from these
 SP.SUPPORT_PROFILE_DEFAULTS = SP.SUPPORT_PROFILE_DEFAULTS or {}
@@ -87,11 +92,19 @@ local function cfg()
 	return a
 end
 
-local function fill(text, spell, sec)
+local function fill(text, spell, sec, timeText)
 	text = tostring(text or "")
 	text = text:gsub("{spell}", spell or "")
 	text = text:gsub("{sec}", sec and tostring(sec) or "")
+	text = text:gsub("{time}", timeText or "")
 	return text
+end
+
+-- {time}: "42 min", or "50 s" in the last minute (rounded up, so it never says 0)
+local function timeText(sec)
+	sec = math.ceil(sec)
+	if sec >= 60 then return math.ceil(sec / 60) .. " min" end
+	return sec .. " s"
 end
 
 -- Include My Character's Name: the group announcements start with it ("Srumar: ...")
@@ -241,6 +254,61 @@ local function onCast(spellID)
 			if soonGen[spell.key] == gen then scheduleSoon(spell, castAt, spellID, gen, 0) end
 		end)
 	end
+end
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.26, gegelaspi12 on CurseForge 12-20) Death: one line saying whether
+-- Reincarnation is ready, or how long until it is
+-- ---------------------------------------------------------------------------
+local REINCARNATION, ANKH = 20608, 17030
+
+-- "ready", "cooling" plus the seconds left, "notready" (no Ankh, or WoW: Forever hides how long is left), or "unknown".
+-- Read like the Cooldown Bar reads it: the game's never-secret flag where it has one (SPCompat.CooldownRunning), the
+-- time from the compat shim, which answers from its own record while the numbers are hidden. On WoW: Forever "ready"
+-- comes only from the flag: the shim says 0 when it has no record (after a loading screen or a /reload), and the flag
+-- has no answer while the numbers are hidden and the spell is active (its cooldown, or just the global one).
+local function reincarnationState(name)
+	if not SP:AnkhNotNeeded() and (GetItemCount(ANKH) or 0) == 0 then return "notready" end
+	local running
+	if SPCompat.CooldownRunning then
+		local ok, r = pcall(SPCompat.CooldownRunning, REINCARNATION, "now")
+		if ok and type(r) == "boolean" then running = r end
+	end
+	if running == false then return "ready" end
+	local left = remainingOn(name)
+	if left and left > 0 then return "cooling", left end
+	if running == nil and not FOREVER and left == 0 then return "ready" end   -- Anniversary: plain numbers
+	if running == nil and FOREVER then return "unknown" end
+	return "notready"
+end
+
+local deathGen = 0
+local function onDeath(again)
+	if SP:IsOff() then return end
+	local a = cfg()
+	if not a.reincarnation then return end
+	if not SPCompat.KnowsSpellID(REINCARNATION) then return end
+	local name = GetSpellInfo(REINCARNATION) or "Reincarnation"
+	local state, left = reincarnationState(name)
+	if state == "unknown" and not again then
+		-- maybe only the global cooldown: a dead player casts nothing, so 1.6 s later the flag says ready or cooling.
+		-- One line per death: this read decides, and a still-unknown state is "not ready".
+		deathGen = deathGen + 1
+		local gen = deathGen
+		C_Timer.After(1.6, function() if deathGen == gen then onDeath(true) end end)
+		return
+	end
+	local msg
+	if state == "ready" then
+		msg = fill(a.deathReadyText, name)
+	elseif state == "cooling" then
+		msg = fill(a.deathCooldownText, name, math.ceil(left), timeText(left))
+	else
+		msg = fill(a.deathNotReadyText, name)
+	end
+	local ok, why, err = send(withName(msg), announceChannel())
+	logAnnounce("death", name, why, err)
+	if not ok then blocked(why, name) end
 end
 
 -- ---------------------------------------------------------------------------
@@ -426,6 +494,8 @@ ev:SetScript("OnEvent", function(_, event, a1, a2, a3)
 		if a1 == "player" then onCast(a3) end
 	elseif CHAT_CHANNEL[event] then
 		onChat(event, a1, a2)
+	elseif event == "PLAYER_DEAD" then
+		onDeath()
 	elseif event == "PLAYER_LOGIN" then
 		SP:UpdateAnnounceEvents()
 	end
@@ -443,6 +513,7 @@ function SP:UpdateAnnounceEvents()
 	for event in pairs(CHAT_CHANNEL) do
 		if on and (a.reply or localCallOn(a)) then ev:RegisterEvent(event) else ev:UnregisterEvent(event) end
 	end
+	if on and a.reincarnation then ev:RegisterEvent("PLAYER_DEAD") else ev:UnregisterEvent("PLAYER_DEAD") end
 end
 SP:OnOnOff(function() SP:UpdateAnnounceEvents() end)
 
@@ -458,6 +529,10 @@ function SP:PreviewAnnounceMessages()
 	out:AddMessage("  ready soon: " .. withName(fill(a.soonText, mt, lead)))
 	out:AddMessage("  reply, ready: " .. fill(a.replyReadyText, mt))
 	out:AddMessage("  reply, cooling down: " .. fill(a.replyCooldownText, mt, 42))
+	local rn = GetSpellInfo(REINCARNATION) or "Reincarnation"
+	out:AddMessage("  died, Reincarnation ready: " .. withName(fill(a.deathReadyText, rn)))
+	out:AddMessage("  died, cooling down: " .. withName(fill(a.deathCooldownText, rn, 2520, "42 min")))
+	out:AddMessage("  died, not ready: " .. withName(fill(a.deathNotReadyText, rn)))
 	local list = {}
 	for part in (a.triggers or ""):gmatch("[^,]+") do local word = strtrim(part); if word ~= "" then list[#list + 1] = word end end
 	out:AddMessage("  answers to: " .. (#list > 0 and table.concat(list, ", ") or "(no words set)"))
@@ -477,6 +552,9 @@ do
 			cfg()[key] = v
 		end end
 		local sendsOff = function() local a = cfg(); return not (a.announceUse or a.announceSoon) end
+		-- the name and the channel go with the Reincarnation line too
+		local nothingSent = function() local a = cfg(); return not (a.announceUse or a.announceSoon or a.reincarnation) end
+		local reincarnationOff = function() return not cfg().reincarnation end
 		fluffy.args.announce_section = {
 			order = 18.5,
 			name = "|cff0070ddCooldown Announce|r",
@@ -489,7 +567,7 @@ do
 				},
 				desc = {
 					order = 0.1, type = "description", width = "full",
-					name = "Tell your group when you use Mana Tide" .. (hasLust() and " or Bloodlust / Heroism" or "") .. ", warn them shortly before it is back, and answer when someone asks for it in chat. Everything here is off until you turn it on.",
+					name = "Tell your group when you use Mana Tide" .. (hasLust() and " or Bloodlust / Heroism" or "") .. ", warn them shortly before it is back, and answer when someone asks for it in chat. When you die, tell them whether Reincarnation is ready. Everything here is off until you turn it on.",
 				},
 				hdr_announce = { order = 1, type = "header", name = "Announce to the Group" },
 				announceUse = {
@@ -524,9 +602,9 @@ do
 					desc = function()
 						local me = UnitName("player")
 						if type(me) ~= "string" or secret(me) then me = "Thrall" end
-						return "Puts your name in front of both announcements, like \"" .. me .. ": Mana Tide Totem used!\"."
+						return "Puts your name in front of your announcements, like \"" .. me .. ": Mana Tide Totem used!\"."
 					end,
-					disabled = function() local c = cfg() return not (c.announceUse or c.announceSoon) end,
+					disabled = nothingSent,
 					get = get("withName"), set = set("withName"),
 				},
 				channel = {
@@ -534,7 +612,7 @@ do
 					desc = "Group chat picks party, raid or instance chat by itself. The game only lets addons use /say inside instances.",
 					values = { group = "Group chat", say = "Say (instances only)" },
 					sorting = { "group", "say" },
-					disabled = sendsOff,
+					disabled = nothingSent,
 					get = get("channel"), set = set("channel"),
 				},
 				manaTide = {
@@ -547,6 +625,33 @@ do
 					hidden = function() return not hasLust() end,
 					disabled = sendsOff,
 					get = get("bloodlust"), set = set("bloodlust"),
+				},
+				reincarnation = {
+					order = 1.85, type = "toggle", width = "full", name = "Announce Reincarnation When I Die",
+					desc = "When you die, say in group chat whether Reincarnation is ready, or how long until it is. If the game keeps it out of group chat, a line in your own chat says so.",
+					get = get("reincarnation"), set = set("reincarnation"),
+				},
+				deathReadyText = {
+					order = 1.86, type = "input", width = "full", name = "Reincarnation Ready Message",
+					desc = "{spell} becomes the spell's name.",
+					disabled = reincarnationOff,
+					get = get("deathReadyText"), set = textSet("deathReadyText"),
+				},
+				deathCooldownText = {
+					order = 1.87, type = "input", width = "full", name = "Reincarnation Cooling Down Message",
+					desc = "{spell} becomes the spell's name, {time} the time left (like 42 min), {sec} the seconds left.",
+					disabled = reincarnationOff,
+					get = get("deathCooldownText"), set = textSet("deathCooldownText"),
+				},
+				deathNotReadyText = {
+					order = 1.88, type = "input", width = "full", name = "Reincarnation Not Ready Message",
+					desc = function()
+						local text = "Said when you have no Ankh"
+						if FOREVER then text = text .. ", or when the game hides how long is left (some boss fights)" end
+						return text .. ". {spell} becomes the spell's name."
+					end,
+					disabled = reincarnationOff,
+					get = get("deathNotReadyText"), set = textSet("deathNotReadyText"),
 				},
 				hdr_reply = { order = 2, type = "header", name = "When Someone Asks" },
 				reply = {

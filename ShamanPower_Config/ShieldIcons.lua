@@ -93,6 +93,8 @@ local START = {
 	show = "up", scale = 1, opacity = 1, icon = false, number = true, numberPosition = "center", bar = false,
 	look = "bar", direction = "below", mirror = false, orbColor = "bar", orbEmpty = true, anim = false, texture = "default",
 	gradient = "default", gradientDirection = "default", gradientFade = 0.15,
+	copy = false, copyScale = 1,   -- (3.0.9.26: Show a Second Copy, Second Copy Scale)
+	curve = 0,                     -- (3.0.9.26: Orb Curve)
 }
 local WHICH_OF = { LS = 1, WS = 2, ES = 3 }
 local function StartOf(name, s)
@@ -571,6 +573,7 @@ local function Summary()
 			parts[#parts + 1] = "size " .. Pct(Val(s, "scale") or 1)
 			local op = Val(s, "opacity") or 1
 			if op < 0.995 then parts[#parts + 1] = "opacity " .. Pct(op) end
+			if Val(s, "copy") then parts[#parts + 1] = "second copy, size " .. Pct(Val(s, "copyScale") or 1) end   -- (3.0.9.26)
 			what = table.concat(parts, ", ")
 		end
 		if not Known(SPELLS[s]) then what = what .. "  (not learned yet)" end
@@ -658,6 +661,12 @@ local function MenuItems(item)
 	-- when it shows
 	r[#r + 1] = ChoiceName(s, "Show", "show", (s == ES) and SHOW_CHOICES or SHOW_CHOICES_PLAYER, ShowTip(s), "up")
 	r[#r].words = "when this shield's charges are on screen"
+	-- (3.0.9.26, killerstroke on CurseForge 12-26: one near the raid frames, one elsewhere) the same display twice
+	r[#r + 1] = OnOffName(s, "Show a Second Copy", "copy",
+		"This shield's charges a second time, on a spot of their own: for example one near your raid frames and one elsewhere."
+			.. " The copy shows the same thing at the same times, with every setting of this shield except where it sits"
+			.. " and its size (Second Copy Scale, under Appearance). It starts just under the shield's charges: move it in"
+			.. " Unlock UI (Move, on this page), where it has its own box.", { kind = "none" })
 	r[#r + 1] = SEP
 	-- how it looks: flat, under a heading (the menus never nest deeper: a label row names the group)
 	r[#r + 1] = { text = "Appearance", label = true }
@@ -665,9 +674,24 @@ local function MenuItems(item)
 		function(v) SliderSet(s, "scale", v) end, Pct, true,
 		"The size of this shield's charges: number, icon and charge bar. In Unlock UI, the mouse wheel over its box does the same.",
 		{ kind = "size" })
+	if Val(s, "copy") then
+		r[#r + 1] = Slider("Second Copy Scale", 0.5, 3, 0.05, function() return Val(s, "copyScale") or 1 end,
+			function(v) SliderSet(s, "copyScale", v) end, Pct, true,
+			"The size of this shield's second copy, on its own. In Unlock UI, the mouse wheel over its box does the same.",
+			{ kind = "size" })
+	end
 	r[#r + 1] = Slider("Opacity", 0.1, 1, 0.05, function() return Val(s, "opacity") or 1 end,
 		function(v) SliderSet(s, "opacity", v) end, Pct, true, "How see-through this shield's charges are.",
 		{ kind = "opacity" })
+	-- (3.0.9.26, f8: SALA on Discord 12-18) only while the orbs are shown (it does nothing to the plain bar)
+	if Val(s, "bar") and (Val(s, "look") or "bar") ~= "bar" then
+		r[#r + 1] = Slider("Orb Curve", 0, 1, 0.01, function() return Val(s, "curve") or 0 end,
+			function(v) SliderSet(s, "curve", v) end, Pct, true,
+			"Bends this shield's orbs into an arc: 0% is the straight row, 100% a half circle. Each orb turns with the curve"
+				.. ((s == ES) and "." or ", and the three orbs spread a little further apart as it bends.")
+				.. " A vertical bar bends sideways (Mirror the Orbs, in Charge Bar, picks the side). Works in fights.",
+			{ kind = "none" })
+	end
 	r[#r + 1] = Group("Icon & Number", function() return IconRows(s) end, nil, nil,
 		"the icon, and the charges left as a number")
 	r[#r + 1] = Group("Charge Bar", function() return BarRows(s) end, nil, nil,
@@ -715,7 +739,9 @@ local function MenuItems(item)
 	-- (3.0.9.10) its spot on your screen too: a shield moved off the screen comes back with this (a support ticket)
 	local which = WHICH_OF[s]
 	local moved = which and SP.ShieldSpotMoved and SP:ShieldSpotMoved(which)
-	local hasOwn = (SP.ShieldOwnChanged and SP:ShieldOwnChanged(s)) or moved
+	-- (3.0.9.26) its second copy's spot too
+	local copyMoved = which and SP.ShieldCopySpotMoved and SP:ShieldCopySpotMoved(which)
+	local hasOwn = (SP.ShieldOwnChanged and SP:ShieldOwnChanged(s)) or moved or copyMoved
 	r[#r + 1] = { text = "Reset This Shield Display", disabled = (not hasOwn) or nil,
 		tip = hasOwn and "Every setting of this shield back to its default, and the shield back on its starting spot on your"
 			.. " screen. The other shields stay as they are."
@@ -723,6 +749,7 @@ local function MenuItems(item)
 		onClick = function()
 			if SP.ResetShield then SP:ResetShield(s) end
 			if moved and SP.ResetShieldSpot then SP:ResetShieldSpot(which) end
+			if copyMoved and SP.ResetShieldCopySpot then SP:ResetShieldCopySpot(which) end
 			Changed(s)
 			Row:Changed(false)
 		end }
@@ -999,7 +1026,7 @@ end
 -- texture and gradient: the shield's entries in the theme cards, Appearance > Themes).
 -- ---------------------------------------------------------------------------
 local THEME_HELD = { "look", "chargeColor", "texture", "gradient", "gradientDirection", "gradientColor1", "gradientColor2",
-	"gradientFade", "goneGlowColor", "goneGlowShape", "goneGlowThick" }
+	"gradientFade", "goneGlowColor", "goneGlowShape", "goneGlowThick", "curve" }   -- (3.0.9.26: Orb Curve)
 function SP.ShieldChargesResetPage(sp)
 	if InCombatLockdown() or not (sp.ResetShield and HasAPI()) then return end
 	for _, s in ipairs({ LS, WS, ES }) do

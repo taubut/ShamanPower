@@ -12,6 +12,18 @@ if not SP or not Core then return end
 -- A shorter string (or deleted text) pulls the view back inside the text.
 -- Core:AttachScrollbar hooks these scripts, so it is attached after them.
 local BOX_W = 460 - 2 * 14 - 10   -- the dialog's body, less the scroll bar beside the box
+
+-- (3.0.9.26, Remthugga on Discord 12-03: "it wont let me paste") The paste box is one line tall until it holds
+-- text, so a click anywhere in its frame puts the cursor in it, at the end. Before, after a click in the name box,
+-- a click below the box's first line went nowhere and Ctrl+V landed in the name box.
+local function ClickToType(scroll, edit)
+	scroll:EnableMouse(true)
+	scroll:SetScript("OnMouseDown", function()
+		edit:SetFocus()
+		edit:SetCursorPosition(edit.GetNumLetters and edit:GetNumLetters() or #(edit:GetText() or ""))
+	end)
+end
+
 local function ScrollBox(scroll, edit)
 	scroll:EnableMouseWheel(true)
 	scroll:SetScript("OnMouseWheel", function(self, delta)
@@ -119,7 +131,11 @@ function SP:ShowImportDialog()
 		edit:SetAutoFocus(false)
 		edit:SetTextInsets(6, 6, 6, 6)
 		edit:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+		-- the box's edge turns accent while it takes typing, as every input does
+		edit:SetScript("OnEditFocusGained", function() Core:SetBorderColor(scroll, "accent") end)
+		edit:SetScript("OnEditFocusLost", function() Core:SetBorderColor(scroll, "border") end)
 		scroll:SetScrollChild(edit)
+		ClickToType(scroll, edit)
 		ScrollBox(scroll, edit)
 		importDlg.edit, importDlg.scroll = edit, scroll
 

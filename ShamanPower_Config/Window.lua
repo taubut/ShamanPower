@@ -3456,7 +3456,9 @@ do
 		"ShamanPowerTremorReminderDB", "ShamanPower_RangeTracker" }
 	-- where things sit and how they are laid out on screen: never reset (a key or a
 	-- name with one of these words, and every row under a heading with LAYOUT_WORDS)
-	local RESET_POSITION_WORDS = { "position", "anchor", "offset", "point", "placement", "arrange", "grow", "align", "lock", "drag" }   -- (lock and drag: the renamed Prevent Dragging switches)
+	-- (lock and drag: the renamed Prevent Dragging switches; distance, 3.0.9.26: Dropped Totem Indicator Distance is a
+	-- placement, kept with its Position)
+	local RESET_POSITION_WORDS = { "position", "anchor", "offset", "point", "placement", "arrange", "grow", "align", "lock", "drag", "distance" }
 	local RESET_LAYOUT_WORDS = { "position", "placement", "layout" }
 
 	local function PositionLike(key, name)

@@ -469,7 +469,9 @@ local COPY_ATTRS = PULL_KEYS   -- (every click key: the source's own, the pull-b
 local function copyTooltip(self)
 	if not (SP.opt and SP.opt.ShowTooltips) or not self.spellID then return end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-	GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(self.spellID) or self.spellID)
+	-- (3.0.9.26) a copy of a totem (Also Show): its own rank, which the game's tooltip names
+	local copyID = self.spCopyRank and self.spSource and SP:TotemChoiceTooltipID(self.spSource:GetAttribute("myElement"), self.totemIndex)
+	GameTooltip:SetSpellByID(copyID or (SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(self.spellID)) or self.spellID)
 	GameTooltip:AddLine(" ")
 	if self.spPullMode then
 		SP:RowPullTooltipLines(self)
@@ -533,6 +535,8 @@ local function copyButton(r, src)
 	b.spSource = src
 	b.totemIndex, b.spellID, b.talentSpellID = src.totemIndex, src.spellID, src.talentSpellID
 	b.isDisabledInFlyout = src.isDisabledInFlyout
+	b.spCopyRank = src.spCopyRank   -- (3.0.9.26) a copy of a totem (Also Show): its R1, R2... as on the flyout
+	if SP.PaintCopyMark and (b.spCopyRank or b.spCopyMark) then SP:PaintCopyMark(b, b.spCopyRank) end
 	for _, a in ipairs(COPY_ATTRS) do
 		local v = src:GetAttribute(a)
 		if b:GetAttribute(a) ~= v then b:SetAttribute(a, v) end
@@ -544,6 +548,9 @@ local function copyButton(r, src)
 		-- Icon Shape's trim comes with the coordinates, its mark too (or a stale one goes): back on
 		-- Square, the shaping takes it off the copy as off the flyout's button
 		b.icon.spTrimmed = src.icon.spTrimmed
+		-- (3.0.9.26) and which sides it trims (Icon Border Sides on Square)
+		local si = src.icon
+		b.icon.spTrimL, b.icon.spTrimT, b.icon.spTrimR, b.icon.spTrimB = si.spTrimL, si.spTrimT, si.spTrimR, si.spTrimB
 	end
 	local c = SP.opt and SP.opt.totemCooldownTextColor
 	b.cooldownText:SetTextColor(c and c.r or 1, c and c.g or 1, c and c.b or 1)
@@ -673,6 +680,8 @@ local function layoutRow(element, n)
 			end
 			b:SetSize(S, S)
 			if b.icon then b.icon:SetAlpha(1); b.icon:SetDesaturated(false) end
+			if b.spCopyRank then SP:PaintCopyMark(b, b.spCopyRank) end   -- (3.0.9.26: a copy's R1, sized with the row)
+			if b.spCopyMark then b.spCopyMark:SetAlpha(1) end   -- (never left faded)
 			b:SetAlpha(alpha)
 			hideVisual(b)   -- (a mark from an earlier build of this file)
 			b:Show()
@@ -868,7 +877,7 @@ local function carryLayout(element, r)
 	c.host:SetSize(S, S)
 	c.host:SetFrameLevel(r.host:GetFrameLevel() + 8)
 	carryStyle(c, element, S)
-	local assigned = SP:AssignedIndex(element)
+	local assigned = SP:AssignedChoice(element)   -- (3.0.9.26: a main copy, not its totem)
 	local b = r.byIndex and (r.byIndex[assigned] or nil)
 	if not b then
 		for i = 1, #r.all do if r.all[i].spRowSlot == 1 then b = r.all[i] break end end
@@ -907,6 +916,7 @@ function SP:UpdateRowsCarry()
 			local valid = not secret(have) and have == true and not secret(start) and type(start) == "number"
 				and not secret(duration) and type(duration) == "number" and duration > 0 and start + duration > now
 			local idx = valid and self:GetActiveTotemIndex(element) or nil
+			if idx and self:StoredCopyMain(element) then idx = self:ChoiceFor(element, idx) end   -- (3.0.9.26: on a main copy)
 			local b = idx and r.byIndex and r.byIndex[idx] or nil
 			if b ~= c.on then
 				c.on = b

@@ -58,7 +58,11 @@ local defaults = {
 	-- glowThick: Proc Glow's thickness (0 to 0.6 of the icon); nil = the shared Proc Glow Thickness
 	playSound = true,
 	soundName = "Raid Warning",
+	-- soundTotemName: Windfury Totem Sound (3.0.9.26), the sound for a Windfury Totem proc; nil = Alert Sound's
 	soundVolume = 100,
+	-- (3.0.9.26, Xuei) Icon: "proc" (the proc's own icon), "wow" (iconWow, one picked in the icon picker), "own"
+	-- (iconPicture, the name of one of Your Pictures: files in the ShamanPower_MyPictures folder, ShamanPowerMedia.lua)
+	iconSource = "proc",
 	position = { point = "CENTER", x = 0, y = 250 },   -- (above the alerts at 150)
 	-- (3.0.9.20, A120) the Fight Log: its fights live in ShamanPowerWindfuryLogDB (one per character), these are settings
 	fightLog = false,        -- Keep A Fight Log
@@ -69,7 +73,9 @@ local defaults = {
 if SP.SUPPORT_MODULE_DEFAULTS then SP.SUPPORT_MODULE_DEFAULTS.ShamanPowerWindfuryProcDB = defaults end
 SP.WindfuryProcDefaults = defaults
 
-local W = { gen = 0 }   -- gen: each proc's own hide; soundAt: the last sound; shown: up now; demo: the preview's loop
+-- gen: each proc's own hide; soundAt: when each sound last played (by its name: Alert Sound and Windfury Totem Sound
+-- each keep their own second apart, one sound for both keeps one, as before); shown: up now; demo: the preview's loop
+local W = { gen = 0, soundAt = {} }
 local frame
 
 local function DB()
@@ -94,6 +100,30 @@ local function iconFor(which)
 	local t = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(id)
 	if t and not (issecretvalue and issecretvalue(t)) then return t end
 	return ICON[which] or ICON.weapon
+end
+
+-- the alert's picture (3.0.9.26, Xuei on Discord 12-02: "custom images for the windfury proc icon"): Icon's pick, else
+-- the proc's own icon. A WoW icon is trimmed like every icon; your own picture is drawn whole. A picture whose file
+-- isn't there (or was removed from Your Pictures) falls back to the proc's own icon.
+local function paintIcon(which)
+	if not frame then return end
+	local sv = DB()
+	local tex, own
+	if W.previewPic then   -- (Your Pictures > Show: that picture, once)
+		tex = SP.CustomPicturePath and SP:CustomPicturePath(W.previewPic)
+		own = tex ~= nil
+	elseif sv and sv.iconSource == "wow" and sv.iconWow and not (issecretvalue and issecretvalue(sv.iconWow)) then
+		tex = sv.iconWow
+	elseif sv and sv.iconSource == "own" and sv.iconPicture and SP.CustomPicturePath then
+		tex = SP:CustomPicturePath(sv.iconPicture)
+		own = tex ~= nil
+	end
+	frame.icon:SetTexture(tex or iconFor(which))
+	if own then
+		frame.icon:SetTexCoord(0, 1, 0, 1)
+	else
+		frame.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	end
 end
 
 local function place()
@@ -192,6 +222,7 @@ local function look()
 	end
 	SP:SetSPFont(frame.text, "windfury", sv.textSize or 24, "OUTLINE")   -- (its own font: Appearance > Fonts & Textures)
 	if W.shown then
+		paintIcon(W.icon)   -- (Icon switched while it shows)
 		glowOn()
 		if W.sweep then W.sweep() end   -- (Show Internal Cooldown or Text Only switched while it shows)
 	end
@@ -330,6 +361,7 @@ W.sweep = sweep   -- (look() redraws it: a setting changed while it shows)
 
 local function hide()
 	W.shown = nil
+	W.previewPic = nil
 	glowOff()
 	sweepOff()
 	if frame then frame:Hide() end
@@ -341,9 +373,10 @@ local function fire(which, quiet)
 	local sv = DB()
 	if not sv then return end
 	local f = build()
+	if not quiet then W.previewPic = nil end   -- (a real proc or Test: the Icon setting's picture)
 	W.icon = which
 	if which == "weapon" then W.icdAt = GetTime() end
-	f.icon:SetTexture(iconFor(which))
+	paintIcon(which)
 	if not W.shown then
 		look()            -- (before it counts as shown: its glow starts once, below)
 		W.shown = true
@@ -359,10 +392,15 @@ local function fire(which, quiet)
 		if W.gen == gen and not W.demo and not W.unlocked then hide() end
 	end)
 	if not quiet and sv.playSound then
+		-- (3.0.9.26, a CurseForge comment 12-25: "separate Windfury proc sounds for the weapon imbue and the totem")
+		-- a totem proc: Windfury Totem Sound once one is picked, else Alert Sound, as before
+		local name = sv.soundName or "Raid Warning"
+		if which == "totem" and sv.soundTotemName then name = sv.soundTotemName end
 		local now = GetTime()
-		if not W.soundAt or now - W.soundAt >= SOUND_GAP then
-			W.soundAt = now
-			SP:PlaySoundWithVolume(SP:GetSoundFile(sv.soundName or "Raid Warning"), sv.soundVolume or 100, true)
+		local last = W.soundAt[name]
+		if not last or now - last >= SOUND_GAP then
+			W.soundAt[name] = now
+			SP:PlaySoundWithVolume(SP:GetSoundFile(name), sv.soundVolume or 100, true)
 		end
 	end
 end
@@ -1026,6 +1064,13 @@ end
 function SP:WindfuryProcTest()
 	if not DB() then return end
 	fire("weapon")
+end
+
+-- (3.0.9.26) Your Pictures > Show: the alert once with that picture, as a proc shows it, without its sound
+function SP:WindfuryProcShowPicture(name)
+	if not DB() then return end
+	W.previewPic = name
+	fire("weapon", true)
 end
 
 -- back to where it starts

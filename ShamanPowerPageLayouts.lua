@@ -48,7 +48,8 @@ do
 		a.tb_bar_spacing = { type = "range", width = 1.0, name = "Space Between Icons", min = -6, max = 20, step = 1,
 			desc = "The space between the totem bar's buttons, in pixels, so glows have room. Below 0 the buttons overlap, so their borders meet. The same as Button Spacing on Appearance > Totem Bar.",
 			get = function() return SP.opt.totemBarPadding or 2 end,
-			set = function(_, v) SP.opt.totemBarPadding = v; SP:UpdateRoster() end }
+			-- (3.0.9.26, sayanel on Discord 12-18) laid out solo too: UpdateRoster lays the bar out only in a group
+			set = function(_, v) SP.opt.totemBarPadding = v; SP:UpdateLayout(); SP:UpdateRoster() end }
 		SP.OrderSettingsBands(bar, {
 			-- the pictures first, the switches under them (the owner, 2026-10-17: every icon page)
 			-- (3.0.9.12, A98) Call Flyout on Drop All under the three Call lines (WoW: Forever), from Totem Bar > Clicks

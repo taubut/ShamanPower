@@ -21,6 +21,8 @@
 --   almostSecs     seconds (0 allowed)                       cdbarAlmostSecs (5)                       cooldowns
 --   missingOnly    boolean (with runOutOnly: shown only while (none: off)                            7   (3.0.9.24)
 --                  it's gone, in full color)
+--   oilCounts      boolean (an oil or a stone alone on the    (none: off)                            7   (3.0.9.26)
+--                  weapon lights the button as the imbue)
 -- [look]  (theme-able looks)
 --   buttonStyle    "mirror" | a CDBAR_STYLE key              cdbarOwnStyle + cdbarStyle ("mirror")     1, 7
 --   sweep          "none" | "greys" | "fills" | "radial"     cdbarShowColorSweep + cdbarSweepStyle     all (imbue: radial draws as greys)
@@ -75,6 +77,16 @@ local ALL = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = 
 local CDS = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true, [14] = true }
 local SI = { [SHIELD] = true, [IMBUE] = true }
 local CDS_IMBUE = { [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [8] = true, [9] = true, [10] = true, [11] = true, [13] = true, [14] = true }
+-- (3.0.9.26, Pui) your own items and spells (opt.cdbarCustom, cooldownType 101 and up: ShamanPower.lua) have what a
+-- cooldown has: every "cooldowns" name means something on them too
+do
+	local function customType(_, t)
+		if type(t) == "number" and t >= (SP.CDBAR_CUSTOM_FIRST or 101) then return true end
+		return nil
+	end
+	local CUSTOM = { __index = customType }
+	setmetatable(ALL, CUSTOM); setmetatable(CDS, CUSTOM); setmetatable(CDS_IMBUE, CUSTOM)
+end
 local EARTH = 12   -- Earth Shield's own slot (see the top)
 -- every Cooldown Bar item, for "all" (Earth Shield's slot is not one)
 local BAR_ITEMS = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 }
@@ -82,7 +94,7 @@ SP.CDBAR_ITEM_TYPES = BAR_ITEMS
 local SI_ES = { [SHIELD] = true, [IMBUE] = true, [EARTH] = true }
 
 local GROUPS = {
-	show    = { "runOutOnly", "runOutReady", "runOutSecs", "almostSecs", "missingOnly" },
+	show    = { "runOutOnly", "runOutReady", "runOutSecs", "almostSecs", "missingOnly", "oilCounts" },
 	look    = { "buttonStyle", "sweep", "sweepDirection", "progressBar", "progressColor", "timeOnIcon", "ankhCount" },
 	charges = { "chargeCount", "colorCount", "chargeSpot", "chargeBar" },
 	effects = { "cueReady", "cueReadyStyle", "cueAlmost", "cueAlmostStyle", "cueGone", "cueGoneStyle", "cueMark", "cueMarkStays",
@@ -96,6 +108,7 @@ local GROUP_ORDER = { "show", "look", "charges", "effects", "flyout", "clicks", 
 -- which items a name means something on
 local APPLIES = {
 	runOutOnly = ALL, runOutReady = CDS, runOutSecs = SI_ES, almostSecs = CDS, missingOnly = { [IMBUE] = true },
+	oilCounts = { [IMBUE] = true },
 	buttonStyle = SI, sweep = ALL, sweepDirection = ALL, progressBar = ALL, progressColor = ALL,
 	timeOnIcon = CDS_IMBUE, ankhCount = { [3] = true },
 	chargeCount = { [SHIELD] = true }, colorCount = { [SHIELD] = true }, chargeBar = { [SHIELD] = true },
@@ -129,6 +142,7 @@ local FALLBACK = {
 	runOutSecs  = function(o) return o.cdbarRunOutSecs or 60 end,
 	almostSecs  = function(o) local s = o.cdbarAlmostSecs if s == nil then s = 5 end return s end,
 	missingOnly = function() return false end,   -- (3.0.9.24, splash: the imbue only while it's gone)
+	oilCounts   = function() return false end,   -- (3.0.9.26, sAks on CurseForge: a healer's Mana Oil counts as the imbue)
 	buttonStyle = function(o)
 		local s = o.cdbarStyle
 		if o.cdbarOwnStyle and s and SP.CDBAR_STYLE and SP.CDBAR_STYLE[s] then return s end

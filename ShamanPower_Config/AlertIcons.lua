@@ -53,8 +53,10 @@ local function PreviewChanged()
 	if cfg and cfg.PreviewChanged then cfg:PreviewChanged() end
 end
 
--- the sound list: every LibSharedMedia sound; only the speaker button plays one
-local function SoundList(get, set)
+-- the sound list: every LibSharedMedia sound; only the speaker button plays one, at vol() when given (the volume
+-- the alert plays at, as the Ready Reminders' and the shields' lists do; 3.0.9.26, Crewser004 on CurseForge 12-23:
+-- it was always 100 here, so the Volume seemed to do nothing)
+local function SoundList(get, set, vol)
 	return {
 		text = "Sound", subMaxHeight = 300,
 		pic = { kind = "sound" },   -- the icon's screen: every sound in the list draws as a speaker tile
@@ -69,7 +71,7 @@ local function SoundList(get, set)
 			local items = {}
 			for _, name in ipairs(type(names) == "table" and names or {}) do
 				items[#items + 1] = { text = name, selected = name == cur,
-					preview = function() if SP.PlaySoundWithVolume and SP.GetSoundFile then SP:PlaySoundWithVolume(SP:GetSoundFile(name), 100, true) end end,
+					preview = function() if SP.PlaySoundWithVolume and SP.GetSoundFile then SP:PlaySoundWithVolume(SP:GetSoundFile(name), vol and vol() or 100, true) end end,
 					onClick = function() return set(name) end }
 			end
 			return items
@@ -178,26 +180,30 @@ local function ShieldRawSet(which, name, v)
 	if SP.UpdateShieldSounds then SP:UpdateShieldSounds() end
 end
 
+-- (3.0.9.26) a shield alert's own values in the module (Stay Until Your Shield Is Back, Repeat the Sound Until It's
+-- Back); its sound stays the core's
+local SHIELD_OWN = { stay = true, repeatSound = true }
+local function SoundOfShield(it, name) return it.kind == "shield" and not SHIELD_OWN[name] end
 local function Get(it, name)
-	if it.kind == "shield" then return ShieldGet(it.which, name) end
+	if SoundOfShield(it, name) then return ShieldGet(it.which, name) end
 	if not EALoaded() then return nil, false end
 	return SP:ExpiringAlertOpt(it.key, name)
 end
 local function Raw(it, name)
-	if it.kind == "shield" then return ShieldRaw(it.which, name) end
+	if SoundOfShield(it, name) then return ShieldRaw(it.which, name) end
 	local sv = rawget(_G, "ShamanPowerExpiringAlertsDB")
 	local own = type(sv) == "table" and type(sv.alertOwn) == "table" and sv.alertOwn[it.key]
 	if type(own) ~= "table" then return nil end
 	return own[name]   -- (an own false stays false: "off", not "uses the shared one")
 end
 local function RawSet(it, name, v)
-	if it.kind == "shield" then return ShieldRawSet(it.which, name, v) end
+	if SoundOfShield(it, name) then return ShieldRawSet(it.which, name, v) end
 	if EALoaded() then SP:SetExpiringAlertOpt(it.key, name, v) end
 end
 -- a choice: saved as this alert's own, the menu stays open and is drawn again
 local function Set(it, name, v)
 	if EARefuse() then return true end
-	if it.kind == "shield" then
+	if SoundOfShield(it, name) then
 		if SP.SetShieldSoundOpt then SP:SetShieldSoundOpt(it.which, name, v) end
 	elseif EALoaded() then
 		SP:SetExpiringAlertOpt(it.key, name, v)
@@ -220,7 +226,10 @@ local function AlertOn(it)
 	return SP:ExpiringAlertOn(it.key)
 end
 local function EAOwn(it)
-	if it.kind == "shield" then return SP.ShieldSoundOwnChanged and SP:ShieldSoundOwnChanged(it.which) or false end
+	if it.kind == "shield" then
+		if SP.ShieldSoundOwnChanged and SP:ShieldSoundOwnChanged(it.which) then return true end
+		return EALoaded() and SP:ExpiringAlertOwnChanged(it.key) or false   -- (3.0.9.26: Stay, Repeat)
+	end
 	return EALoaded() and SP:ExpiringAlertOwnChanged(it.key) or false
 end
 
@@ -231,7 +240,12 @@ end
 local TOTEM_NAMES = { "destroyed", "destroyedChat", "destroyedCenter", "destroyedParty", "expired", "sound", "soundName" }
 local DESTROYED_NAMES = { "destroyed", "destroyedChat", "destroyedCenter", "destroyedParty" }
 local SOUND_NAMES = { "sound", "soundName" }
-local function NamesOf(it) if it.kind == "totem" then return TOTEM_NAMES end return SOUND_NAMES end
+local SHIELD_NAMES = { "sound", "soundName", "stay", "repeatSound" }   -- (3.0.9.26: a shield's Stay and Repeat too)
+local function NamesOf(it)
+	if it.kind == "totem" then return TOTEM_NAMES end
+	if it.kind == "shield" then return SHIELD_NAMES end
+	return SOUND_NAMES
+end
 local function Family(it)
 	if it.kind == "shield" then return (it.key == "ES") and "es" or "shield" end
 	return it.kind
@@ -302,7 +316,11 @@ local function ShieldSoundRows(it)
 			.. " It plays only while this alert is on. The same setting as this shield's sound on Shield Charges."),
 		{ kind = "sound" }) }
 	if Get(it, "sound") then
-		r[#r + 1] = SoundList(function() return Get(it, "soundName") end, function(v) return Set(it, "soundName", v) end)
+		r[#r + 1] = SoundList(function() return Get(it, "soundName") end, function(v) return Set(it, "soundName", v) end,
+			function()   -- (as Test Sound: Earth Shield's at the Alert Volume, yours at Shield Sound Volume)
+				if it.key == "ES" then return SP.ShieldSoundEarthVolume and SP:ShieldSoundEarthVolume() or 100 end
+				return SP.ShieldSoundVolume and SP:ShieldSoundVolume() or 100
+			end)
 		r[#r + 1] = { text = "Test Sound", onClick = function()
 			if SP.TestShieldSound then SP:TestShieldSound(SHIELD_KEYS[it.which]) end
 			return true
@@ -315,6 +333,35 @@ local function ShieldSoundRows(it)
 	return r
 end
 
+-- (3.0.9.26, corrado on Discord 12-08 and 12-15: "persistent sound or message") each shield alert's two switches, off
+-- to start: the alert stays until the shield is back, and its sound plays again until then
+local function BackWords(it)
+	if it.key == "ES" then return "your Earth Shield is on someone again" end
+	return "your shield is back (Lightning Shield or Water Shield on you again)"
+end
+local FOREVER_BACK = " In a fight on WoW: Forever the game hides your shields from addons: once the Cooldown Manager is"
+	.. " set up (Shield Charges > Set Up The Cooldown Manager; turning this on offers it) it goes the moment your shield is"
+	.. " back, else when the fight ends."
+local function StayLine(it)
+	return OnOffName(it, "Stay Until Your Shield Is Back", "stay",
+		"The alert stays on screen at its spot, without scrolling or fading, until " .. BackWords(it) .. "."
+			.. " While it stays, other alerts fade on their own lines instead of scrolling, so none runs across it."
+			.. ((FOREVER and it.key ~= "ES") and FOREVER_BACK or ""), { kind = "none" })
+end
+local function RepeatLine(it)
+	local tip = "Plays this alert's sound again every " .. tostring(SP.ExpiringAlertRepeatGap or 3) .. " seconds until "
+		.. BackWords(it) .. ". Not while you're dead." .. ((FOREVER and it.key ~= "ES") and FOREVER_BACK or "")
+	local e = OnOffName(it, "Repeat the Sound Until It's Back", "repeatSound", tip, { kind = "sound" })
+	if not Get(it, "sound") then
+		-- nothing to repeat: it says why, as the Number line on Shield Charges does
+		e.disabled = true
+		e.sub = nil
+		e.value = function() return "Off", false end
+		e.tip = tip .. " Turn on Sound When Shield Ends (Sound, above) first: this repeats that sound."
+	end
+	return e
+end
+
 local function PlayAlertSound(name)
 	if not (SP.PlaySoundWithVolume and SP.GetSoundFile) then return end
 	local sv = rawget(_G, "ShamanPowerExpiringAlertsDB")
@@ -323,7 +370,11 @@ end
 local function PlaySoundRows(it, tip, copyText, copyTip, copyFn)
 	local r = { OnOffName(it, "Play Sound", "sound", tip, { kind = "sound" }) }
 	if Get(it, "sound") then
-		r[#r + 1] = SoundList(function() return Get(it, "soundName") end, function(v) return Set(it, "soundName", v) end)
+		r[#r + 1] = SoundList(function() return Get(it, "soundName") end, function(v) return Set(it, "soundName", v) end,
+			function()   -- (the Alert Volume, as Test Sound)
+				local sv = rawget(_G, "ShamanPowerExpiringAlertsDB")
+				return type(sv) == "table" and sv.soundVolume or 100
+			end)
 		r[#r + 1] = { text = "Test Sound", onClick = function() PlayAlertSound((Get(it, "soundName"))) return true end }
 	end
 	r[#r + 1] = SEP
@@ -419,10 +470,12 @@ local function EAMenu(item)
 	if it.kind == "shield" then
 		local shows, tip = ShieldShows(it)
 		r[#r + 1] = InfoLine("Alert Text", function() return shows end, tip)
+		r[#r + 1] = StayLine(it)   -- (3.0.9.26)
 		r[#r + 1] = SEP
 		r[#r + 1] = Group("Sound", function() return ShieldSoundRows(it) end,
 			"The same setting as this shield's sound on Shield Charges: each shield has its own.",
 			function() return SoundValue(it) end, "a sound the moment this shield fades")
+		r[#r + 1] = RepeatLine(it)   -- (3.0.9.26)
 	elseif it.kind == "totem" then
 		local shows, tip = TotemShows(it)
 		r[#r + 1] = InfoLine("Alert Text", function() return shows end, tip)
@@ -494,6 +547,7 @@ local function EAMenu(item)
 			if EARefuse() then return end
 			if it.kind == "shield" then
 				if SP.SetShieldSoundOpt then SP:SetShieldSoundOpt(it.which, "reset") end
+				if EALoaded() then SP:ResetExpiringAlert(it.key) end   -- (3.0.9.26: its Stay and Repeat)
 			elseif EALoaded() then
 				SP:ResetExpiringAlert(it.key)
 			end
@@ -699,7 +753,7 @@ local function RShowHide(id, text, name, tip, showPic, hidePic)
 end
 
 local RT_LOOK = { "iconSize", "opacity", "fontSize", "fontOutline", "hideBackground", "hideBorder", "showDebuffName",
-	"showDebuffIcon", "showTotemName" }
+	"showDebuffIcon", "showTotemName", "textPos" }   -- (textPos: 3.0.9.26, Text Position)
 local RT_KEYS = { "showSpellKeybind", "noKeyText" }
 local RT_GLOW = { "showGlow", "glowIntensity" }
 local RT_SOUND = { "playSound", "soundName", "soundVolume" }
@@ -778,6 +832,17 @@ local function LookRows(id)
 	end
 	r[#r + 1] = RShowHide(id, "Totem Name", "showTotemName", "The totem to drop, like " .. ((RTData(id) and RTData(id).totemName) or "Tremor Totem") .. ".",
 		{ kind = "word", text = "TOTEM" }, { kind = "plain" })
+	-- (3.0.9.26, fogell on Discord suggestions 12-27; A146, the owner: all three) where its text sits; Below the Icon
+	-- is today's layout and the start
+	r[#r + 1] = Choice("Text Position", { { "below", "Below the Icon", nil, { kind = "word", text = "BELOW" } },
+		{ "inside", "Inside the Icon", nil, { kind = "word", text = "INSIDE" } },
+		{ "above", "Above the Icon", nil, { kind = "word", text = "ABOVE" } } }, function()
+		local v, own = RGet(id, "textPos")
+		if v ~= "inside" and v ~= "above" then v = "below" end
+		return v, own
+	end, function(v) return RSet(id, "textPos", v) end,
+		"Where its debuff text and totem name sit: below the icon, on the icon (smaller, so it stays clear of what's"
+		.. " under the alert), or above it.")
 	r[#r + 1] = SEP
 	r[#r + 1] = RCopyLine("Copy Appearance To All Alerts", id, RT_LOOK)
 	return r
@@ -831,10 +896,10 @@ local function SoundRows(id)
 		r[#r + 1] = SoundList(function()
 			local v, own = RGet(id, "soundName")
 			return v or "Raid Warning", own
-		end, function(v) return RSet(id, "soundName", v) end)
+		end, function(v) return RSet(id, "soundName", v) end, function() return RVal(id, "soundVolume") or 100 end)
 		r[#r + 1] = Slider("Volume", 0, 100, 1, function() return RVal(id, "soundVolume") or 100 end,
 			function(v) RSliderSet(id, "soundVolume", v) end, Volume, false,
-			"How loud this alert's sound is. Your game's Dialog volume must be at 100% for this to work.")
+			"How loud this alert's sound is.")
 		r[#r + 1] = { text = "Test Sound", onClick = function()
 			if SP.PlayReactiveSound then SP:PlayReactiveSound(id) end
 			return true
@@ -856,6 +921,55 @@ local function GroupValue(id, switch, ...)
 		end
 	end
 	return OnOffWord(on), own and true or false
+end
+
+-- (3.0.9.26, the owner 12-26) its button on the Reactive Totems Bar: how it lights up while someone needs the totem,
+-- while the bar casts totems (Reactive Totems Bar > What a Click Does: Cast the Totem). Each alert its own.
+local function BarLitRows(id)
+	local rows = {}
+	local function set(name, v)
+		if RTRefuse() then return true end
+		SP:SetReactiveBarLitOpt(id, name, v)
+		RTRow:Changed(true)
+		return true
+	end
+	local function onOff(text, name, tip)
+		return OnOff(text, function() return SP:ReactiveBarLitOpt(id, name) and true or false, false end,
+			function(v) return set(name, v and true or false) end, tip)
+	end
+	rows[#rows + 1] = InfoLine("What a Click Does", function()
+		if SP:ReactiveBarCasts() then return "Cast the Totem" end
+		return "Turn the Alert Off or On"
+	end, "Reactive Totems Bar > What a Click Does, on this page. The button lights up only while the bar casts totems.")
+	rows[#rows + 1] = { text = "While Someone Needs It", label = true }
+	rows[#rows + 1] = onOff("Color", "color", "The icon washed in its color (green to start).")
+	local c = SP:ReactiveBarLitOpt(id, "rgb")
+	rows[#rows + 1] = {
+		text = "Its Color", swatch = { c.r or 0.1, c.g or 1, c.b or 0.1 },
+		tip = "The color of the wash, the glow and the border.",
+		onClick = function()
+			if RTRefuse() or not SP.OpenColorPicker then return false end
+			local before = SP:ReactiveBarLitOpt(id, "rgb")
+			SP:OpenColorPicker({
+				r = before.r or 0.1, g = before.g or 1, b = before.b or 0.1, hasAlpha = false, title = (RT_TITLE[id] or "Alert") .. ": Its Color",
+				onChange = function(nr, ng, nb)
+					SP:SetReactiveBarLitOpt(id, "rgb", { r = nr, g = ng, b = nb })
+					RTRow:Changed(false)
+				end,
+				-- Cancel: exactly as it was
+				onCancel = function()
+					SP:SetReactiveBarLitOpt(id, "rgb", { r = before.r, g = before.g, b = before.b })
+					RTRow:Changed(false)
+				end,
+			})
+			return false   -- the menu closes; the color picker is open
+		end,
+	}
+	rows[#rows + 1] = onOff("Pulse", "pulse", "The light comes and goes.")
+	rows[#rows + 1] = onOff("Glow", "glow", "A glow round the button, in its color.")
+	rows[#rows + 1] = onOff("Border", "border", "A border round the button, in its color.")
+	rows[#rows + 1] = onOff("Debuff Icon", "debuffIcon", "The debuff's own icon in the button's corner.")
+	return rows
 end
 
 local function RTMenu(it)
@@ -897,6 +1011,13 @@ local function RTMenu(it)
 		function() return GroupValue(id, "showSpellKeybind", "noKeyText") end,
 		"the key that casts its totem, under the totem's name")
 	r[#r + 1] = SEP
+	-- (3.0.9.26) its button on the Reactive Totems Bar
+	if SP.ReactiveBarLitOpt then
+		r[#r + 1] = Group("Reactive Totems Bar", function() return BarLitRows(id) end,
+			"How its button on the Reactive Totems Bar lights up while someone needs the totem.", nil,
+			"how its button lights up while someone needs it")
+		r[#r + 1] = SEP
+	end
 	-- copy and reset
 	r[#r + 1] = { text = "Copy & Reset", label = true }
 	r[#r + 1] = { text = "Copy Settings",
@@ -982,6 +1103,19 @@ RTRow = ns.IconRow.New({
 })
 ns.CustomRows.rtIcons = RTRow
 ns.ReactiveTotemsRow = RTRow
+SP.ReactiveTotemsRow = RTRow   -- (the sp-ci tests open an alert's menu through it, as SP.ExpiringAlertsRow)
+-- (3.0.9.26) an alert turned off or on by its key (Key Bindings > ShamanPower Reactive Totems): the
+-- icons follow. Asked on the row's first draw, since the module may load after this file.
+do
+	local proto = getmetatable(RTRow).__index
+	RTRow.Render = function(self, ...)
+		if not self.watchingKeys and SP.ReactiveAlertWatch then
+			self.watchingKeys = true
+			SP:ReactiveAlertWatch(function() RTRow:OnSettingsChanged() end)
+		end
+		return proto.Render(self, ...)
+	end
+end
 
 -- SP:ReactiveTotemsOpenMenu(id, path): the Reactive Totems page with that alert's menu open
 function SP.ReactiveTotemsOpenMenu(_, id, path)
@@ -1012,6 +1146,7 @@ function SP.ReactiveTotemsResetPage(sp)
 	for _, name in ipairs(sp.ReactiveOwnNames or {}) do sv[name] = d[name] end
 	sv.trackFear, sv.trackPoison, sv.trackDisease = true, true, true
 	for id, own in pairs(keep) do sp:SetReactiveOpts(id, own, looks) end
+	if sp.ResetReactiveBarLights then sp:ResetReactiveBarLights() end   -- (3.0.9.26) each alert's Reactive Totems Bar light
 	sp:ReactiveOptChanged(nil, "showSpellKeybind")
 	sp:ReactiveOptChanged(nil, "hideWhenTotemActive")
 	RTRow:Repaint()

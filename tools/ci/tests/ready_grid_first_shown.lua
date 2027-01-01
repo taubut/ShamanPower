@@ -27,10 +27,11 @@ for _, it in ipairs(Row.list) do
 	if Row.def.shown(it) then SP:ReadyReminderSetSpell(it.key, false) end
 end
 settle()
+-- (3.0.9.26, A155: the ones not shown sit under the grid as a SPELLS line then a TOTEMS line; NOT SHOWN before)
 local first, second = Row.list[1], Row.list[2]
 check("the row has spells", first ~= nil and second ~= nil)
 local _, g1 = where(first.key)
-checkEq("all hidden: the first spell is under Not Shown", g1, "off")
+checkEq("all hidden: the first spell is under Spells (not shown)", g1, "spells")
 
 -- the first spell clicked on (the row's own click)
 Row.def.toggle(first)
@@ -38,9 +39,9 @@ settle()
 local i1, ga, y1 = where(first.key)
 local _, gb, y2 = where(second.key)
 checkEq("shown: it's first in the list", i1, 1)
-check("shown: in the shown group, not Not Shown", ga ~= "off", tostring(ga))
-checkEq("the next spell stays under Not Shown", gb, "off")
-check("drawn on a line of its own, above Not Shown", y1 ~= nil and y2 ~= nil and y1 < y2, tostring(y1) .. " / " .. tostring(y2))
+check("shown: in the shown group, not the Spells line", ga ~= "spells", tostring(ga))
+checkEq("the next spell stays on the Spells line", gb, "spells")
+check("drawn on a line of its own, above the Spells line", y1 ~= nil and y2 ~= nil and y1 < y2, tostring(y1) .. " / " .. tostring(y2))
 
 -- put back
 for k in pairs(RR.spells or {}) do RR.spells[k] = nil end

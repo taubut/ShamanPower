@@ -19,6 +19,14 @@
 --  * Set As Main Totem: the slot's action is a macro that clicks a helper of ours (SPWheelSet<e>_<i>: writes the
 --    totem button's spell, as the flyout's SPFS does), and the flyout's SPFM helper when it exists (Blizzard's totem
 --    bar, for Call of the Elements); PostClick then lands it on the Lua side as a flyout pick does.
+--  * (3.0.9.26, Hot Dork on Discord 12-20: "Let us add unbounded additional totem wheels.") + Add a Wheel under the
+--    last wheel: as many as the player wants (Wheel 5, Wheel 6 ...; their ids in opt.totemWheelsAdded, the lowest
+--    free id first), each like Wheels 1-4, and Delete This Wheel in its menu. Bindings.xml is fixed, so their keys are
+--    CLICK bindings on their buttons (ShamanPowerWheel5 ...), the way Keybind Mode binds flyout totems and Quick
+--    Totems; Wheels 1-4 keep SHAMANPOWER_WHEEL1..4 exactly as before. Out of combat only (secure buttons).
+--  * (3.0.9.26, Diex1000 on Discord 12-07: "optionally spells or items too") a wheel's slot is a totem ("e:i"), a
+--    spell ("s:<its first rank's ID>") or an item ("i:<item ID>"); spells and items cast through the same secure
+--    path, and Set As Main Totem leaves them out. A key is read by its start, so a later part (a rank) can follow.
 -- Fields only, no file locals past these few (ShamanPower.lua's own limit does not reach here).
 
 local SP = ShamanPower
@@ -26,6 +34,60 @@ if not SP then return end
 
 local WH = { COUNT = 4, MAX = 12, DEAD = 20, buttons = {}, slots = {} }
 SP.Wheels = WH
+
+-- (3.0.9.26) every wheel, in order: Wheels 1-4 (COUNT, always there), then the added ones (opt.totemWheelsAdded,
+-- ids 5 and up, kept in order). A fresh table each call: callers may loop over it while another call runs.
+function WH.Ids()
+	local out = {}
+	for w = 1, WH.COUNT do out[w] = w end
+	local added = SP.opt and SP.opt.totemWheelsAdded
+	if type(added) == "table" then
+		for _, id in ipairs(added) do
+			if type(id) == "number" and id > WH.COUNT then out[#out + 1] = id end
+		end
+	end
+	return out
+end
+function WH.IsAdded(w)
+	local added = SP.opt and SP.opt.totemWheelsAdded
+	if type(w) ~= "number" or w <= WH.COUNT or type(added) ~= "table" then return false end
+	for _, id in ipairs(added) do if id == w then return true end end
+	return false
+end
+-- the binding a wheel's key is on: Wheels 1-4 their Bindings.xml actions (WoW's Key Bindings window has them); an
+-- added wheel a CLICK binding on its button, as Keybind Mode binds flyout totems and Quick Totems
+function WH.Action(w)
+	if w <= WH.COUNT then return "SHAMANPOWER_WHEEL" .. w end
+	return "CLICK ShamanPowerWheel" .. w .. ":LeftButton"
+end
+-- + Add a Wheel: a new empty wheel under the others (the lowest free id from 5), out of combat. Returns its id.
+function WH.AddWheel()
+	if InCombatLockdown() or not SP.opt then return nil end
+	local added = type(SP.opt.totemWheelsAdded) == "table" and SP.opt.totemWheelsAdded or {}
+	local taken = {}
+	for _, id in ipairs(added) do taken[id] = true end
+	local id = WH.COUNT + 1
+	while taken[id] do id = id + 1 end
+	local at = #added + 1
+	for k, other in ipairs(added) do if other > id then at = k break end end
+	table.insert(added, at, id)
+	SP.opt.totemWheelsAdded = added
+	SP:EnsureProfileTable("totemWheels")
+	SP.opt.totemWheels[id] = { totems = {} }   -- (fresh: nothing left over from a wheel deleted before)
+	WH.Changed()
+	return id
+end
+-- Delete This Wheel (added wheels only): its totems, spells and items come off with it, and its key is cleared
+function WH.DeleteWheel(w)
+	if InCombatLockdown() or not WH.IsAdded(w) then return false end
+	local added = SP.opt.totemWheelsAdded
+	for k = #added, 1, -1 do if added[k] == w then table.remove(added, k) end end
+	if #added == 0 then SP.opt.totemWheelsAdded = nil end
+	if type(SP.opt.totemWheels) == "table" then SP.opt.totemWheels[w] = nil end
+	if SP.ClearActionKeys then SP:ClearActionKeys(WH.Action(w)) end
+	WH.Changed()
+	return true
+end
 
 -- the settings (profile): opt.totemWheels[w] = { on (nil = on), name, totems = { "e:i", ... }, cast (nil = on), main }
 function WH.Cfg(w)
@@ -40,8 +102,9 @@ end
 -- (3.0.9.24, the owner 12-17) Show Totem Cooldown Timers, off to start: cdOn, cdStyle (Clock Sweep "radial", Vertical -
 -- Grays Out "vertical", Vertical - Fills Back In "reverse", None "none"), cdDir (Sweep Direction; nil: as the Totem
 -- Bar's), cdEdge (Clock Sweep Edge), cdText (Show Cooldown Time): the Totem Bar's own cooldown choices, the wheel's own
+-- (3.0.9.26, @goatgoat944) tips (Show Tooltips) and names (Show Totem Names), both off to start
 WH.LOOK = { opacity = 0.5, point = "gray", circle = "circle", middle = "logoname", iconSize = 40,
-	cdOn = false, cdStyle = "radial", cdEdge = true, cdText = true }
+	cdOn = false, cdStyle = "radial", cdEdge = true, cdText = true, tips = false, names = false }
 function WH.Look(k)
 	local o = SP.opt and SP.opt.totemWheel
 	local v
@@ -103,33 +166,338 @@ function WH.AllTotems()
 	end
 	return out
 end
--- a wheel's slots: its totems the player knows, in the order picked
+-- (3.0.9.26) what a slot's saved key is: "totem", element, place in the totem list ("e:i"); "spell", its first
+-- rank's ID ("s:<id>"); "item", its ID ("i:<id>"). Read by its start: a later part after these (a rank) is allowed.
+function WH.ParseKey(key)
+	key = tostring(key)
+	local e, i = string.match(key, "^(%d):(%d+)")
+	if e then
+		-- (3.0.9.26, Vaxum) a spot at a fixed rank: "e:i:r<N>"; none: the totem's own Rank, as before
+		local r = string.match(key, "^%d:%d+:r(%d+)")
+		return "totem", tonumber(e), tonumber(i), tonumber(r)
+	end
+	local id = string.match(key, "^s:(%d+)")
+	if id then return "spell", tonumber(id) end
+	id = string.match(key, "^i:(%d+)")
+	if id then return "item", tonumber(id) end
+	return nil
+end
+-- (3.0.9.26, Vaxum) a totem spot's key without its rank ("e:i"), and with one (nil / 0: Highest, the totem's own Rank)
+function WH.BaseKey(key)
+	local kind, e, i = WH.ParseKey(key)
+	if kind == "totem" then return e .. ":" .. i end
+	return tostring(key)
+end
+function WH.RankKey(key, n)
+	local base = WH.BaseKey(key)
+	if WH.ParseKey(base) ~= "totem" or not n or n == 0 then return base end
+	return base .. ":r" .. n
+end
+-- a totem's ranks on this client (lowest first; nil: it has one), and the highest you know (0: none yet)
+function WH.TotemRanks(e, i)
+	local id = SP:GetTotemSpell(e, i)
+	local ranks = id and SPCompat.SpellRanks and SPCompat.SpellRanks(id)
+	if not (ranks and #ranks > 1) then return nil, 0 end
+	local top = 0
+	for n = #ranks, 1, -1 do
+		if SPCompat.KnowsExactSpellID and SPCompat.KnowsExactSpellID(ranks[n]) then top = n break end
+	end
+	return ranks, top
+end
+-- a spell's family stands under its first rank (a new rank learned later is the same spell on the wheel)
+function WH.SpellKey(id)
+	local ranks = SPCompat.SpellRanks and SPCompat.SpellRanks(id)
+	return "s:" .. tostring((ranks and ranks[1]) or id)
+end
+function WH.KnowsSpell(id)
+	if SPCompat.KnowsSpellID then return SPCompat.KnowsSpellID(id) and true or false end
+	return IsPlayerSpell and IsPlayerSpell(id) and true or false
+end
+-- its name: the game's, else the spellbook's (WoW: Forever hides some spells' names from GetSpellInfo)
+function WH.SpellName(id)
+	local name = SPCompat.SpellName and SPCompat.SpellName(id) or (GetSpellInfo and GetSpellInfo(id))
+	if name then return name end
+	local slot = FindSpellBookSlotBySpellID and FindSpellBookSlotBySpellID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(id) or id)
+	if slot and GetSpellBookItemName then return (GetSpellBookItemName(slot, BOOKTYPE_SPELL or "spell")) end
+	return nil
+end
+function WH.SpellIcon(id)
+	local get = (C_Spell and C_Spell.GetSpellTexture) or GetSpellTexture
+	return (get and get(id)) or 134400
+end
+-- items: the game's calls on either client
+function WH.ItemCall(name, ...)
+	local fn = (C_Item and C_Item[name]) or rawget(_G, name)
+	if fn then return fn(...) end
+	return nil
+end
+function WH.ItemName(id)
+	return WH.ItemCall("GetItemNameByID", id) or (WH.ItemCall("GetItemInfo", id))
+end
+function WH.ItemIcon(id)
+	local icon = WH.ItemCall("GetItemIconByID", id)
+	if not icon and rawget(_G, "GetItemIcon") then icon = GetItemIcon(id) end
+	return icon or 134400
+end
+function WH.HasItem(id)
+	if (tonumber(WH.ItemCall("GetItemCount", id)) or 0) > 0 then return true end
+	return WH.ItemCall("IsEquippedItem", id) and true or false
+end
+-- (3.0.9.26) a General-tab spell that is your race's ability: in Ready Reminders' racials (each client's own data,
+-- by race) or called "Racial" by the spellbook (its subtext, both clients; a racial passive is a passive, left out
+-- before this). Attack, professions and tracking are neither.
+function WH.IsRacial(id, sub)
+	if id == 6603 then return false end   -- (Attack)
+	local list = SP.ReadyReminderSpells
+	if type(list) == "table" then
+		local key = WH.SpellKey(id)
+		for _, e in ipairs(list) do
+			if e.races then
+				for _, rid in ipairs(e.ids or {}) do
+					if rid == id or WH.SpellKey(rid) == key then return true end
+				end
+			end
+		end
+	end
+	return type(sub) == "string" and string.find(string.lower(sub), "racial", 1, true) ~= nil
+end
+-- (3.0.9.26) Your Spells: your shaman spells, as the spellbook lists them (not passives, not totems: those are All
+-- Your Totems), by its tab, one per spell (the highest rank's icon). { key, id, name, icon, tab }
+function WH.AllSpells()
+	local out, seen, totems = {}, {}, {}
+	for e = 1, 4 do
+		for i in pairs(SP.Totems and SP.Totems[e] or {}) do
+			local id = type(i) == "number" and i > 0 and SP:GetTotemSpell(e, i)
+			if id then
+				totems[WH.SpellKey(id)] = true
+				local name = WH.SpellName(id)
+				if name then totems[name] = true end
+			end
+		end
+	end
+	-- (3.0.9.26, the coordinator) the first tab (General) gives only your race's abilities: professions, Attack and
+	-- passives stay out
+	local function take(id, name, tab, passive, general, sub)
+		if not (id and name) or passive or totems[name] or totems[WH.SpellKey(id)] or seen[name] then return end
+		if general and not WH.IsRacial(id, sub) then return end
+		seen[name] = true
+		out[#out + 1] = { key = WH.SpellKey(id), id = id, name = name, icon = WH.SpellIcon(id), tab = tab }
+	end
+	local book = BOOKTYPE_SPELL or "spell"
+	-- (Anniversary's spellbook calls; WoW: Forever's are C_SpellBook's, below)
+	local numTabs, tabInfo = rawget(_G, "GetNumSpellTabs"), rawget(_G, "GetSpellTabInfo")
+	local itemInfo, isPassive = rawget(_G, "GetSpellBookItemInfo"), rawget(_G, "IsPassiveSpell")
+	local modern = SPCompat.FOREVER and C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines
+		and C_SpellBook.GetSpellBookItemInfo
+	if not modern and numTabs and tabInfo and itemInfo then
+		for tab = 1, numTabs() do
+			local tabName, _, offset, n = tabInfo(tab)
+			-- the highest rank comes last: read each tab from its end so the name keeps that rank
+			for slot = (offset or 0) + (n or 0), (offset or 0) + 1, -1 do
+				local kind, id = itemInfo(slot, book)
+				if kind == "SPELL" and id then
+					local name, sub
+					if GetSpellBookItemName then name, sub = GetSpellBookItemName(slot, book) end
+					name = name or WH.SpellName(id)
+					local passive = isPassive and isPassive(slot, book)
+					take(id, name, tabName, passive, tab == 1, sub)
+				end
+			end
+		end
+	elseif C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines and C_SpellBook.GetSpellBookItemInfo then
+		local bank = (Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Player) or 0
+		local spellType = (Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell) or 1
+		for line = 1, C_SpellBook.GetNumSpellBookSkillLines() do
+			local li = C_SpellBook.GetSpellBookSkillLineInfo(line)
+			if li and not li.isGuild and not li.shouldHide then
+				local offset, n = li.itemIndexOffset or 0, li.numSpellBookItems or 0
+				for slot = offset + n, offset + 1, -1 do
+					local info = C_SpellBook.GetSpellBookItemInfo(slot, bank)
+					if info and info.itemType == spellType and not info.isOffSpec then
+						take(info.spellID, info.name, li.name, info.isPassive, line == 1, info.subName)
+					end
+				end
+			end
+		end
+	end
+	-- each tab in the spellbook's own order (read from the end above)
+	local byTab, order = {}, {}
+	for _, s in ipairs(out) do
+		if not byTab[s.tab or ""] then byTab[s.tab or ""] = {}; order[#order + 1] = s.tab or "" end
+		table.insert(byTab[s.tab or ""], 1, s)
+	end
+	local sorted = {}
+	for _, tab in ipairs(order) do for _, s in ipairs(byTab[tab]) do sorted[#sorted + 1] = s end end
+	return sorted
+end
+-- (3.0.9.26) Your Items: what you carry that has a use (a potion, a trinket, a hearthstone): your equipped trinkets
+-- first, then your bags. { key, id, name, icon, equipped }
+function WH.AllItems()
+	local out, seen = {}, {}
+	local function take(id, equipped)
+		if not id or seen[id] or not WH.ItemCall("GetItemSpell", id) then return end
+		-- a trinket in your bags: using it would put it on, so only the ones you wear (EQUIPPED) are listed
+		if not equipped and WH.ItemCall("IsEquippableItem", id) then return end
+		seen[id] = true
+		out[#out + 1] = { key = "i:" .. id, id = id, name = WH.ItemName(id) or ("Item " .. id), icon = WH.ItemIcon(id),
+			equipped = equipped }
+	end
+	if GetInventoryItemID then
+		for slot = 13, 14 do take(GetInventoryItemID("player", slot), true) end   -- (the two trinket slots)
+	end
+	local C = C_Container
+	local numSlots = (C and C.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
+	local itemID = (C and C.GetContainerItemID) or rawget(_G, "GetContainerItemID")
+	if numSlots then
+		for bag = 0, rawget(_G, "NUM_BAG_SLOTS") or 4 do
+			for slot = 1, numSlots(bag) or 0 do
+				local id
+				if itemID then id = itemID(bag, slot)
+				elseif C and C.GetContainerItemInfo then
+					local info = C.GetContainerItemInfo(bag, slot)
+					id = type(info) == "table" and info.itemID or nil
+				end
+				take(id, false)
+			end
+		end
+	end
+	return out
+end
+-- any slot's key: its name, its icon, and whether it can go on the ring now (a totem or spell you know, an item
+-- you have)
+function WH.KeyName(key)
+	local kind, a, b = WH.ParseKey(key)
+	if kind == "totem" then return (SP.GetTotemName and SP:GetTotemName(a, b)) or "Totem" end
+	if kind == "spell" then return WH.SpellName(a) or "Spell" end
+	if kind == "item" then return WH.ItemName(a) or "Item" end
+	return "Totem"
+end
+function WH.KeyIcon(key)
+	local kind, a, b = WH.ParseKey(key)
+	if kind == "totem" then return (SP.GetTotemIcon and SP:GetTotemIcon(a, b)) or 134400 end
+	if kind == "spell" then return WH.SpellIcon(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(a) or a) end
+	if kind == "item" then return WH.ItemIcon(a) end
+	return 134400
+end
+function WH.KeyReady(key)
+	local kind, a, b = WH.ParseKey(key)
+	if kind == "totem" then return SP.KnowsTotem and SP:KnowsTotem(a, b) and true or false end
+	if kind == "spell" then return WH.KnowsSpell(a) end
+	if kind == "item" then return WH.HasItem(a) end
+	return false
+end
+-- a wheel's slots: its totems and spells the player knows and its items they have, in the order picked
 function WH.Slots(w)
 	local list = {}
 	for _, key in ipairs(WH.Cfg(w).totems) do
-		local e, i = string.match(tostring(key), "^(%d):(%d+)$")
-		e, i = tonumber(e), tonumber(i)
-		if e and i and SP:KnowsTotem(e, i) and #list < WH.MAX then
+		if #list >= WH.MAX then break end
+		local kind, e, i, rank = WH.ParseKey(key)
+		if kind == "totem" and SP:KnowsTotem(e, i) then
 			local id = SP:GetTotemSpell(e, i)
 			local name = id and GetSpellInfo(id)
 			if name then
 				local cast = (SPCompat.TotemCastSpell and SPCompat.TotemCastSpell(id, name)) or name
-				list[#list + 1] = { e = e, i = i, id = id, name = name, cast = cast,
+				local s = { e = e, i = i, id = id, name = name, cast = cast,
 					icon = (SP.GetTotemIcon and SP:GetTotemIcon(e, i)) or (select(3, GetSpellInfo(id))) }
+				-- (3.0.9.26, Vaxum) a spot at a fixed rank casts that rank; Set As Main Totem still sets the totem
+				-- itself (mainCast: as the totem bar casts it)
+				if rank and SPCompat.TotemRankCast then
+					-- (the rank really cast: a rank not learned yet casts the closest lower one, and says so)
+					local rid, rn, text = SPCompat.TotemRankCast(id, rank)
+					if rid and text then
+						s.mainCast, s.cast, s.id, s.rank = cast, text, rid, rn or rank
+						s.title = name .. " (Rank " .. (rn or rank) .. ")"
+					end
+				end
+				list[#list + 1] = s
 			end
+		elseif kind == "spell" and WH.KnowsSpell(e) then
+			local name = WH.SpellName(e)
+			if name then
+				local id = SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(e) or e
+				list[#list + 1] = { kind = "spell", id = id, name = name, cast = name, icon = WH.SpellIcon(id) }
+			end
+		elseif kind == "item" and WH.HasItem(e) then
+			list[#list + 1] = { kind = "item", item = e, name = WH.ItemName(e) or "", use = "item:" .. e,
+				icon = WH.ItemIcon(e) }
 		end
 	end
 	return list
 end
+-- (3.0.9.26) a totem at any rank counts as on the wheel
 function WH.HasTotem(w, key)
-	for _, k in ipairs(WH.Cfg(w).totems) do if k == key then return true end end
+	local base = WH.BaseKey(key)
+	for _, k in ipairs(WH.Cfg(w).totems) do if WH.BaseKey(k) == base then return true end end
 	return false
 end
--- add (on) or take out a totem: the settings page's click
+-- add (on) or take out a totem: the settings page's click (Put It On). Off: every spot of it, at any rank
 function WH.SetTotem(w, key, on)
 	local list = WH.Cfg(w).totems
-	for k = #list, 1, -1 do if list[k] == key then table.remove(list, k) end end
-	if on and #list < WH.MAX then list[#list + 1] = key end
+	local base = WH.BaseKey(key)
+	local had = false
+	for k = #list, 1, -1 do
+		if WH.BaseKey(list[k]) == base then had = true; if not on then table.remove(list, k) end end
+	end
+	if on and not had and #list < WH.MAX then list[#list + 1] = key end
+	WH.Changed()
+end
+-- (3.0.9.26, Vaxum) by spot, so the same totem can be on a wheel twice (each spot with its own Rank):
+-- a new spot at place `at` (nil: the end), dragged up from a list; false when the wheel is full
+function WH.AddSpot(w, key, at)
+	local list = WH.Cfg(w).totems
+	if #list >= WH.MAX then return false end
+	at = math.max(1, math.min(tonumber(at) or (#list + 1), #list + 1))
+	table.insert(list, at, key)
+	WH.Changed()
+	return true
+end
+-- spot `pos` of wheel `from` to place `at` of wheel `to` (at counts the places without it); false: `to` is full
+function WH.MoveSpot(from, pos, to, at)
+	local src = WH.Cfg(from).totems
+	local key = src[pos]
+	if not key then return false end
+	local list = WH.Cfg(to).totems
+	-- onto another wheel that already has it (the same rank): one spot there, as before (only a drag up from the
+	-- lists below adds a second spot)
+	local same
+	if to ~= from then
+		for k = 1, #list do if list[k] == key then same = k break end end
+		if not same and #list >= WH.MAX then return false end
+	end
+	table.remove(src, pos)
+	if same then
+		table.remove(list, same)
+		if at and same < at then at = at - 1 end
+	end
+	at = math.max(1, math.min(tonumber(at) or (#list + 1), #list + 1))
+	table.insert(list, at, key)
+	WH.Changed()
+	return true
+end
+function WH.RemoveSpot(w, pos)
+	local list = WH.Cfg(w).totems
+	if not list[pos] then return end
+	table.remove(list, pos)
+	WH.Changed()
+end
+-- the rank a key's spot really casts (its Rank, or the closest lower one you know); nil: Highest
+function WH.KeyRankCast(key)
+	local kind, e, i, rank = WH.ParseKey(key)
+	if kind ~= "totem" or not rank then return nil end
+	local id = SP:GetTotemSpell(e, i)
+	local n
+	if id and SPCompat.TotemRankCast then n = select(2, SPCompat.TotemRankCast(id, rank)) end
+	return n or rank
+end
+-- a totem spot's Rank: n (1..) or nil / 0 for Highest (the totem's own Rank)
+function WH.SpotRank(w, pos)
+	local _, _, _, r = WH.ParseKey(WH.Cfg(w).totems[pos])
+	return r
+end
+function WH.SetSpotRank(w, pos, n)
+	local list = WH.Cfg(w).totems
+	if not list[pos] or WH.ParseKey(list[pos]) ~= "totem" then return end
+	list[pos] = WH.RankKey(list[pos], n)
 	WH.Changed()
 end
 -- (A139) a totem onto wheel w at place `at` (nil: the end): a drag up from All Your Totems, or along / onto a wheel
@@ -160,7 +528,7 @@ end
 -- how many wheels a totem is on (All Your Totems' green line)
 function WH.OnWheels(key)
 	local n = 0
-	for w = 1, WH.COUNT do
+	for _, w in ipairs(WH.Ids()) do
 		if WH.HasTotem(w, key) then n = n + 1 end
 	end
 	return n
@@ -181,11 +549,13 @@ WH.PRE = [[
 		self:SetAttribute("type", nil)
 		self:SetAttribute("spell", nil)
 		self:SetAttribute("macrotext", nil)
+		self:SetAttribute("item", nil)
 		return
 	end
 	self:SetAttribute("type", nil)
 	self:SetAttribute("spell", nil)
 	self:SetAttribute("macrotext", nil)
+	self:SetAttribute("item", nil)
 	self:SetAttribute("sp-picked", nil)
 	local n = self:GetAttribute("sp-n") or 0
 	local ox, oy = self:GetAttribute("sp-ox"), self:GetAttribute("sp-oy")
@@ -208,6 +578,9 @@ WH.PRE = [[
 	elseif t == "macro" then
 		self:SetAttribute("macrotext", self:GetAttribute("sp-macro" .. k))
 		self:SetAttribute("type", "macro")
+	elseif t == "item" then
+		self:SetAttribute("item", self:GetAttribute("sp-item" .. k))
+		self:SetAttribute("type", "item")
 	end
 ]]
 WH.POST = [[
@@ -240,7 +613,7 @@ function WH.Button(w)
 		WH.Close()
 		local k = self:GetAttribute("sp-picked")
 		local slot = k and WH.slots[self.spWheel] and WH.slots[self.spWheel][k]
-		if slot and WH.MainOn(self.spWheel) then WH.Land(slot.e, slot.i) end
+		if slot and slot.e and WH.MainOn(self.spWheel) then WH.Land(slot.e, slot.i) end   -- (totems only)
 	end)
 	WH.buttons[w] = b
 	return b
@@ -266,8 +639,13 @@ end
 function WH.Push()
 	if InCombatLockdown() then WH.pending = true return end
 	WH.pending = nil
-	for w = 1, WH.COUNT do
-		local list = WH.On(w) and WH.Slots(w) or {}
+	local live, hasItems = {}, false
+	for _, w in ipairs(WH.Ids()) do
+		live[w] = true
+		-- an added wheel's key is a CLICK binding, so it still reaches the button with ShamanPower switched off
+		-- (that clears only the override keys Wheels 1-4 use): nothing to pick then
+		local on = WH.On(w) and not (w > WH.COUNT and SP.IsOff and SP:IsOff())
+		local list = on and WH.Slots(w) or {}
 		WH.slots[w] = list
 		local b = WH.Button(w)
 		if b then
@@ -278,10 +656,15 @@ function WH.Push()
 			local cast, main = WH.CastOn(w), WH.MainOn(w)
 			for k = 1, WH.MAX do
 				local s = list[k]
-				local t, spell, macro
-				if s and main then
+				local t, spell, macro, item
+				if s and s.kind == "item" then
+					hasItems = true
+					if cast then t, item = "item", s.use end
+				elseif s and s.kind == "spell" then
+					if cast then t, spell = "spell", s.cast end   -- (Set As Main Totem: totems only)
+				elseif s and main then
 					local lines = {}
-					local set = WH.SetHelper(s.e, s.i, s.cast)
+					local set = WH.SetHelper(s.e, s.i, s.mainCast or s.cast)   -- (a fixed-rank spot: the totem itself)
 					if set then lines[#lines + 1] = "/click " .. set end
 					if _G["SPFM" .. s.e .. "_" .. s.i] then lines[#lines + 1] = "/click SPFM" .. s.e .. "_" .. s.i end
 					if cast then lines[#lines + 1] = "/cast " .. s.cast end
@@ -292,9 +675,33 @@ function WH.Push()
 				b:SetAttribute("sp-type" .. k, t)
 				b:SetAttribute("sp-spell" .. k, spell)
 				b:SetAttribute("sp-macro" .. k, macro)
+				b:SetAttribute("sp-item" .. k, item)
 			end
 		end
+		for _, key in ipairs(WH.Cfg(w).totems) do
+			if WH.ParseKey(key) == "item" then hasItems = true end
+		end
 	end
+	-- a deleted wheel's button (or one from another profile) picks nothing
+	for w, b in pairs(WH.buttons) do
+		if not live[w] then
+			WH.slots[w] = {}
+			b:SetAttribute("sp-n", 0)
+		end
+	end
+	WH.hasItems = hasItems
+	WH.itemSig = hasItems and WH.ItemSig() or nil
+end
+-- which of the wheels' items you have right now: the ring is pushed again (out of combat) only when that changes
+function WH.ItemSig()
+	local bits = {}
+	for _, w in ipairs(WH.Ids()) do
+		for _, key in ipairs(WH.Cfg(w).totems) do
+			local kind, id = WH.ParseKey(key)
+			if kind == "item" then bits[#bits + 1] = WH.HasItem(id) and "1" or "0" end
+		end
+	end
+	return table.concat(bits)
 end
 -- Set As Main Totem on the Lua side, as a flyout pick (ShamanPower.lua, the flyout buttons' PostClick)
 function WH.Land(e, i)
@@ -362,6 +769,7 @@ function WH.Ring()
 	f.line:SetColorTexture(WH.BLUE[1], WH.BLUE[2], WH.BLUE[3], 1)
 	f.icons = {}
 	f:SetScript("OnUpdate", function(self) WH.Track(self) end)
+	f:SetScript("OnHide", function() WH.HideTip() end)   -- (3.0.9.26: Show Tooltips' tooltip never outlives the ring)
 	WH.ring = f
 	return f
 end
@@ -386,10 +794,22 @@ function WH.Layout(f, w, list)
 	f.w, f.list, f.picked = w, list, nil
 	WH.ICON = math.max(24, math.min(64, tonumber(WH.Look("iconSize")) or 40))   -- (A139: Icon Size)
 	local n = #list
-	local r = math.max(90, (n * (WH.ICON + WH.GAP)) / (2 * math.pi))
-	local size = 2 * (r + WH.ICON / 2 + 16)
-	f:SetSize(size, size)
-	local step = 360 / n
+	-- (3.0.9.26, @goatgoat944; mockup A148) Show Totem Names: each spot's name under its icon (size 10, the labels
+	-- font, outlined), wrapped a little wider than the icon, never cut; measured first so the ring makes room
+	local named = WH.Look("names") == true
+	local labelW = WH.ICON + 24
+	local labelH = 0
+	if named then
+		-- as wide as the longest single word ("Flametongue"), so a word is never broken
+		if not f.measure then f.measure = f:CreateFontString(nil, "OVERLAY"); f.measure:Hide() end
+		SP:SetSPFont(f.measure, "labels", 10, "OUTLINE")
+		for k = 1, n do
+			for word in string.gmatch(list[k].name or "", "%S+") do
+				f.measure:SetText(word)
+				labelW = math.max(labelW, math.ceil(f.measure:GetStringWidth() or 0) + 6)
+			end
+		end
+	end
 	for k = 1, math.max(n, #f.icons) do
 		local b = f.icons[k]
 		if k <= n then
@@ -405,14 +825,42 @@ function WH.Layout(f, w, list)
 				WH.MakeCooldown(b)
 				f.icons[k] = b
 			end
-			local theta = math.rad(90 - (k - 1) * step)
-			b:ClearAllPoints()
-			b:SetPoint("CENTER", f, "CENTER", r * math.cos(theta), r * math.sin(theta))
 			b.tex:SetTexture(list[k].icon)
+			WH.RankMark(b, list[k].rank)
+			if named then
+				if not b.label then
+					b.label = b:CreateFontString(nil, "OVERLAY")
+					b.label:SetPoint("TOP", b, "BOTTOM", 0, -3)
+					b.label:SetJustifyH("CENTER")
+					b.label:SetWordWrap(true)
+				end
+				SP:SetSPFont(b.label, "labels", 10, "OUTLINE")
+				b.label:SetWidth(labelW)
+				b.label:SetText(list[k].name or "")   -- (a fixed-rank spot: its plain name; the middle says the rank)
+				b.label:Show()
+				labelH = math.max(labelH, math.ceil(b.label:GetStringHeight() or 0))
+			elseif b.label then
+				b.label:Hide()
+			end
 			b:Show()
 		elseif b then
 			b:Hide()
 		end
+	end
+	local r = math.max(90, (n * (WH.ICON + WH.GAP)) / (2 * math.pi))
+	if named and n > 0 then
+		-- grown until every spot's name is clear of the middle's circle, of the other names and of the other icons
+		local tries = 0
+		while not WH.NamesFit(r, n, labelW, labelH) and tries < 400 do r, tries = r + 2, tries + 1 end
+	end
+	local size = 2 * (r + WH.ICON / 2 + 16 + (named and (labelH + 3) or 0))
+	f:SetSize(size, size)
+	local step = 360 / n
+	for k = 1, n do
+		local b = f.icons[k]
+		local theta = math.rad(90 - (k - 1) * step)
+		b:ClearAllPoints()
+		b:SetPoint("CENTER", f, "CENTER", r * math.cos(theta), r * math.sin(theta))
 	end
 	WH.ApplyLook(f)
 	f.line:Hide()
@@ -446,6 +894,49 @@ function WH.ApplyLook(f)
 	end
 	f.name:SetShown(named and true or false)
 end
+-- (3.0.9.26) Show Totem Names at radius r: each spot's name box (lw x lh, hung under its icon) stays clear of the
+-- middle's circle (110 across, plus 6), of every other name and of every other icon (as big as when pointed at)
+WH.MID_CLEAR = 55 + 6
+function WH.NamesFit(r, n, lw, lh)
+	local half, gap = (WH.ICON + 8) / 2, 2
+	local step = 2 * math.pi / n
+	for a = 1, n do
+		local ta = math.pi / 2 - (a - 1) * step
+		local ax, ay = r * math.cos(ta), r * math.sin(ta)
+		local l1, b1, r1, t1 = ax - lw / 2, ay - half - 3 - lh, ax + lw / 2, ay - WH.ICON / 2 - 3
+		-- the middle: the box's nearest point to the center
+		local nx = math.max(l1, math.min(0, r1))
+		local ny = math.max(b1, math.min(0, t1))
+		if nx * nx + ny * ny < WH.MID_CLEAR * WH.MID_CLEAR then return false end
+		for c = 1, n do
+			if c ~= a then
+				local tc = math.pi / 2 - (c - 1) * step
+				local cx, cy = r * math.cos(tc), r * math.sin(tc)
+				-- its icon
+				if l1 < cx + half + gap and cx - half - gap < r1 and b1 < cy + half + gap and cy - half - gap < t1 then
+					return false
+				end
+				-- its name
+				local l2, b2, r2, t2 = cx - lw / 2, cy - half - 3 - lh, cx + lw / 2, cy - WH.ICON / 2 - 3
+				if l1 < r2 + gap and l2 - gap < r1 and b1 < t2 + gap and b2 - gap < t1 then return false end
+			end
+		end
+	end
+	return true
+end
+-- (3.0.9.26, Vaxum; mockup A147) a spot at a fixed rank: R1 (R2 ...) in white, black outline, in the icon's
+-- bottom-right corner, in the bar's labels font, over its cooldown; Highest: no mark, as today. The totem bar's own
+-- mark (SP:PaintCopyMark, the one every R1 in game uses), on a frame over the spot's cooldown
+function WH.RankMark(b, rank)
+	if rank and not b.spCopyMarkHost then
+		local hold = CreateFrame("Frame", nil, b)
+		hold:SetAllPoints(b)
+		hold:SetFrameLevel((b.cooldown and b.cooldown:GetFrameLevel() or b:GetFrameLevel()) + 3)
+		b.spCopyMarkHost = hold
+	end
+	SP:PaintCopyMark(b, rank)
+	b.rankText = b.spCopyMark
+end
 function WH.Close()
 	if WH.ring then WH.ring:Hide() end
 end
@@ -468,9 +959,13 @@ function WH.Paint(f, k)
 		b.tex:SetDesaturated(dim and true or false)
 		if dim then b.tex:SetVertexColor(0.7, 0.7, 0.7) else b.tex:SetVertexColor(1, 1, 1) end
 		b:SetAlpha(dim and 0.6 or 1)
+		-- (3.0.9.26) Show Totem Names: the one pointed at in white, the others light gray
+		if b.label then
+			if i == k then b.label:SetTextColor(1, 1, 1) else b.label:SetTextColor(0.85, 0.85, 0.85) end
+		end
 	end
 	if k and f.list[k] then
-		f.name:SetText(f.list[k].name)
+		f.name:SetText(f.list[k].title or f.list[k].name)   -- (a fixed-rank spot: "Searing Totem (Rank 1)")
 		f.line:SetStartPoint("CENTER", f.mid)
 		f.line:SetEndPoint("CENTER", f.icons[k])
 		f.line:Show()
@@ -478,6 +973,35 @@ function WH.Paint(f, k)
 		f.name:SetText(WH.Name(f.w))
 		f.line:Hide()
 	end
+	WH.Tip(f, k)
+end
+-- (3.0.9.26, @goatgoat944; mockup A148) Show Tooltips: the game's own tooltip for the spot pointed at, beside its
+-- icon, the one its totem bar button shows. Set only when the spot pointed at changes (Paint), gone in the middle, on
+-- letting go and whenever the ring hides; never in the settings' live preview. Reads only: in fights too.
+function WH.Tip(f, k)
+	local s = k and f.list and f.list[k]
+	local b = k and f.icons[k]
+	if not (s and b and WH.Look("tips") == true and f:IsShown() and not WH.demoOn) then
+		WH.HideTip()
+		return
+	end
+	-- beside it, away from the ring: a spot on the left half opens it to the left, so the ring stays in sight
+	local x = math.cos(math.rad(90 - (k - 1) * 360 / math.max(1, #f.list)))
+	if x < -0.01 then GameTooltip:SetOwner(b, "ANCHOR_LEFT") else GameTooltip:SetOwner(b, "ANCHOR_RIGHT") end
+	if s.kind == "item" then
+		GameTooltip:SetItemByID(s.item)
+	elseif s.e and not s.rank then
+		GameTooltip:SetSpellByID(SPCompat.TotemTooltipID and SPCompat.TotemTooltipID(s.id) or s.id)   -- (its picked rank)
+	else
+		GameTooltip:SetSpellByID(s.id)   -- (a spell: its highest rank; a fixed-rank spot: that rank)
+	end
+	GameTooltip:Show()
+	WH.tipOwner = b
+end
+function WH.HideTip()
+	local o = WH.tipOwner
+	WH.tipOwner = nil
+	if o and GameTooltip:GetOwner() == o then GameTooltip:Hide() end
 end
 function WH.Track(f)
 	-- a key let go where the game never told us (a loading screen, the window losing focus): put away
@@ -553,10 +1077,39 @@ function WH.Cooldowns(f)
 		if look and s and s.id and b:IsShown() and SP.PaintTotemCooldownLook then
 			SP:PaintTotemCooldownLook(b, s.id, look)
 			b.spCd = true
+		elseif look and s and s.kind == "item" and b:IsShown() and SP.PaintTotemCooldownLook then
+			-- (3.0.9.26) an item: its cooldown drawn the same way, from the game's item cooldown
+			local start, dur = WH.ItemCooldown(s.item)
+			if start and dur > 1.5 and start + dur > GetTime() then
+				SP:PaintTotemCooldownLook(b, nil, look, start, dur)
+				b.spCd = true
+			else
+				WH.ClearCooldown(b)
+			end
 		else
 			WH.ClearCooldown(b)
 		end
 	end
+end
+-- an item's cooldown start, duration, read as Ready Reminders' Item Cooldown reads it: the game's when it says (plain
+-- numbers), else the last run it said (WoW: Forever may hide it in a fight: a hidden value is never compared or kept)
+WH.itemCd = {}
+function WH.ItemCooldown(id)
+	local get = (C_Container and C_Container.GetItemCooldown) or rawget(_G, "GetItemCooldown")
+	if get and id then
+		local ok, start, dur, enable = pcall(get, id)
+		local secret = issecretvalue
+		if ok and not (secret and (secret(start) or secret(dur) or secret(enable)))
+			and type(start) == "number" and type(dur) == "number" and enable ~= false and enable ~= 0 then
+			local last = WH.itemCd[id]
+			if not last then last = {}; WH.itemCd[id] = last end
+			last[1], last[2] = start, dur
+			return start, dur
+		end
+	end
+	local last = WH.itemCd[id]
+	if last then return last[1], last[2] end
+	return nil, nil
 end
 -- a totem's own cooldown in seconds (nil: none; the global cooldown is not one)
 function WH.BaseCooldown(id)
@@ -606,6 +1159,8 @@ end
 function WH.Changed()
 	WH.Push()
 	if SP.SetupKeybindings then SP:SetupKeybindings() end
+	if WH.SyncOptions then WH.SyncOptions() end
+	if SP.KeybindModeWheelsChanged then SP:KeybindModeWheelsChanged() end   -- (Keybind Mode open: its wheel tiles again)
 	local reg = LibStub and LibStub("AceConfigRegistry-3.0", true)
 	if reg then reg:NotifyChange("ShamanPower") end
 end
@@ -617,13 +1172,25 @@ do
 	f:RegisterEvent("UI_SCALE_CHANGED")
 	f:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	f:RegisterEvent("PLAYER_ENTERING_WORLD")
+	-- (3.0.9.26) an item on a wheel used up or picked up: only with an item on a wheel, only when what you have changed
+	f:RegisterEvent("BAG_UPDATE_DELAYED")
+	f:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 	f:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_LOGIN" and WH.SyncOptions then WH.SyncOptions() end   -- (the added wheels' key rows)
 		if event == "PLAYER_ENTERING_WORLD" then WH.Close() end
 		if event == "PLAYER_REGEN_ENABLED" and not WH.pending then return end
+		if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_EQUIPMENT_CHANGED" then
+			if not WH.hasItems then return end
+			if not InCombatLockdown() and WH.ItemSig() == WH.itemSig then return end
+		end
 		if InCombatLockdown() then WH.pending = true return end
 		WH.Push()
 	end)
 end
+-- (3.0.9.26) ShamanPower switched off or on (an added wheel's key: Push), another profile (its own added wheels,
+-- their key rows)
+if SP.OnOnOff then SP:OnOnOff(function() WH.Push() end) end
+if hooksecurefunc and SP.OnProfileChanged then hooksecurefunc(SP, "OnProfileChanged", function() WH.Changed() end) end
 -- the flyouts made again (their SPFM helpers): the slots' macros again
 if hooksecurefunc and SP.SetupTotemFlyouts then hooksecurefunc(SP, "SetupTotemFlyouts", function() WH.Push() end) end
 
@@ -634,6 +1201,9 @@ if hooksecurefunc and SP.SetupTotemFlyouts then hooksecurefunc(SP, "SetupTotemFl
 function WH.LookChanged()
 	local f = WH.ring
 	if f and f:IsShown() and f.list and not WH.demoOn then
+		local picked = f.picked
+		WH.Layout(f, f.w, f.list)   -- (3.0.9.26: Show Totem Names changes the ring's size)
+		f.picked = picked
 		WH.ApplyLook(f); WH.Paint(f, f.picked)
 		WH.CooldownsFresh(f); WH.Cooldowns(f)   -- (Show Totem Cooldown Timers' choices)
 	end
@@ -657,7 +1227,7 @@ function SP:TotemWheelResetPage()
 	local keepOn = t.enabled
 	for k in pairs(t) do t[k] = nil end
 	t.enabled = keepOn
-	for w = 1, WH.COUNT do
+	for _, w in ipairs(WH.Ids()) do
 		local c = WH.Cfg(w)
 		c.name, c.on, c.cast, c.main = nil, nil, nil, nil
 	end
@@ -680,7 +1250,7 @@ function SP:TotemWheelDemo(on)
 	end
 	WH.demoOn = true
 	local w, list = 1, nil
-	for i = 1, WH.COUNT do
+	for _, i in ipairs(WH.Ids()) do
 		local s = WH.Slots(i)
 		if #s > 0 then w, list = i, s break end
 	end
@@ -716,12 +1286,18 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 		wheelRows = { type = "description", width = "full", name = " ",
 			desc = "Your Wheels: Wheel 1, Wheel 2, Wheel 3, Wheel 4. Drag a totem along its wheel, onto another wheel, or"
 				.. " down to take it off. Click a wheel's name: Rename, Turn On, Cast On Release, Set As Main Totem, Take Every"
-				.. " Totem Off." },
+				.. " Totem Off, Delete This Wheel. Add a Wheel." },
 		wheelPool = { type = "description", width = "full", name = " ",
 			desc = "All Your Totems: drag a totem up onto a wheel; the same totem on as many wheels as you like. Put It On." },
+		-- (3.0.9.26, Diex1000) spells and items, dragged onto wheels the same way
+		wheelSpells = { type = "description", width = "full", name = " ",
+			desc = "Your Spells: drag a spell up onto a wheel; the same spell on as many wheels as you like. Put It On." },
+		wheelItems = { type = "description", width = "full", name = " ",
+			desc = "Your Items: drag an item up onto a wheel: potions, trinkets, anything in your bags with a use. Put It On." },
 		wheelLook = { type = "description", width = "full", name = " ",
 			desc = "Look: Background (Solid, See-Through, None), Pointing At A Totem (Blue Edge, Gray Out The Others), The"
-				.. " Middle's Circle (Circle, No Circle, Nothing), In The Middle (Logo + Name, Logo Only, Name Only)." },
+				.. " Middle's Circle (Circle, No Circle, Nothing), In The Middle (Logo + Name, Logo Only, Name Only), Tooltips"
+				.. " (No Tooltips, Show Tooltips), Totem Names (No Names, Show Totem Names)." },
 		opacity = { type = "range", name = "Background Opacity", min = 0, max = 1, step = 0.05, isPercent = true,
 			desc = "How dark the wheel's background is. The Background pictures above set it too.",
 			get = function() return tonumber(WH.Look("opacity")) or 0.5 end,
@@ -780,6 +1356,8 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 	SP.OptionCustomRow = SP.OptionCustomRow or {}
 	SP.OptionCustomRow[a.wheelRows] = "wheelRows"
 	SP.OptionCustomRow[a.wheelPool] = "wheelPool"
+	SP.OptionCustomRow[a.wheelSpells] = "wheelSpells"
+	SP.OptionCustomRow[a.wheelItems] = "wheelItems"
 	SP.OptionCustomRow[a.wheelLook] = "wheelLook"
 	SP.OptionCustomRow[a.cdLook] = "wheelCdLook"
 	for w = 1, WH.COUNT do SP.OptionCustomRow[a["key" .. w]] = "keybox_wheel" .. w end
@@ -787,6 +1365,8 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 		SP.OrderSettingsBands(group, {
 			{ header = "wheels_header", name = "Your Wheels", keys = { "wheelRows" } },
 			{ header = "pool_header", name = "All Your Totems", keys = { "wheelPool" } },
+			{ header = "spells_header", name = "Your Spells", keys = { "wheelSpells" } },
+			{ header = "items_header", name = "Your Items", keys = { "wheelItems" } },
 			{ header = "look_header", name = "Look", keys = { "wheelLook", "opacity", "iconSize" } },
 			{ header = "cd_header", name = "Show Totem Cooldown Timers",
 				keys = { "cdOn", "cdLook", "cdDir", "cdEdge", "cdText", "cdNote" } },
@@ -794,4 +1374,61 @@ if SP.options and SP.options.args and SP.options.args.fluffy and SP.options.args
 			{ keys = { "intro" } },
 		})
 	end
+	-- (3.0.9.26) an added wheel's key row, under Wheel 4's in Keys here and in General > Keybinds (the same key box,
+	-- ShamanPower_Config Widgets.lua), made again whenever the wheels change (WH.Changed) or the profile does
+	WH.keyRowsMade = {}
+	function WH.SyncOptions()
+		local kb = SP.options.args.settings and SP.options.args.settings.args
+			and SP.options.args.settings.args.settings_keybinds
+		local kargs = kb and kb.args
+		local live = {}
+		local n = 0
+		SP.KeyActionNames = SP.KeyActionNames or {}
+		for _, w in ipairs(WH.Ids()) do
+			-- every wheel's key action by the player's name for it (the chat line when a key moves: Wheels 1-4 too)
+			SP.KeyActionNames[WH.Action(w)] = function() return WH.Name(w) end
+			if w > WH.COUNT then
+				n = n + 1
+				live[w] = true
+				local row = a["key" .. w] or { type = "description", width = "full", fontSize = "medium",
+					name = function()
+						local k = GetBindingKey(WH.Action(w))
+						return WH.Name(w) .. (k and ("  |cffFFD100" .. k .. "|r") or "")
+					end }
+				row.order = (tonumber(a.key4.order) or 0) + n
+				a["key" .. w] = row
+				SP.OptionCustomRow[row] = "keybox_wheel" .. w
+				if kargs then
+					local krow = kargs["wheel_key_" .. w] or { type = "description", width = "full", fontSize = "medium",
+						name = function()
+							local k = GetBindingKey(WH.Action(w))
+							return WH.Name(w) .. (k and ("  |cffFFD100" .. k .. "|r") or "")
+						end }
+					-- (after Totem Wheel 4's row, before Number Keys In Open Flyouts)
+					krow.order = 4.645 + n / 10000
+					kargs["wheel_key_" .. w] = krow
+					SP.OptionCustomRow[krow] = "keybox_wheel" .. w
+				end
+				WH.keyRowsMade[w] = true
+				SP.KeyActionNames = SP.KeyActionNames or {}
+				SP.KeyActionNames[WH.Action(w)] = function() return WH.Name(w) end
+			end
+		end
+		-- a deleted wheel (or another profile's): its rows go
+		for w in pairs(WH.keyRowsMade) do
+			if not live[w] then
+				if a["key" .. w] then SP.OptionCustomRow[a["key" .. w]] = nil; a["key" .. w] = nil end
+				if kargs and kargs["wheel_key_" .. w] then
+					SP.OptionCustomRow[kargs["wheel_key_" .. w]] = nil
+					kargs["wheel_key_" .. w] = nil
+				end
+				-- (its key, if another profile or character still has it, reads plainly in the chat line)
+				if SP.KeyActionNames then SP.KeyActionNames[WH.Action(w)] = function() return "an old Totem Wheel" end end
+				WH.keyRowsMade[w] = nil
+			end
+		end
+		-- the key boxes themselves (ShamanPower_Config, loaded before this module)
+		if SP.TotemWheelKeyBoxes then SP.TotemWheelKeyBoxes() end
+	end
+	if SP.opt then WH.SyncOptions() end
 end

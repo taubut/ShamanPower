@@ -70,6 +70,13 @@ BINDING_NAME_SHAMANPOWER_FLYOUT_SHIELD = "Toggle Shield Flyout"
 BINDING_NAME_SHAMANPOWER_FLYOUT_IMBUE = "Toggle Weapon Imbue Flyout"
 BINDING_NAME_SHAMANPOWER_FLYOUT_CLOSE = "Close All Flyouts"
 
+-- (3.0.9.26, Didonko's ask) Reactive Totems: a key turns an alert off or on, in a fight too
+-- (ShamanPower:ToggleReactiveAlert); the same switch as the alert's icon in the settings
+BINDING_HEADER_SHAMANPOWER_REACTIVE = "ShamanPower Reactive Totems"
+BINDING_NAME_SHAMANPOWER_REACTIVE_FEAR = "Turn the Fear Alert Off or On (" .. SPCompat.SpellLabel(8143, "Tremor Totem") .. ")"
+BINDING_NAME_SHAMANPOWER_REACTIVE_POISON = "Turn the Poison Alert Off or On (" .. SPCompat.SpellLabel(8166, "Poison Cleansing Totem") .. ")"
+BINDING_NAME_SHAMANPOWER_REACTIVE_DISEASE = "Turn the Disease Alert Off or On (" .. SPCompat.SpellLabel(8170, "Disease Cleansing Totem") .. ")"
+
 -- Tooltip descriptions
 SHAMANPOWER_REFRESH_DESC = "Refresh the shaman list"
 SHAMANPOWER_CLEAR_DESC = "Clear all totem assignments"
@@ -158,6 +165,10 @@ SHAMANPOWER_DEFAULT_VALUES = {
         totemBarClickThrough = "off",  -- Click Through The Totem Bar: off / combat / always (ShamanPowerClickThrough.lua)
         cdbarClickThrough = "off",     -- Click Through The Cooldown Bar: off / combat / always
         cdbarMouseoverHighlight = false,  -- (3.0.9.22) Cooldown Bar > Clicks > Highlight On Mouseover
+        cdbarRightClickRemovesShield = false,  -- (3.0.9.26) Cooldown Bar > Clicks > Right-Click Removes Your Shield
+        cdbarRightClickRemovesImbue = false,   -- (3.0.9.26) Cooldown Bar > Clicks > Right-Click Removes Your Weapon Imbue (TBC Anniversary)
+        cdbarFlyoutsClickLikeTotems = false,   -- (3.0.9.26) Cooldown Bar > Clicks > Flyouts Click Like the Totem Flyouts
+        -- (3.0.9.26) opt.cdbarCustom (your own items and spells on the Cooldown Bar, the Items row's +): no default, nil = none
         cdbarHideOutOfCombat = false,  -- Appearance > Visibility > Cooldown Bar Auto-Hide: Hide Out of Combat (3.0.9)
         cdbarFadeInsteadOfHide = false,  -- ... fade to cdbarFadeOpacity instead of hiding
         cdbarFadeOpacity = 0.25,       -- ... the faded opacity (cdbarFadeSmooth: nil = glide, false = at once)
@@ -260,6 +271,7 @@ SHAMANPOWER_DEFAULT_VALUES = {
         rightClickCastsAssigned = false,  -- With activeTotemAsMain: right-click casts assigned totem instead of Totemic Call
         assignRightClick = "previous",    -- Totem Assignments window, right-click on a totem: "previous" (the totem before it) | "clear" (no totem)
         activeOverlayDirection = "auto",
+        activeOverlayDistance = 0,        -- (3.0.9.26) Dropped Totem Indicator Distance: pixels further out from its button; 0 = right next to it
         esFlyoutRoles = {},               -- ES flyout filter: show only these group roles (TANK/HEALER/DAMAGER); empty = everyone
         esFlyoutClasses = {},             -- ES flyout filter: show only these classes (WARRIOR, ...); combined with roles as OR  -- Dropped-totem indicator: "auto" (above, or flyout side on vertical bars), "above", "below", "left", "right"
         -- Compact style: element-colored lines instead of icons (see ShamanPowerCompact.lua)
@@ -393,6 +405,11 @@ SHAMANPOWER_DEFAULT_VALUES = {
             showNumberLS = true, showNumberWS = true, showNumberES = true,
             numberPositionLS = "center", numberPositionWS = "center", numberPositionES = "center",
             showChargeBarLS = false, showChargeBarWS = false, showChargeBarES = false,
+            -- 3.0.9.26: Show a Second Copy (its own Second Copy Scale; its spot secondCopyX/Y<S>, nil = under the
+            -- shield's) and Orb Curve (0 = the straight row, 1 = a half circle)
+            secondCopyLS = false, secondCopyWS = false, secondCopyES = false,
+            secondCopyScaleLS = 1.0, secondCopyScaleWS = 1.0, secondCopyScaleES = 1.0,
+            orbCurveLS = 0, orbCurveWS = 0, orbCurveES = 0,
         },
         -- Earth Shield Tracker (raid/party ES tracking)
         esTracker = {

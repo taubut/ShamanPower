@@ -846,6 +846,43 @@ do
 		if rankID then return rankID end
 		return SPCompat.HighestKnownRank(id)
 	end
+	-- (3.0.9.26, Vaxum) one fixed rank of a totem, whatever its Rank on the Totem Bar (a Totem Wheel spot's own
+	-- Rank): that rank's spell ID, its number and the text that casts it; not learned yet, the closest lower rank you
+	-- know, as a picked rank does. nil: the totem has one rank
+	-- exact (a copy on the totem bar, Also Show in its Rank menu): that rank only, nil while it isn't learned (a
+	-- copy casts the rank it is marked with, never another)
+	function SPCompat.TotemRankCast(id, want, exact)
+		if not plain(id) or type(id) ~= "number" or type(want) ~= "number" or want < 1 then return nil end
+		local ranks = rankFamily[id]
+		if not ranks then return nil end
+		if exact then
+			if not ranks[want] or not SPCompat.TotemRankKnown(id, want) then return nil end
+			return ranks[want], want, rankCastText(ranks[want], want)
+		end
+		if want > #ranks then want = #ranks end
+		local pick, n
+		for i = want, 1, -1 do
+			if knowsOneID(ranks[i]) then pick, n = ranks[i], i; break end
+		end
+		if not pick then pick, n = ranks[want], want end   -- (Classic may report only the highest rank you know)
+		return pick, n, rankCastText(pick, n)
+	end
+	-- (3.0.9.26) that rank is learned: it, or a higher one (Classic may report only the highest rank you know).
+	-- Kept with the known spells (under the rank's ID, negative), so the bar's updates ask the game once.
+	function SPCompat.TotemRankKnown(id, rank)
+		if not plain(id) or type(id) ~= "number" or type(rank) ~= "number" then return false end
+		local ranks = rankFamily[id]
+		local rankID = ranks and ranks[rank]
+		if not rankID then return false end
+		local cached = knownIDs[-rankID]
+		if cached ~= nil then return cached end
+		local known = false
+		for i = #ranks, rank, -1 do
+			if knowsOneID(ranks[i]) then known = true; break end
+		end
+		knownIDs[-rankID] = known
+		return known
+	end
 	function SPCompat.AuraMatches(name, spellID, ids)
 		if not plain(ids) then return false end
 		local readableID = plain(spellID) and type(spellID) == "number"

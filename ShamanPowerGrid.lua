@@ -154,8 +154,11 @@ function SP:UpdateGridTotems()
 				end
 			end
 			active = row.active
+			-- (3.0.9.26) the totem a main copy is of: drawn on the copy (StoredCopyMain first: nothing to ask without one)
+			if active and self:StoredCopyMain(element) then active = self:ChoiceFor(element, active) end
 		end
 		local assigned = self:AssignedIndex(element)   -- a flyout pick made in this fight first
+		if self:StoredCopyMain(element) then assigned = self:ChoiceFor(element, assigned) end   -- (3.0.9.26: a main copy)
 		if row.all then
 			for i = 1, #row.all do
 				local button = row.all[i]
@@ -188,6 +191,7 @@ local function unpinRow(element)
 			child.spGridEligible = nil
 			hideVisual(child.spGridVisual)
 			if child.icon then child.icon:SetAlpha(1); child.icon:SetDesaturated(false) end
+			if child.spCopyMark then child.spCopyMark:SetAlpha(1) end   -- (3.0.9.26)
 			child:Hide()
 		end
 	end
@@ -349,14 +353,26 @@ local function layoutRow(element, offset, visible)
 	local horizontal = (SP.opt.layout or "Horizontal") == "Horizontal" or SP.opt.layout == "Square"   -- (3.0.9.20: a row here)
 	if split then horizontal = not SP.opt.gridOrientation or SP.opt.gridOrientation[element] ~= "vertical" end
 	local size, mainSize = flyout.buttonSize or 28, 26
-	local gap = math.max(4, SP.opt.totemBarPadding or 2)
-	-- Reserve external bar/text room between choices and between whole rows.
+	-- (3.0.9.26, sayanel on Discord 12-18: "the button spacing doesn't seem to work, all my buttons are really far away
+	-- from each other") Button Spacing is the space between two choices, as on the other styles (it had a floor of 4,
+	-- and the room below came on top of it on every side)
+	local gap = SP.opt.totemBarPadding or 2
+	-- Reserve external bar/text room between whole rows, and between choices only where the bar sits between them:
+	-- beside the buttons (Left / Right) along a row, above or below them down a column.
 	local margin = math.max(12, (SP.opt.durationTextSize or 8) + (SP.opt.durationBarHeight or 3) + 4)
 	if SP.opt.showPartyRangeDots then margin = math.max(margin, (SP.opt.partyDotSize or 5) + 3) end
 	if SP.opt.durationBarPosition == "top_vert" or SP.opt.durationBarPosition == "bottom_vert" then
 		margin = margin + size
 	end
 	local stride = math.max(size, mainSize) + margin * 2
+	local beside = SP.opt.durationBarPosition == "left" or SP.opt.durationBarPosition == "right"
+	local room = (horizontal == beside) and margin or 0
+	-- the row's own button keeps today's room before its first choice where its party dots or its pulse bar sit on
+	-- that side (right of it along a row, below it down a column)
+	local first = room
+	if SP.opt.showPartyRangeDots and SP.opt.partyDotPosition == (horizontal and "right" or "below") then first = margin end
+	local pulse = SP.opt.pulseBarPosition
+	if (horizontal and pulse == "right") or (not horizontal and (pulse == "below" or pulse == "below_vert")) then first = margin end
 	button.spGridPinned = true
 	button:SetSize(mainSize, mainSize)
 	button:ClearAllPoints()
@@ -389,11 +405,13 @@ local function layoutRow(element, offset, visible)
 			child.spGridEligible = eligible
 			if eligible then
 				count = count + 1
-				local along = mainSize + gap + margin + (count - 1) * (size + gap + margin)
+				local along = mainSize + gap + first + (count - 1) * (size + gap + room)
 				child:ClearAllPoints()
 				child:SetPoint("TOPLEFT", button, "TOPLEFT", horizontal and along or 0, horizontal and 0 or -along)
 				child:SetSize(size, size)
 				if child.icon then child.icon:SetAlpha(1); child.icon:SetDesaturated(false) end
+				if child.spCopyRank then SP:PaintCopyMark(child, child.spCopyRank) end   -- (3.0.9.26: a copy's R1, sized with it)
+				if child.spCopyMark then child.spCopyMark:SetAlpha(1) end   -- (never left faded)
 				child:SetAlpha(rowAlpha())
 				styleVisual(ensureVisual(child), child, element, size)
 			else hideVisual(child.spGridVisual) end
@@ -404,7 +422,8 @@ local function layoutRow(element, offset, visible)
 	SP:PlaceFlyoutArrows(flyout)
 	if flyout.box then SP:DressFlyoutFrame(flyout) end
 	clearLegacyDecorations(element)
-	local length = mainSize + count * (size + gap + margin) + margin * 2
+	local length = mainSize + count * (size + gap + room) + margin * 2
+	if count > 0 then length = length + first - room end
 	local width, height = horizontal and length or stride, horizontal and stride or length
 	if split then
 		host:SetSize(width, height + 24)

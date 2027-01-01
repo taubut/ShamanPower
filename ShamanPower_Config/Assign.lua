@@ -1164,28 +1164,59 @@ local function BuildFrame()
 
 	local tools = FooterButton(frame, "Tools", 70, false)
 	tools:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", PAD, 11)
-	tools:SetScript("OnClick", function(self)
+	-- (3.0.9.26, soul on Discord: "way too small to read and there's no scale option") the menu is the
+	-- right-click menus' (ContextMenu), for its Scale slider: Totem Assignments Scale, the one setting
+	-- (opt.configscale, its row on Appearance > Fonts & Textures too). The menu hangs off a still spot
+	-- where Tools was, so the slider stays under the mouse while the window grows or shrinks around its
+	-- center.
+	local toolsSpot = CreateFrame("Frame", nil, UIParent)
+	toolsSpot.spElement = ELEMENT
+	local function ToolsItems()
 		local items = {
-			{ key = "range",   text = "Totem Range" },
-			{ key = "raidcd",  text = "Raid CDs" },
-		}
-		if not ShamanPower.ESTrackerUnavailable then items[#items + 1] = { key = "es", text = "ES Tracker" } end
-		items[#items + 1] = { key = "options", text = "Options" }
-		Widgets:ShowPopup(self, items, nil, function(key)
-			if key == "range" then
+			{ text = "Totem Range", onClick = function()
 				if SP.InitSPRange then SP:InitSPRange() end
 				if SP.CreateSPRangeFrame then SP:CreateSPRangeFrame() end
 				if SP.ShowSPRangeConfig then SP:ShowSPRangeConfig() end
-			elseif key == "raidcd" then
+			end },
+			{ text = "Raid CDs", onClick = function()
 				if SP.ToggleRaidCooldownPanel then SP:ToggleRaidCooldownPanel() end
-			elseif key == "es" then
+			end },
+		}
+		if not ShamanPower.ESTrackerUnavailable then
+			items[#items + 1] = { text = "ES Tracker", onClick = function()
 				if SP.ToggleESTracker then SP:ToggleESTracker() end
-			elseif key == "options" then
-				if ns.SPConfig and ns.SPConfig.Toggle then ns.SPConfig:Toggle() else SP:OpenConfigWindow() end
-			end
-		end, { above = true, width = 160 })
+			end }
+		end
+		items[#items + 1] = { text = "Options", onClick = function()
+			if ns.SPConfig and ns.SPConfig.Toggle then ns.SPConfig:Toggle() else SP:OpenConfigWindow() end
+		end }
+		items[#items + 1] = { separator = true }
+		items[#items + 1] = { text = "Scale", tip = "How big this window is. The same setting as Totem Assignments Scale on"
+			.. " Appearance > Fonts & Textures.",
+			slider = { min = 0.4, max = 3.0, step = 0.05, isPercent = true,
+				get = function() return Opt().configscale or 0.9 end,
+				set = function(v)
+					Opt().configscale = v
+					if frame and not Assign.demo and math.abs(frame:GetScale() - v) > 0.001 then   -- (as Redraw does)
+						SP:SetFrameScaleKeepCenter(frame, v)
+						SavePosition()
+					end
+					NotifyOptions()   -- (the settings page's row follows)
+				end } }
+		return items
+	end
+	tools:SetScript("OnClick", function(self)
+		local s = self:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		local l, b = self:GetLeft(), self:GetBottom()
+		if not (l and b) then return end
+		toolsSpot:ClearAllPoints()
+		toolsSpot:SetSize(self:GetWidth() * s, self:GetHeight() * s)
+		toolsSpot:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", l * s, b * s)
+		frame.toolsMenuOpen = true
+		ns.ContextMenu:Open(toolsSpot, { items = ToolsItems, above = true, x = 0, y = -6,
+			onClose = function() frame.toolsMenuOpen = nil end })
 	end)
-	Core:AttachTooltip(tools, "Tools", "Trackers and options")
+	Core:AttachTooltip(tools, "Tools", "Trackers, options and this window's scale")   -- (3.0.9.26: Scale)
 
 	local auto = FooterButton(frame, "Auto-Assign", 100, true)
 	auto:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD, 11)
@@ -1248,7 +1279,10 @@ local function BuildFrame()
 		end
 	end)
 	frame:SetScript("OnShow", function(self) self._dirty = true end)
-	frame:SetScript("OnHide", function() Widgets:HidePopup() end)
+	frame:SetScript("OnHide", function(self)
+		Widgets:HidePopup()
+		if self.toolsMenuOpen and ns.ContextMenu then ns.ContextMenu:Close() end   -- (3.0.9.26) its Tools menu goes with it
+	end)
 
 	return frame
 end

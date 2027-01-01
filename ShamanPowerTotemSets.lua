@@ -40,6 +40,7 @@ local function writeSlot(action, spellID)
 	selfWriteDepth = selfWriteDepth + 1
 	local ok, err = pcall(SetMultiCastSpell, action, spellID)
 	selfWriteDepth = selfWriteDepth - 1
+	CALL.slotWritten = true   -- (3.0.9.26: the Call totems panel reads the Calls again at the next pull)
 	if not ok then error(err, 0) end
 end
 
@@ -830,14 +831,36 @@ function SP:CallPage()
 	return (p == 2 or p == 3) and p or 1
 end
 
--- the switch, and what it needs (Blizzard-Style Flyout Arrows open flyouts their own way: not there)
+-- the switch, and what it needs (Blizzard-Style Flyout Arrows open flyouts their own way: not there). (3.0.9.26,
+-- A158-A160: Lixins on Discord, 01-01) with Drop All Casts Call of the Elements off too: then Drop All drops the picked
+-- Call's totems one per click (SP:CallOnePerClick) instead of casting it
 function SP:CallFlyoutOn()
 	local o = self.opt
-	if not (o and o.dropAllCallFlyout == true and o.dropAllUsesTotemSets ~= false and o.showTotemFlyouts) then return false end
+	if not (o and o.dropAllCallFlyout == true and o.showTotemFlyouts) then return false end
 	if self:IsOff() or self:FlyoutBoxMode() or not self:HasTotemSets() then return false end
 	if self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar() then return false end
 	if self.CallBarsMain and self:CallBarsMain() then return false end   -- (3.0.9.22) Call Bars: each Call has its own bar
 	return true
+end
+
+-- (3.0.9.26, A161; the owner: "allow a user to ... make the flyout for this SHIFT+CLICK if they want" / "OR also RIGHT
+-- CLICK") Open Call Flyout in Drop All's menu: "hover", "right" or "shift". Not picked: as the totem flyouts open
+-- (Flyout Requires Right-Click), as before.
+function SP:CallFlyoutOpens()
+	local v = self.opt and self.opt.dropAllCallFlyoutOpen
+	if v == "hover" or v == "right" or v == "shift" then return v end
+	return self:FlyoutOpensOnRightClick() and "right" or "hover"
+end
+
+-- the click that opens it, for Drop All's tooltips (nil: hovering opens it)
+function SP:CallFlyoutOpenClick()
+	local opens = self:CallFlyoutOpens()
+	if opens == "shift" then return "Shift+Click" end
+	if opens == "right" then
+		local d = _G.ShamanPowerAutoDropAll
+		return (d and d.spClickFlipped) and "Left-click" or "Right-click"
+	end
+	return nil
 end
 
 local function excludedElement(self, element)
@@ -988,6 +1011,130 @@ function SP:SetCallFlyout(on)
 	return true
 end
 
+-- ---------------------------------------------------------------------------
+-- (3.0.9.26, A158-A160: Lixins on Discord 01-01, "can we put in ancestors or spirit?"; the owner: "the drop all one per
+-- click style on each bar when the user switches to that bar or shows extra bars") Drop All Casts Call of the Elements
+-- off: every Drop All drops its Call's totems one per click, as the totem bar's Drop All drops yours. The Call your bar
+-- is on (Call Flyout on Drop All), each extra bar's Drop All (ShamanPowerCallBars.lua), the Call of the Ancestors /
+-- Spirits keys and the SP_Ancestors / SP_Spirits macros. On (it starts on): all of them cast the Calls, as always
+-- (the owner: "Make sure they can still use the call of spells like always too if they turn that option on").
+-- ---------------------------------------------------------------------------
+
+function SP:CallOnePerClick()
+	return (self.opt and self.opt.dropAllUsesTotemSets == false and self:HasTotemSets()) and true or false
+end
+
+-- the Calls in use: Call Flyout on Drop All, or Show Extra Totem Bars
+function SP:CallsInUse()
+	if self:CallFlyoutOn() then return true end
+	return (self.CallBarsMain and self:CallBarsMain() ~= nil) and true or false
+end
+
+-- A Call's one-per-click list (SP:DropAllSteps, the totem bar's Drop All's own): its steps, and its sequence text
+-- (reset= and the names; nil when it has no totems to drop). idx: its totems ({ [element] = index }); without it, the
+-- Call your bar is on = your assignments (as Drop All's), another = as the game holds it (SP:CallTotems).
+function SP:CallDropList(page, idx)
+	if not idx then
+		if page == self:CallPage() then
+			idx = ShamanPower_Assignments and ShamanPower_Assignments[self.player]
+		else
+			idx = self:CallTotems(page)
+		end
+	end
+	local steps, names = self:DropAllSteps(idx or {}, page ~= self:CallPage(), page)   -- (3.0.9.26: in that Call's own drop order)
+	if #names == 0 then return steps, nil end
+	return steps, self:DropAllResetPrefix() .. " " .. table.concat(names, ", ")
+end
+-- its macro: the same /castsequence the totem bar's Drop All runs (nil: no totems)
+function SP:CallDropMacro(page)
+	local _, text = self:CallDropList(page)
+	return text and ("/castsequence " .. text) or nil
+end
+
+-- Drop All's tooltip: the Call it drops, with one per click while the Calls are in use
+function SP:DropAllCallName()
+	if not (self:CallOnePerClick() and self:CallsInUse()) then return nil end
+	return pageName(self:CallPage())
+end
+
+-- Show Call Icon In Corner (Drop All's menu on Totem Bar > Bar, off to start; the owner: bottom right): the Call a Drop
+-- All drops, small in its bottom-right corner, with one per click while the Calls are in use. Textures: in a fight too.
+function SP:PaintCallCorner(btn, page)
+	if not btn then return end
+	local on = page and self.opt and self.opt.dropAllCallCorner == true and self:CallOnePerClick() and self:CallsInUse()
+	if not on then
+		if btn.spCallCorner then
+			btn.spCallCorner:Hide()
+			btn.spCallCornerEdge:Hide()
+		end
+		return
+	end
+	if not btn.spCallCorner then
+		local edge = btn:CreateTexture(nil, "OVERLAY", nil, 6)
+		edge:SetColorTexture(0, 0, 0, 1)
+		edge:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+		local t = btn:CreateTexture(nil, "OVERLAY", nil, 7)
+		t:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		t:SetPoint("BOTTOMRIGHT", edge, "BOTTOMRIGHT", -1, 1)
+		btn.spCallCorner, btn.spCallCornerEdge = t, edge
+	end
+	local s = math.floor((btn:GetWidth() or 26) * 0.46 + 0.5)
+	btn.spCallCornerEdge:SetSize(s + 2, s + 2)
+	btn.spCallCorner:SetSize(s, s)
+	btn.spCallCorner:SetTexture(spellIcon(SUMMON[page]) or 136024)
+	btn.spCallCornerEdge:Show()
+	btn.spCallCorner:Show()
+end
+function SP:UpdateDropAllCallCorner()
+	self:PaintCallCorner(_G.ShamanPowerAutoDropAll, self:CallPage())
+end
+
+-- The Call of the Ancestors / Spirits keys (CreateTotemSetButtons' hidden buttons). One per click: that Call's macro,
+-- the same text as its extra bar's Drop All (the game keeps one sequence per text, so a press of either moves it on).
+-- Else its spell, as always. Call of the Elements' key casts its Call as before. Out of a fight.
+function SP:UpdateCallKeyButtons()
+	if InCombatLockdown() or not haveAPI() then return end
+	local onePer = self:CallOnePerClick()
+	for page = 2, 3 do
+		local btn = _G[CALL_BUTTONS[page]]
+		if btn then
+			local m = onePer and known(SUMMON[page]) and self:CallDropMacro(page) or nil
+			local kind, spell
+			if onePer then
+				if m then kind = "macro" end
+			else
+				kind, spell = "spell", SUMMON[page]
+			end
+			if btn:GetAttribute("type") ~= kind then btn:SetAttribute("type", kind) end
+			if btn:GetAttribute("spell") ~= spell then btn:SetAttribute("spell", spell) end
+			if btn:GetAttribute("macrotext") ~= m then btn:SetAttribute("macrotext", m) end
+		end
+	end
+	-- SP_Ancestors / SP_Spirits follow (ShamanPower.lua UpdateSPMacros), once what they would hold changed
+	local sig = tostring(onePer)
+	if onePer then sig = sig .. ":" .. tostring(self:CallDropMacro(2)) .. ":" .. tostring(self:CallDropMacro(3)) end
+	if CALL.macroSig ~= sig then
+		local first = CALL.macroSig == nil
+		CALL.macroSig = sig
+		-- (the first look with casting on changes nothing the login's own pass didn't write; with one per click the
+		-- login's pass may have run before the Calls could be read)
+		if (onePer or not first) and self.UpdateSPMacros then self:UpdateSPMacros() end
+	end
+end
+
+-- what changes a Call's one-per-click list or the corner: Drop All's settings and totems (UpdateDropAllButton), a
+-- Call's totems (Totem Bar > Bar, a loadout, Blizzard's bar), a Call learned, a fight's end. Once, on the next frame.
+function CALL.queueKeys()
+	if CALL.keysQueued then return end
+	CALL.keysQueued = true
+	C_Timer.After(0, function()
+		CALL.keysQueued = nil
+		if not SP.opt then return end
+		SP:UpdateCallKeyButtons()
+		SP:UpdateDropAllCallCorner()
+	end)
+end
+
 -- (3.0.9.12, A98) Totem Bar > Bar shows the three Calls, a line each, and sets their totems one at a time.
 -- The Call the bar is on holds the assignments (it is the bar); another Call holds what its set page holds
 -- in the game, or its linked loadout (which leads that page); a Call not learned yet keeps the totems picked
@@ -1089,6 +1236,17 @@ end
 
 -- A Call picked in a fight: the secure router did the casting side; here the icons and what
 -- waits for the fight's end (the old Call keeps what the bar has now, the new one's go pending)
+-- (3.0.9.26, A158-A160) one per click: the Call flyout shows every Call, the one your bar is on lit (Drop All shows a
+-- totem, not the Call). A texture: in a fight too. (3.0.9.26, the owner: Highlight My Call in Drop All's menu, off to
+-- start, "most shaman will know what call they are on")
+local function litCall(current)
+	local all = CALL.header and CALL.header:GetAttribute("spOnePer") and true or false
+	local lit = all and SP.opt and SP.opt.dropAllCallLit == true
+	for page, b in pairs(CALL.buttons) do
+		if b.spCurEdge then b.spCurEdge:SetShown(lit and page == current) end
+	end
+end
+
 local function pickedInCombat(self, page)
 	local cur = self:CallPage()
 	if page == cur then return end
@@ -1125,7 +1283,17 @@ local function pickedInCombat(self, page)
 	end
 	local d = _G.ShamanPowerAutoDropAll
 	local icon = d and (d.icon or _G.ShamanPowerAutoDropAllIcon)
-	if icon and not (self.DropAllOwnIcon and self:DropAllOwnIcon()) then icon:SetTexture(spellIcon(SUMMON[page]) or 136024) end
+	local list = CALL.lists and CALL.lists[page]
+	if CALL.header and CALL.header:GetAttribute("spOnePer") and list then
+		-- (3.0.9.26, A158-A160) one per click: the router gave Drop All this Call's list; its icon follows that list now
+		self.dropAllSequence = list.steps
+		self:SetDropAllLiveSequence(list.text and list.steps or nil, list.text)
+		self:UpdateDropAllIcon()
+	elseif icon and not (self.DropAllOwnIcon and self:DropAllOwnIcon()) then
+		icon:SetTexture(spellIcon(SUMMON[page]) or 136024)
+	end
+	litCall(page)
+	self:UpdateDropAllCallCorner()
 	if self.UpdateActiveTotemOverlays then self:UpdateActiveTotemOverlays() end
 end
 
@@ -1149,8 +1317,9 @@ CALL.SHOW = [[
 		self:Hide()
 	end
 ]]
+-- ((3.0.9.26, A158-A160) one per click, spOnePer on the holder: none is left out, every Call shows)
 CALL.ASSIGNMENT = [[
-	self:SetAttribute("isCurrentAssignment", message == self:GetAttribute("mySpell"))
+	self:SetAttribute("isCurrentAssignment", message == self:GetAttribute("mySpell") and not self:GetParent():GetAttribute("spOnePer"))
 ]]
 CALL.RELAYOUT = [[
 	if self:GetAttribute("isCurrentAssignment") or self:GetAttribute("flyoutHidden") then return end
@@ -1204,15 +1373,19 @@ CALL.WRAP_LEAVE = [[
 	end
 	control:ChildUpdate("show", false)
 ]]
+-- ((3.0.9.26, A161) Open Call Flyout > Shift+Click, spOpenerShift: the cast click with Shift, the mouse on Drop All, so a
+-- Drop All key with Shift in it still drops while the mouse is elsewhere)
 CALL.WRAP_CLICK = [[
 	if control:GetAttribute("OpenMenu") == "click" and button == control:GetAttribute("spOpener") then
+		if control:GetAttribute("spOpenerShift") and not (IsShiftKeyDown() and self:IsUnderMouse()) then return end
 		control:ChildUpdate("show", true)
 		return false
 	end
 ]]
 -- The router: one per Call (spPage). hdr = the holder, which keeps the state: spPage (the Call on
 -- Drop All), call<p> (each Call's spell), p<p>e<e> (each Call's totem names, "" = none), keep<e>
--- (an element kept out of Drop All), tb<e> / dropall / spfm<i> (the frames).
+-- (an element kept out of Drop All), tb<e> / dropall / spfm<i> (the frames). (3.0.9.26, A158-A160) spOnePer
+-- (Drop All Casts Call of the Elements off): Drop All takes the Call's one-per-click macro (seq<p>) instead of its spell.
 CALL.ROUTER = [[
 	local hdr = self:GetFrameRef("hdr")
 	if not hdr then return end
@@ -1225,7 +1398,20 @@ CALL.ROUTER = [[
 	end
 	hdr:SetAttribute("spPage", page)
 	local d = hdr:GetFrameRef("dropall")
-	if d then d:SetAttribute("spell1", hdr:GetAttribute("call" .. page)) end
+	if d then
+		if hdr:GetAttribute("spOnePer") then
+			local m = hdr:GetAttribute("seq" .. page)
+			if m and m ~= "" then
+				d:SetAttribute("type", "macro")
+				d:SetAttribute("macrotext", m)
+			else
+				d:SetAttribute("type", nil)
+				d:SetAttribute("macrotext", nil)
+			end
+		else
+			d:SetAttribute("spell1", hdr:GetAttribute("call" .. page))
+		end
+	end
 	for e = 1, 4 do
 		local b = hdr:GetFrameRef("tb" .. e)
 		if b and not hdr:GetAttribute("keep" .. e) and b:GetAttribute("type1") ~= "macro" then
@@ -1255,23 +1441,544 @@ CALL.ROUTER = [[
 	hdr:ChildUpdate("relayout", true)
 	hdr:ChildUpdate("show", false)
 ]]
+-- (3.0.9.26, A149) The Call totems panel (below). While it is open the flyout stays open: the panel's own auto-hide
+-- closes it, and the flyout with it (PANEL_HIDE). The Call buttons' leave and Drop All's leave wait for it.
+CALL.LEAVE_CALL = [[
+	local pn = self:GetParent():GetFrameRef("sppanel")
+	if pn and pn:IsShown() then return end
+]] .. CALL.LEAVE
+CALL.WRAP_LEAVE_CALL = [[
+	local pn = control:GetFrameRef("sppanel")
+	if pn and pn:IsShown() then return end
+]] .. CALL.WRAP_LEAVE
+-- A Call's right-click (SPCALLT<page>, from its macro): opens the panel for that Call beside it, closes it when it is
+-- already that Call's, and points each totem button at that Call's slot (the router's SPFM rule: the Call your bar
+-- is on with Call of the Elements Follows My Assignments off writes nothing; an element kept out of Drop All, or a
+-- totem the slot does not take, never writes).
+CALL.TOGGLE = [[
+	local pn = self:GetFrameRef("panel")
+	local page = self:GetAttribute("spPage")
+	if not (pn and page) then return end
+	local cb = pn:GetFrameRef("cb" .. page)
+	if not cb then return end
+	if pn:IsShown() and pn:GetAttribute("spPage") == page then
+		pn:Hide()
+		return
+	end
+	pn:SetAttribute("spPage", page)
+	local hdr = pn:GetFrameRef("hdr")
+	local cur = hdr and hdr:GetAttribute("spPage") or 1
+	local n = pn:GetAttribute("spN") or 0
+	for i = 1, n do
+		local b = pn:GetFrameRef("b" .. i)
+		if b then
+			local base = b:GetAttribute("spBase")
+			if base and not b:GetAttribute("spNever") and not (page == 1 and cur == 1 and b:GetAttribute("spPage1Off")) then
+				b:SetAttribute("type1", "multispell")
+				b:SetAttribute("action1", base + (page - 1) * 4)
+			else
+				b:SetAttribute("type1", nil)
+			end
+		end
+	end
+	pn:ClearAllPoints()
+	pn:SetPoint(pn:GetAttribute("spPoint") or "BOTTOMLEFT", cb, pn:GetAttribute("spRelPoint") or "BOTTOMRIGHT",
+		pn:GetAttribute("spX") or 0, pn:GetAttribute("spY") or 0)
+	pn:Show()
+	pn:RegisterAutoHide(pn:GetAttribute("spLinger") or 0.5)
+	pn:AddToAutoHide(cb)
+]]
+-- A totem's left-click, before its own action writes the slot (control = the panel): the Call on Drop All is the bar,
+-- so its button casts the new totem now (as a flyout pick); another Call's totem goes into the router's memory of
+-- that Call, so a switch to it later in the fight puts it on the bar.
+CALL.PICK = [[
+	if button ~= "LeftButton" or down then return false end
+	local hdr = control:GetFrameRef("hdr")
+	local page = control:GetAttribute("spPage")
+	local e = self:GetAttribute("spElement")
+	if not (hdr and page and e) then return end
+	local name = self:GetAttribute("spCast")
+	if name == "" then name = nil end
+	if page == (hdr:GetAttribute("spPage") or 1) then
+		local b = hdr:GetFrameRef("tb" .. e)
+		if b and b:GetAttribute("type1") ~= "macro" then
+			b:SetAttribute("spell1", name)
+			if b:GetAttribute("spSecureResort") then
+				b:ChildUpdate("assignment", name)
+				b:ChildUpdate("relayout", true)
+			end
+		end
+	elseif not self:GetAttribute("spNoSlot") or hdr:GetAttribute("keep" .. e) then
+		hdr:SetAttribute("p" .. page .. "e" .. e, name or "")
+	end
+]]
+-- open: Esc closes it (its key back when it closes)
+CALL.PANEL_SHOW = [[
+	self:SetBindingClick(true, "ESCAPE", "ShamanPowerCallTotemsClose")
+]]
+-- closed (the auto-hide, Esc, a second right-click, the flyout closing, or the bar going): its key back, and the
+-- flyout closes too unless the mouse is on Drop All or one of the Calls
+CALL.PANEL_HIDE = [[
+	self:UnregisterAutoHide()
+	self:ClearBindings()
+	if self:IsShown() then self:Hide() end
+	local h = self:GetParent()
+	if h:IsUnderMouse() then return end
+	local kids = newtable(h:GetChildren())
+	for i = 1, #kids do
+		local c = kids[i]
+		if c ~= self and c:GetAttribute("spFlyoutProtocol") and c:IsShown() and c:IsUnderMouse() then return end
+	end
+	h:ChildUpdate("show", false)
+]]
+-- the mouse back on it: the auto-hide again (it is used up when it fires, and holds the panel's place when armed)
+CALL.PANEL_ENTER = [[
+	local cb = self:GetFrameRef("cb" .. (self:GetAttribute("spPage") or 1))
+	self:RegisterAutoHide(self:GetAttribute("spLinger") or 0.5)
+	if cb then self:AddToAutoHide(cb) end
+]]
+CALL.PANEL_CHILD_SHOW = [[
+	if not message then self:Hide() end
+]]
+CALL.PANEL_CLOSE = [[
+	local p = self:GetFrameRef("panel")
+	if p then p:Hide() end
+]]
 SP.CallFlyoutSnippets = CALL   -- (the tests read the snippets)
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.26, A149) Right-click a Call in the Call flyout: pick its totems. isak on Discord, 12-13: "left click to change
+-- between call of ancesters, call of the elements etc, and right click to show drop down menu of which totems". The
+-- right-click opens a panel beside that Call without switching Drop All: one row per element with every totem you
+-- know, the Call's own totem in each lit blue. A left-click on a totem makes it that element's totem for that Call only
+-- (the page the Call drops: Drop All, the Call's key and its macro then drop it), in fights too: each totem is a secure
+-- "multispell" button (the flyout pick helpers' action) that the right-click's snippet points at that Call's slot, and
+-- its click tells the bar (the Call on Drop All) or the router (another Call) about it first (CALL.PICK). Saved at once
+-- out of a fight (SetCallTotem), when it ends in one. It stays open so all four can be set; it closes when the mouse
+-- has been off it and its Call for a moment (the game's secure auto-hide), on a second right-click, on Esc (bound while
+-- it is open) and with the flyout. Made and laid out out of a fight (RefreshCallFlyout); shown, hidden and pointed by
+-- the snippets. Its look is the menus' and tooltip's (ShamanPowerTooltip.lua): navy, the soft edge, the four elements;
+-- under ShamanPower Minimal its totems are the totem flyouts' flat boxes (ShamanPowerThemeBoxes.lua).
+-- ---------------------------------------------------------------------------
+local PANEL = { lit = {}, buttons = {}, order = {} }
+PANEL.LINGER = 0.5     -- seconds the mouse may be off the panel and its Call before it closes
+PANEL.GAP = 8          -- between the Call and the panel
+PANEL.PAD = 10         -- the panel's inner edge
+PANEL.BOX = 10         -- an element box
+PANEL.ICON_X = 28      -- where a row's totems start
+PANEL.ICON_GAP = 4     -- between two totems (room for the lit edge, 2 px out)
+PANEL.ROW_GAP = 6      -- between two rows
+PANEL.KEYS = { "earth", "fire", "water", "air" }
+
+-- each Call's totems as the panel lights them ({ [element] = totem index }): read out of a fight, and moved by picks
+-- in one (a Call's slots can't be read then)
+function PANEL.read(self)
+	PANEL.dirty, CALL.slotWritten = nil, nil   -- (read now: nothing waits for the next pull)
+	local pages = self:KnownTotemSetPages()
+	for page = 1, 3 do
+		local t = (page == 1 or pages[page]) and self:CallTotems(page) or nil
+		local lit = PANEL.lit[page] or {}
+		PANEL.lit[page] = lit
+		for element = 1, 4 do
+			if t then lit[element] = t[element] else lit[element] = nil end
+		end
+	end
+end
+
+-- a Call's totem of an element as the panel lights it: the Call your bar is on has your assignments (a flyout pick in
+-- a fight counts at once: AssignedIndex), another Call what was read or picked
+function PANEL.litOf(page, e)
+	if page == SP:CallPage() then return SP:AssignedIndex(e) end
+	local lit = PANEL.lit[page]
+	return lit and lit[e]
+end
+
+-- what the panel shows now: its Call's name, the lit totems, the lit Call (insecure parts only: in fights too)
+function PANEL.paint()
+	local p = PANEL.frame
+	if not p then return end
+	local page = p:IsShown() and p:GetAttribute("spPage") or nil
+	for pg, b in pairs(CALL.buttons) do
+		if b.spLitEdge then b.spLitEdge:SetShown(pg == page) end
+	end
+	if not page then return end
+	p.spTitle:SetText(pageName(page))
+	for _, b in pairs(PANEL.buttons) do
+		local on = false
+		if b.spIn and PANEL.litOf(page, b.spElement) == b.spIndex then on = true end
+		b.spLit:SetShown(on)
+	end
+end
+
+-- a Call put on Drop All in a fight: the Call it left keeps what the bar had (pickedInCombat's copy), for its lit
+-- totems; the panel's picks for the Call it took are the bar's now (pickedInCombat made them pending), so they are not
+-- saved again at the fight's end over a newer choice. Two kinds the switch does not carry stay with the panel: an
+-- element Exclude from Drop All keeps out (the bar takes it when the fight ends, as a Call's own kept totem) and Air
+-- while twisting (saved for that Call when the fight ends: PANEL.land).
+function PANEL.switched(was)
+	local now = SP:CallPage()
+	if not InCombatLockdown() or was == now then return end
+	local set = CALL.sets[was]
+	if set then
+		local lit = PANEL.lit[was] or {}
+		PANEL.lit[was] = lit
+		for e = 1, 4 do lit[e] = set[e] end
+	end
+	local pk = PANEL.picks and PANEL.picks[now]
+	if not pk then return end
+	for e, idx in pairs(pk) do
+		if excludedElement(SP, e) then
+			CALL.keptAfterFight = CALL.keptAfterFight or {}
+			CALL.keptAfterFight[e] = idx
+			pk[e] = nil
+		elseif not (e == 4 and SP.opt.enableTotemTwisting) then
+			pk[e] = nil
+		end
+	end
+	if not next(pk) then PANEL.picks[now] = nil end
+end
+
+-- a Call's right-click (after its snippet opened, moved or closed the panel)
+function PANEL.clicked(btn)
+	PANEL.used = true   -- (from now on the Calls are read at each pull's start for it)
+	if GameTooltip:IsOwned(btn) then GameTooltip:Hide() end
+	if not InCombatLockdown() then PANEL.read(SP) end
+	PANEL.paint()
+end
+
+-- a totem's click (after its secure side). Out of a fight it is saved now; in one, the panel and the bar show it now
+-- and it is saved when the fight ends: the Call on Drop All as a flyout pick (pendingAssignments), another Call by
+-- SetCallTotem (PANEL.land)
+function PANEL.picked(b, button, down)
+	if button ~= "LeftButton" or down then return end   -- (release only, as the slot's write)
+	local p = PANEL.frame
+	local page = p and p:GetAttribute("spPage")
+	if not page then return end
+	local e, idx = b.spElement, b.spIndex
+	if PANEL.litOf(page, e) == idx then return end   -- (its totem already)
+	local lit = PANEL.lit[page]
+	if not lit then
+		lit = {}
+		PANEL.lit[page] = lit
+	end
+	if not InCombatLockdown() then
+		SP:SetCallTotem(page, e, idx)
+		PANEL.read(SP)
+		PANEL.paint()
+		return
+	end
+	local cur = SP:CallPage()
+	if page == cur then
+		-- as a flyout pick in a fight: the bar's button casts it already (CALL.PICK), its icon now, the assignment
+		-- when the fight ends; a totem picked lets a main copy (Also Show) go, as a flyout pick of it does
+		if SP.NoteTotemChoice then SP:NoteTotemChoice(e, idx) end
+		local tb = SP.totemButtons and SP.totemButtons[e]
+		local icons = SP.TotemIcons and SP.TotemIcons[e]
+		if tb and tb.icon and icons and icons[idx] then
+			tb.icon:SetTexture(icons[idx])
+			if SP.ShowEmptySlotArt then SP:ShowEmptySlotArt(e, false) end
+		end
+		SP.pendingAssignments = SP.pendingAssignments or {}
+		SP.pendingAssignments[e] = idx
+		if SP.PaintMainCopyMark then SP:PaintMainCopyMark(e) end
+		SP:MarkAssignedInFlyout(e)
+		if SP.UpdateActiveTotemOverlays then SP:UpdateActiveTotemOverlays() end
+	elseif b.spNoSlot and not excludedElement(SP, e) then
+		return   -- (that Call's slot does not take it: nothing changed, as out of a fight)
+	else
+		PANEL.picks = PANEL.picks or {}
+		PANEL.picks[page] = PANEL.picks[page] or {}
+		PANEL.picks[page][e] = idx
+		-- a switch to that Call later in the fight puts it on the bar (pickedInCombat; a Call whose page was never
+		-- readable gets its set here, so the pick pends alone: pickedInCombat leaves the other elements as they are)
+		CALL.sets[page] = CALL.sets[page] or {}
+		CALL.sets[page][e] = idx
+	end
+	lit[e] = idx
+	PANEL.paint()
+end
+
+-- the fight is over: the panel's picks still its own are saved (a Call put on Drop All in the fight handed the rest
+-- to the bar: PANEL.switched; a newer pick on the bar's flyouts dropped the older one: the MarkAssignedInFlyout hook)
+function PANEL.land()
+	local picks = PANEL.picks
+	PANEL.picks = nil
+	if not picks then return end
+	for page, t in pairs(picks) do
+		for e, idx in pairs(t) do SP:SetCallTotem(page, e, idx) end
+	end
+end
+
+-- the panel, made once (out of a fight) on the flyout's holder; its rows come with each refresh
+function PANEL.make(h)
+	if PANEL.frame then return PANEL.frame end
+	local p = CreateFrame("Frame", "ShamanPowerCallTotems", h, "SecureHandlerShowHideTemplate, SecureHandlerEnterLeaveTemplate")
+	p:Hide()
+	p:SetFrameStrata("DIALOG")
+	p:SetIgnoreParentAlpha(true)
+	p:SetClampedToScreen(true)
+	p:EnableMouse(true)
+	p:SetSize(1, 1)
+	local bg = p:CreateTexture(nil, "BACKGROUND")
+	bg:SetAllPoints(p)
+	bg:SetColorTexture(SP:SPColor("sidebarBg", 0.97))
+	SP:SPMakeBorder(p, "border", 1.5)
+	local stripe = SP:CreateElementStripe(p)
+	stripe:SetPoint("TOPLEFT", p, "TOPLEFT", 0, 0)
+	stripe:SetPoint("TOPRIGHT", p, "TOPRIGHT", 0, 0)
+	p.spTitle = p:CreateFontString(nil, "OVERLAY")
+	SP:SetSPFont(p.spTitle, "labels", 12, "")
+	p.spTitle:SetTextColor(SP:SPColor("white"))
+	p.spTitle:SetJustifyH("LEFT")
+	p.spTitle:SetPoint("TOPLEFT", p, "TOPLEFT", PANEL.PAD, -PANEL.PAD)
+	p.spBoxes = {}
+	for e = 1, 4 do p.spBoxes[e] = SP:CreateElementBox(p, PANEL.BOX, PANEL.KEYS[e]) end
+	SP:SetSnippet(p, "_onshow", CALL.PANEL_SHOW)
+	SP:SetSnippet(p, "_onhide", CALL.PANEL_HIDE)
+	SP:SetSnippet(p, "_onenter", CALL.PANEL_ENTER)
+	SP:SetSnippet(p, "_childupdate-show", CALL.PANEL_CHILD_SHOW)
+	p:SetFrameRef("hdr", h)
+	h:SetFrameRef("sppanel", p)
+	p:HookScript("OnShow", PANEL.paint)
+	p:HookScript("OnHide", PANEL.paint)
+	-- Esc's target while the panel is open
+	local x = CreateFrame("Button", "ShamanPowerCallTotemsClose", p, "SecureHandlerClickTemplate")
+	x:SetSize(1, 1)
+	x:SetPoint("CENTER", p, "CENTER")
+	x:EnableMouse(false)
+	x:RegisterForClicks("AnyUp", "AnyDown")
+	x:SetFrameRef("panel", p)
+	x:SetAttribute("_onclick", CALL.PANEL_CLOSE)
+	PANEL.frame = p
+	SP.callTotemsPanel = p
+	SP.callTotemsPanelButtons = PANEL.buttons   -- (ShamanPowerThemeBoxes.lua: boxed as the totem flyouts are)
+	return p
+end
+
+-- one totem's button (pooled by element and totem index): flyout-sized, the totem's icon, a thin black edge, the lit
+-- blue edge (accentHi, 2 px out) on the Call's own, the flyouts' hover light
+function PANEL.button(p, e, idx)
+	local key = e * 100 + idx
+	local b = PANEL.buttons[key]
+	if b then return b end
+	b = CreateFrame("Button", "SPCTB" .. e .. "_" .. idx, p, "SecureActionButtonTemplate")
+	-- the release only (no key ever clicks these): the slot's write, CALL.PICK and PANEL.picked all on it, and a press
+	-- dragged off the button does nothing
+	b:RegisterForClicks("AnyUp")
+	b:SetAttribute("useOnKeyDown", false)
+	PANEL.fresh = true
+	b.spEdge = b:CreateTexture(nil, "BACKGROUND", nil, 0)
+	b.spEdge:SetPoint("TOPLEFT", b, "TOPLEFT", -1, 1)
+	b.spEdge:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 1, -1)
+	b.spEdge:SetColorTexture(0, 0, 0, 1)
+	b.spLit = b:CreateTexture(nil, "BACKGROUND", nil, 1)
+	b.spLit:SetPoint("TOPLEFT", b, "TOPLEFT", -2, 2)
+	b.spLit:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 2, -2)
+	b.spLit:SetColorTexture(SP:SPColor("accentHi"))
+	b.spLit:Hide()
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetAllPoints(b)
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	local hl = b:CreateTexture(nil, "HIGHLIGHT")
+	hl:SetAllPoints(b)
+	hl:SetColorTexture(1, 1, 1, 0.3)
+	hl:SetBlendMode("ADD")
+	b.spElement, b.spIndex = e, idx
+	b:SetAttribute("spElement", e)
+	SecureHandlerWrapScript(b, "OnClick", p, CALL.PICK)
+	b:SetScript("PostClick", PANEL.picked)
+	PANEL.buttons[key] = b
+	return b
+end
+
+-- each totem button at a Call's slot (CALL.TOGGLE's rule), out of a fight
+function PANEL.point(self, page)
+	local cur = self:CallPage()
+	for _, b in pairs(PANEL.buttons) do
+		if b.spIn then
+			local base = b:GetAttribute("spBase")
+			if base and not b:GetAttribute("spNever") and not (page == 1 and cur == 1 and b:GetAttribute("spPage1Off")) then
+				b:SetAttribute("type1", "multispell")
+				b:SetAttribute("action1", base + (page - 1) * 4)
+			else
+				b:SetAttribute("type1", nil)
+			end
+		end
+	end
+end
+
+-- where it opens from a Call (the snippet anchors it to the Call clicked): the Calls stacked up or down (a horizontal
+-- bar), beside them, to the right while it fits (A149), their bottoms level (tops when the flyout opens down); the
+-- Calls in a row (a vertical bar), above them while it fits, else below, from their first edge
+function PANEL.place(d, h, p)
+	local gap = PANEL.GAP
+	local s = p:GetEffectiveScale()
+	local us = UIParent:GetEffectiveScale()
+	local point, rel, x, y
+	if h:GetAttribute("flyoutIsHorizontal") then
+		local side = "LEFT"
+		if h:GetAttribute("isVerticalLeft") then side = "RIGHT" end
+		local top = d:GetTop()
+		local room = top and (UIParent:GetHeight() * us - top * s) or math.huge
+		if room >= (p:GetHeight() + gap + (h:GetAttribute("flyoutButtonSize") or 28)) * s then
+			point, rel, x, y = "BOTTOM" .. side, "TOP" .. side, 0, gap
+		else
+			point, rel, x, y = "TOP" .. side, "BOTTOM" .. side, 0, -gap
+		end
+	else
+		local v = "BOTTOM"
+		if h:GetAttribute("flyoutGoesBelow") then v = "TOP" end
+		local right = d:GetRight()
+		local room = right and (UIParent:GetWidth() * us - right * s) or math.huge
+		if room >= (p:GetWidth() + gap) * s then
+			point, rel, x, y = v .. "LEFT", v .. "RIGHT", gap, 0
+		else
+			point, rel, x, y = v .. "RIGHT", v .. "LEFT", -gap, 0
+		end
+	end
+	p:SetAttribute("spPoint", point)
+	p:SetAttribute("spRelPoint", rel)
+	p:SetAttribute("spX", x)
+	p:SetAttribute("spY", y)
+end
+
+-- Out of a fight: the rows (the totems you know, in your flyout order), each button's spell and slot rule, the size,
+-- where it opens; an open panel is pointed and painted again
+function PANEL.refresh(self, d, h)
+	local p = PANEL.make(h)
+	local size = self:TotemFlyoutButtonSize()
+	local syncOff = self.opt.totemSetsSyncAssignments == false
+	-- the title's room: the longest Call name (its size can't change in a fight, its text does)
+	local titleW = 0
+	for page = 1, 3 do
+		p.spTitle:SetText(pageName(page))
+		titleW = math.max(titleW, p.spTitle:GetStringWidth() or 0)
+	end
+	local titleH = p.spTitle:GetStringHeight() or 12
+	local y = -(PANEL.PAD + titleH + 8)
+	local widest = 0
+	local n = 0
+	for _, b in pairs(PANEL.buttons) do b.spIn = nil end
+	for e = 1, 4 do
+		local box = p.spBoxes[e]
+		box:ClearAllPoints()
+		box:SetPoint("TOPLEFT", p, "TOPLEFT", PANEL.PAD, y - (size - PANEL.BOX) / 2)
+		local x = PANEL.ICON_X
+		local base = setActionSlot(1, e)
+		local allowed = allowedInSlot(e)
+		local keep = excludedElement(self, e)
+		for _, idx in ipairs(self:FlyoutOrder(e, PANEL.order)) do
+			-- (a totem's Also Show copies are the bar's: a Call's slot drops its totem's top rank)
+			local copy = self.TotemCopyParts and self:TotemCopyParts(idx)
+			if idx > 0 and not copy and self:KnowsTotem(e, idx) then
+				local b = PANEL.button(p, e, idx)
+				local id = self:GetTotemSpell(e, idx)
+				local spell = id and resolveInSlot(allowed, id)
+				b:SetSize(size, size)
+				b:ClearAllPoints()
+				b:SetPoint("TOPLEFT", p, "TOPLEFT", x, y)
+				b.icon:SetTexture(self:GetTotemIcon(e, idx) or (id and spellIcon(id)))
+				b:SetAttribute("spell1", spell)
+				b:SetAttribute("spCast", castNameFor(e, idx))
+				b:SetAttribute("spBase", base)
+				b:SetAttribute("spNever", (keep or not base or spell == nil) or nil)
+				b:SetAttribute("spNoSlot", (spell == nil) or nil)
+				b:SetAttribute("spPage1Off", syncOff or nil)
+				b.spNoSlot = spell == nil
+				n = n + 1
+				p:SetFrameRef("b" .. n, b)
+				b.spIn = true
+				b:Show()
+				x = x + size + PANEL.ICON_GAP
+			end
+		end
+		widest = math.max(widest, x - PANEL.ICON_GAP)
+		y = y - size - PANEL.ROW_GAP
+	end
+	for _, b in pairs(PANEL.buttons) do
+		if not b.spIn then b:Hide() end
+	end
+	p:SetAttribute("spN", n)
+	-- the size: the title and the rows only (the owner, 12-30: no text under them), the side padding under the last row
+	local w = math.max(widest + PANEL.PAD, titleW + 2 * PANEL.PAD)
+	local ht = -(y + PANEL.ROW_GAP) + PANEL.PAD
+	p:SetSize(math.ceil(w), math.ceil(ht))
+	for page = 1, 3 do p:SetFrameRef("cb" .. page, CALL.buttons[page]) end
+	p:SetAttribute("spLinger", PANEL.LINGER)
+	PANEL.place(d, h, p)
+	PANEL.read(self)
+	if p:IsShown() then
+		local page = p:GetAttribute("spPage") or 1
+		if page == self:CallPage() or not CALL.buttons[page].spKnown then
+			p:Hide()   -- (its Call went onto Drop All: the flyout leaves it out)
+		else
+			PANEL.point(self, page)
+		end
+	end
+	PANEL.paint()
+	-- new totem buttons: ShamanPower Minimal's flat boxes take them (ShamanPowerThemeBoxes.lua hooks this)
+	if PANEL.fresh then
+		PANEL.fresh = nil
+		self:CallTotemsPanelBuilt()
+	end
+end
+function SP:CallTotemsPanelBuilt() end
 
 local function callTooltip(btn)
 	if not (SP.opt and SP.opt.ShowTooltips) then return end
+	local p = PANEL.frame
+	if p and p:IsShown() then return end   -- (a Call's tooltip would cover the open panel)
 	GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
 	if btn.spSpell then GameTooltip:SetSpellByID(btn.spSpell) end
 	GameTooltip:AddLine(" ")
-	GameTooltip:AddLine("|cff00ff00Click:|r Put it on Drop All. Your totems follow it.", 1, 1, 1, true)
+	-- (3.0.9.26, A149) the click lines, as the bars' flyouts have them
+	GameTooltip:AddLine("|cff00ff00Left-click:|r Switch Drop All to this Call", 1, 1, 1)
+	GameTooltip:AddLine("|cffffcc00Right-click:|r Pick this Call's totems", 1, 1, 1)
 	GameTooltip:Show()
 end
 
--- the holder, its three Call buttons and their routers: made once, out of a fight
+-- (3.0.9.26, the owner's pick A on A161) a lit Call: a 2 px blue edge drawn on top of the icon, just inside it. The
+-- Calls touch and their art has its own rounded frame: an edge behind the button was covered by the Call above and
+-- stuck out at the corners. Four textures shown together (textures only: in a fight too).
+local EDGE = {}
+EDGE.__index = EDGE
+function EDGE:SetShown(on)
+	on = on and true or false
+	for i = 1, 4 do self[i]:SetShown(on) end
+end
+function EDGE:Show() self:SetShown(true) end
+function EDGE:Hide() self:SetShown(false) end
+function EDGE:IsShown() return self[1]:IsShown() end
+local function insideEdge(b)
+	local e = setmetatable({}, EDGE)
+	for i = 1, 4 do
+		local t = b:CreateTexture(nil, "OVERLAY", nil, 7)
+		t:SetColorTexture(SP:SPColor("accentHi"))
+		t:Hide()
+		e[i] = t
+	end
+	e[1]:SetPoint("TOPLEFT", b, "TOPLEFT", 0, 0)
+	e[1]:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, 0)
+	e[1]:SetHeight(2)
+	e[2]:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 0)
+	e[2]:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 0)
+	e[2]:SetHeight(2)
+	e[3]:SetPoint("TOPLEFT", b, "TOPLEFT", 0, -2)
+	e[3]:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 0, 2)
+	e[3]:SetWidth(2)
+	e[4]:SetPoint("TOPRIGHT", b, "TOPRIGHT", 0, -2)
+	e[4]:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", 0, 2)
+	e[4]:SetWidth(2)
+	return e
+end
+
+-- the holder, its three Call buttons, their routers and right-click togglers, the totems panel: made once, out of a fight
 local function build(self, d)
 	if CALL.header then return CALL.header end
 	local h = CreateFrame("Frame", "ShamanPowerCallFlyout", d, "SecureHandlerBaseTemplate")
 	h:SetAllPoints(d)
 	h:EnableMouse(false)
+	local panel = PANEL.make(h)
 	for page = 1, 3 do
 		local b = CreateFrame("Button", "ShamanPowerCallFlyoutBtn" .. page, h, "SPFlyoutButtonTemplate")
 		b:Hide()
@@ -1279,21 +1986,43 @@ local function build(self, d)
 		self:SetSnippet(b, "_childupdate-show", CALL.SHOW)
 		self:SetSnippet(b, "_childupdate-assignment", CALL.ASSIGNMENT)
 		self:SetSnippet(b, "_childupdate-relayout", CALL.RELAYOUT)
-		self:SetSnippet(b, "_onleave", CALL.LEAVE)
+		self:SetSnippet(b, "_onleave", CALL.LEAVE_CALL)
 		b:SetAttribute("spFlyoutProtocol", true)
 		b:SetAttribute("isFlyoutButton", true)
 		b:SetAttribute("myTotemIndex", page)
 		b:SetAttribute("mySpell", SUMMON[page])
 		b:SetAttribute("type1", "macro")
 		b:SetAttribute("macrotext1", "/click SPCALLR" .. page)
+		-- (3.0.9.26, A149) the right-click opens this Call's totems panel (it switched, as the left-click, before)
 		b:SetAttribute("type2", "macro")
-		b:SetAttribute("macrotext2", "/click SPCALLR" .. page)
+		b:SetAttribute("macrotext2", "/click SPCALLT" .. page)
 		b.icon = _G[b:GetName() .. "Icon"]
 		b.spPage, b.spSpell = page, SUMMON[page]
+		-- lit while its panel is open (the panel's lit blue edge; (3.0.9.26, A161) drawn inside the icon)
+		b.spLitEdge = insideEdge(b)
+		-- (3.0.9.26, A158-A160) one per click: the flyout shows all three Calls, the one your bar is on lit the same way
+		-- with Highlight My Call on (its own edge: the panel's comes and goes with the panel)
+		b.spCurEdge = insideEdge(b)
 		b:HookScript("OnEnter", callTooltip)
 		b:HookScript("OnLeave", function() GameTooltip:Hide() end)
-		b:SetScript("PostClick", function(btn) SP:CallFlyoutPicked(btn.spPage) end)
+		b:SetScript("PostClick", function(btn, button)
+			if button == "RightButton" then PANEL.clicked(btn) return end
+			local was = SP:CallPage()
+			SP:CallFlyoutPicked(btn.spPage)
+			PANEL.switched(was)
+		end)
 		CALL.buttons[page] = b
+
+		local t = CreateFrame("Button", "SPCALLT" .. page, h, "SecureHandlerClickTemplate")
+		t:SetSize(1, 1)
+		t:SetPoint("CENTER", h, "CENTER")
+		t:EnableMouse(false)
+		t:RegisterForClicks("AnyUp", "AnyDown")
+		t:SetAttribute("spPage", page)
+		t:SetFrameRef("panel", panel)
+		t:SetAttribute("_onclick", CALL.TOGGLE)
+		CALL.togglers = CALL.togglers or {}
+		CALL.togglers[page] = t
 
 		local r = CreateFrame("Button", "SPCALLR" .. page, h, "SecureHandlerClickTemplate")
 		r:SetSize(1, 1)
@@ -1314,7 +2043,7 @@ local WRAPPED = { "OnEnter", "OnLeave", "OnClick" }
 local function wrap(d, h)
 	if CALL.wrapped then return end
 	SecureHandlerWrapScript(d, "OnEnter", h, CALL.WRAP_ENTER)
-	SecureHandlerWrapScript(d, "OnLeave", h, CALL.WRAP_LEAVE)
+	SecureHandlerWrapScript(d, "OnLeave", h, CALL.WRAP_LEAVE_CALL)
 	SecureHandlerWrapScript(d, "OnClick", h, CALL.WRAP_CLICK)
 	CALL.wrapped = true
 end
@@ -1325,14 +2054,18 @@ local function unwrap(d)
 end
 
 -- the Call buttons placed as the relayout snippet places them (out of a fight, and where the
--- snippets cannot run): every Call but the one on Drop All, in order, away from the screen edge
+-- snippets cannot run): every Call but the one on Drop All, in order, away from the screen edge.
+-- (3.0.9.26, A158-A160) One per click: every Call, the one your bar is on lit (litCall, above)
 local function layout(h, current)
 	local size = h:GetAttribute("flyoutButtonSize") or 28
 	local n = 0
+	local all = h:GetAttribute("spOnePer") and true or false
+	-- (A149) the totems panel open: the flyout stays open with it (its own auto-hide closes both)
+	local keep = PANEL.frame and PANEL.frame:IsShown()
 	for page = 1, 3 do
 		local b = CALL.buttons[page]
-		local on = page ~= current and b.spKnown
-		b:SetAttribute("isCurrentAssignment", page == current)
+		local on = (page ~= current or all) and b.spKnown
+		b:SetAttribute("isCurrentAssignment", page == current and not all)
 		b:SetAttribute("flyoutHidden", not b.spKnown)   -- (a Call not learned yet: never in the flyout)
 		if on then
 			local along = n * size
@@ -1347,8 +2080,9 @@ local function layout(h, current)
 				b:SetPoint("BOTTOM", h, "TOP", 0, along)
 			end
 		end
-		b:Hide()
+		if not (keep and on and b:IsShown()) then b:Hide() end
 	end
+	litCall(current)
 end
 
 -- Out of a fight: builds, wraps or unwraps, and sets every attribute the snippets read from what
@@ -1360,9 +2094,10 @@ function SP:RefreshCallFlyout()
 	CALL.pending = nil
 	local d = _G.ShamanPowerAutoDropAll
 	if not d or not self.opt then return end
-	-- the switch went off, or Drop All stopped casting the Calls: Elements back first
-	-- ((3.0.9.22) not while Call Bars keeps the bar on its first Call: ShamanPowerCallBars.lua)
-	if self:CallPage() ~= 1 and (self.opt.dropAllCallFlyout ~= true or self.opt.dropAllUsesTotemSets == false)
+	-- the switch went off: Elements back first ((3.0.9.26) not when Drop All stops casting the Calls any more: one per
+	-- click keeps the Call your bar is on) ((3.0.9.22) not while Call Bars keeps the bar on its first Call:
+	-- ShamanPowerCallBars.lua)
+	if self:CallPage() ~= 1 and self.opt.dropAllCallFlyout ~= true
 		and haveAPI() and not CALL.reverting and not (self.CallBarsMain and self:CallBarsMain()) then
 		CALL.reverting = true
 		local ok, err = pcall(self.SelectCall, self, 1)
@@ -1372,6 +2107,7 @@ function SP:RefreshCallFlyout()
 	if not self:CallFlyoutOn() then
 		unwrap(d)
 		for _, b in pairs(CALL.buttons) do b:Hide() end
+		if PANEL.frame then PANEL.frame:Hide() end
 		return
 	end
 	local h = build(self, d)
@@ -1380,9 +2116,17 @@ function SP:RefreshCallFlyout()
 	h:SetAllPoints(d)
 	local cur = self:CallPage()
 	local pages = self:KnownTotemSetPages()
-	-- how it opens: as the totem buttons' flyouts, and the click that would cast Totemic Recall
-	h:SetAttribute("OpenMenu", self:FlyoutOpensOnRightClick() and "click" or "mouseover")
-	h:SetAttribute("spOpener", d.spClickFlipped and "LeftButton" or "RightButton")
+	-- how it opens: as the totem buttons' flyouts, and the click that would cast Totemic Recall ((3.0.9.26, A161) or
+	-- Open Call Flyout in Drop All's menu: Hover, Right-Click (that same click), Shift+Click (the cast click with Shift))
+	local opens = self:CallFlyoutOpens()
+	h:SetAttribute("OpenMenu", opens == "hover" and "mouseover" or "click")
+	if opens == "shift" then
+		h:SetAttribute("spOpener", d.spClickFlipped and "RightButton" or "LeftButton")
+		h:SetAttribute("spOpenerShift", true)
+	else
+		h:SetAttribute("spOpener", d.spClickFlipped and "LeftButton" or "RightButton")
+		h:SetAttribute("spOpenerShift", nil)
+	end
 	-- which way: the totem flyouts' way
 	h:SetAttribute("flyoutButtonSize", self:TotemFlyoutButtonSize())
 	h:SetAttribute("flyoutSpacing", 0)
@@ -1405,8 +2149,23 @@ function SP:RefreshCallFlyout()
 		CALL.sets[page] = idx
 		for element = 1, 4 do
 			local name = idx and castNameFor(element, idx[element]) or ""
+			-- (3.0.9.26) the Call your bar is on: your assignments, so a main copy's rank (as the bar's button)
+			if page == cur and idx and (idx[element] or 0) > 0 and self:StoredCopyMain(element) then
+				local id = self:GetTotemSpell(element, idx[element])
+				if id then name = self:MainTotemCast(element, id, GetSpellInfo(id)) or name end
+			end
 			h:SetAttribute("p" .. page .. "e" .. element, name)
 		end
+	end
+	-- (3.0.9.26, A158-A160) one per click: each Call's one-per-click list, which the router puts on Drop All in a fight
+	-- (out of one, Drop All builds it from the assignments, which follow the Call: the same list)
+	local onePer = self:CallOnePerClick()
+	h:SetAttribute("spOnePer", onePer or nil)
+	CALL.lists = {}
+	for page = 1, 3 do
+		local steps, text = self:CallDropList(page, CALL.sets[page])
+		CALL.lists[page] = { steps = steps, text = text }
+		h:SetAttribute("seq" .. page, (onePer and text) and ("/castsequence " .. text) or nil)
 	end
 	for element = 1, 4 do
 		local tb = self.totemButtons and self.totemButtons[element]
@@ -1427,7 +2186,7 @@ function SP:RefreshCallFlyout()
 				if fb.totemIndex == 0 then
 					spell = 0
 				else
-					local id = self:GetTotemSpell(element, fb.totemIndex)
+					local id = self:GetTotemSpell(element, self:TotemBaseIndex(fb.totemIndex))   -- (3.0.9.26: a copy, its totem's)
 					spell = id and resolveInSlot(allowedInSlot(element), id)
 				end
 				m:SetAttribute("spBase", base)
@@ -1449,6 +2208,7 @@ function SP:RefreshCallFlyout()
 	end
 	layout(h, cur)
 	wrap(d, h)
+	PANEL.refresh(self, d, h)   -- (A149) the right-click's totems panel
 end
 
 function CALL.queue()
@@ -1460,6 +2220,28 @@ end
 -- what else moves the flyout: how flyouts open, the click swap, their direction and size
 for _, name in ipairs({ "UpdateTotemFlyoutEnabled", "ApplyClickSwap", "SetupTotemFlyouts", "RefreshTotemBarHelpers" }) do
 	if type(SP[name]) == "function" then hooksecurefunc(SP, name, function() CALL.queue() end) end
+end
+-- (A149) a Call's totems changed by other code (Totem Bar > Bar's Call lines, a loadout): an open panel follows now; a
+-- closed one is read again when the next fight starts (PANEL.dirty), so its first open in that fight lights the new one
+-- (WriteTotemSet runs on every Drop All refresh, mostly writing nothing: a closed panel goes by the slots really
+-- written instead, CALL.slotWritten in writeSlot)
+for _, name in ipairs({ "SetCallTotem", "WriteTotemSet" }) do
+	hooksecurefunc(SP, name, function()
+		if not PANEL.frame or InCombatLockdown() then return end
+		if PANEL.frame:IsShown() then CALL.queue() elseif name == "SetCallTotem" then PANEL.dirty = true end
+	end)
+end
+-- a pick on the bar's own flyouts (in a fight too): the open panel of the Call your bar is on lights it, and an older
+-- panel pick of that element for that Call is not saved over it when the fight ends
+if type(SP.MarkAssignedInFlyout) == "function" then
+	hooksecurefunc(SP, "MarkAssignedInFlyout", function(_, element)
+		local pk = PANEL.picks and PANEL.picks[SP:CallPage()]
+		if pk and element and InCombatLockdown() then
+			pk[element] = nil
+			if not next(pk) then PANEL.picks[SP:CallPage()] = nil end
+		end
+		if PANEL.frame and PANEL.frame:IsShown() then PANEL.paint() end
+	end)
 end
 
 -- A loadout linked to the Call the bar is on, changed in Loadouts: the bar takes it (not when the
@@ -1487,9 +2269,26 @@ end
 -- a fight's end: what changed in it (a pick, a Call) is set out again
 CALL.ev = CreateFrame("Frame")
 CALL.ev:RegisterEvent("PLAYER_REGEN_ENABLED")
-CALL.ev:SetScript("OnEvent", function()
+CALL.ev:RegisterEvent("PLAYER_REGEN_DISABLED")   -- (A149; before the lockdown: the Calls can still be read)
+CALL.ev:SetScript("OnEvent", function(_, event)
+	if event == "PLAYER_REGEN_DISABLED" then
+		-- the totems panel's lit totems for the fight, as the Calls hold them now: once the panel has been used, or when
+		-- a Call changed since the last read (PANEL.dirty); else the last read stands, and a pull costs nothing
+		if (PANEL.used or PANEL.dirty or CALL.slotWritten) and PANEL.frame and SP.opt and SP:CallFlyoutOn() then
+			PANEL.read(SP)
+		end
+		return
+	end
+	PANEL.land()   -- (A149) the panel's picks for another Call, saved
 	if CALL.pending or (SP.CallFlyoutOn and SP:CallFlyoutOn()) then CALL.queue() end
+	CALL.queueKeys()   -- (3.0.9.26) a Call's totems changed in the fight: its key's list follows now
 end)
+
+-- (3.0.9.26, A158-A160) the Call keys, SP_Ancestors / SP_Spirits and Drop All's Call icon follow (CALL.queueKeys)
+for _, name in ipairs({ "UpdateDropAllButton", "SetCallTotem", "WriteTotemSet", "SyncBoundLoadout", "ApplyEarlyCallPicks",
+	"CreateTotemSetButtons" }) do
+	if type(SP[name]) == "function" then hooksecurefunc(SP, name, function() CALL.queueKeys() end) end
+end
 
 -- ---------------------------------------------------------------------------
 -- Drop All button: cast the sets instead of the castsequence
@@ -1540,12 +2339,20 @@ function SP:DropAllTotemSetsTooltip(button)
 	GameTooltip:AddLine("Drop All Totems", 1, 0.8, 0)
 	-- (3.0.9.9) a plain click casts the Call picked on Drop All's flyout; Alt-click is always Elements
 	local cp = self:CallPage()
-	local mods = { "Click", "Shift-click", "Ctrl-click" }
-	if cp ~= 1 then mods = { "Alt-click", cp == 2 and "Click, Shift-click" or "Shift-click", cp == 3 and "Click, Ctrl-click" or "Ctrl-click" } end
+	local callFlyout = self:CallFlyoutOn()
+	-- ((3.0.9.26, A161) Open Call Flyout > Shift+Click: Shift-click opens the flyout, so it casts no Call: Call of the
+	-- Ancestors is in the flyout)
+	local shift = not (callFlyout and self:CallFlyoutOpens() == "shift") and "Shift-click" or nil
+	local mods = { "Click", shift, "Ctrl-click" }
+	if cp ~= 1 then mods = { "Alt-click", cp == 2 and (shift and "Click, Shift-click" or "Click") or shift, cp == 3 and "Click, Ctrl-click" or "Ctrl-click" } end
 	for page = 1, 3 do
 		if pages[page] then
 			GameTooltip:AddLine(" ", 1, 1, 1)
-			GameTooltip:AddLine(string.format("|cff00ccff%s:|r %s", mods[page], pageName(page)), 1, 1, 1)
+			if mods[page] then
+				GameTooltip:AddLine(string.format("|cff00ccff%s:|r %s", mods[page], pageName(page)), 1, 1, 1)
+			else
+				GameTooltip:AddLine(pageName(page), 1, 1, 1)
+			end
 			local set = self:ReadTotemSet(page)
 			for _, element in ipairs({ 1, 2, 3, 4 }) do
 				local id = set[element]
@@ -1554,14 +2361,16 @@ function SP:DropAllTotemSetsTooltip(button)
 		end
 	end
 	GameTooltip:AddLine(" ", 1, 1, 1)
-	local callFlyout = self:CallFlyoutOn()
-	local clickOpens = callFlyout and self:FlyoutOpensOnRightClick()
-	if clickOpens then
-		GameTooltip:AddLine("|cff00ccffRight-click:|r Pick another Call", 1, 1, 1)
+	-- ((3.0.9.26, A161) the click Open Call Flyout picked: Right-Click takes Totemic Recall's click, Shift+Click Shift's)
+	local opens = callFlyout and self:CallFlyoutOpens()
+	local openClick = callFlyout and self:CallFlyoutOpenClick()
+	if opens == "right" then
+		GameTooltip:AddLine("|cff00ccff" .. openClick .. ":|r Pick another Call", 1, 1, 1)
 	elseif known(RECALL) then
 		GameTooltip:AddLine("|cff00ccffRight-click:|r " .. (spellName(RECALL) or "Totemic Recall"), 1, 1, 1)
 	end
-	if callFlyout and not clickOpens then GameTooltip:AddLine("Hover to pick another Call", 0.5, 0.5, 0.5) end
+	if opens == "shift" then GameTooltip:AddLine("|cff00ccff" .. openClick .. ":|r Pick another Call", 1, 1, 1) end
+	if opens == "hover" then GameTooltip:AddLine("Hover to pick another Call", 0.5, 0.5, 0.5) end
 	if callFlyout then GameTooltip:AddLine("Your totems follow the Call you pick", 0.5, 0.5, 0.5) end
 	if self.opt.totemSetsSyncAssignments ~= false then
 		GameTooltip:AddLine(pageName(1) .. " follows your assignments", 0.5, 0.5, 0.5)

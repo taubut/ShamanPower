@@ -316,9 +316,10 @@ end
 local KEY_SPELLS = { 324, 24398, 974, 36936, 20608, 16188, 16190, 30823, 16166, 17364 }
 local CVARS = { "countdownForCooldowns", "ActionButtonUseKeyDown", "useUiScale", "uiScale", "nameplateShowEnemyTotems",
 	"nameplateShowFriendlyTotems", "nameplateShowFriendlyPlayers", "nameplateShowFriendlyPlayerMinions", "addonProfilerEnabled",
-	-- (3.0.9.13) sound: ShamanPower's volume sliders play on the Dialog channel
+	-- (3.0.9.13) sound: ShamanPower's volume sliders play on the Dialog channel (3.0.9.26: on Ambience with Dialog off)
 	"Sound_EnableAllSound", "Sound_EnableSFX", "Sound_EnableDialog", "Sound_EnableMusic", "Sound_EnableAmbience",
-	"Sound_MasterVolume", "Sound_SFXVolume", "Sound_DialogVolume", "Sound_MusicVolume", "Sound_EnableSoundWhenGameIsInBG",
+	"Sound_MasterVolume", "Sound_SFXVolume", "Sound_DialogVolume", "Sound_AmbienceVolume", "Sound_MusicVolume",
+	"Sound_EnableSoundWhenGameIsInBG",
 	"nameplateShowAll", "nameplateShowEnemies", "nameplateShowFriends", "nameplateShowEnemyMinions", "nameplateShowEnemyGuardians",
 	"autoSelfCast", "SpellQueueWindow", "showTargetOfTarget", "doNotFlashLowHealthWarning", "ffxGlow",
 	"addonCombatRestrictionsForced", "addonEncounterRestrictionsForced" }
@@ -861,7 +862,8 @@ function Z.frames()
 	-- every ShamanPower frame by its global name: S/s shown, V/v visible, a its alpha, off = off the screen
 	local list, n = {}, 0
 	for k, v in pairs(_G) do
-		if type(k) == "string" and (k:find("^ShamanPower") or k:find("^SPFM") or k:find("^SPCALL")) and type(v) == "table"
+		if type(k) == "string" and (k:find("^ShamanPower") or k:find("^SPFM") or k:find("^SPCALL") or k:find("^SPCTB"))
+			and type(v) == "table"
 			and not isSecret(v) and type(rawget(v, 0)) == "userdata" and v.IsObjectType then
 			local ok, isFrame = pcall(v.IsObjectType, v, "Frame")
 			if ok and isFrame then

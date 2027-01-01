@@ -38,7 +38,8 @@ GetMultiCastTotemSpells = function(wowSlot)
 	return unpack(list)
 end
 local wraps, unwraps = 0, 0
-SecureHandlerWrapScript = function(...) wraps = wraps + 1 end
+-- (Drop All's own: the Call totems panel wraps its totem buttons too, 3.0.9.26)
+SecureHandlerWrapScript = function(f) if f == _G.ShamanPowerAutoDropAll then wraps = wraps + 1 end end
 SecureHandlerUnwrapScript = function(...) unwraps = unwraps + 1 end
 for _, id in ipairs({ 66842, 66843, 66844, 36936 }) do was.known[id] = A.known[id]; A.known[id] = true end
 for _, k in ipairs({ "dropAllCallFlyout", "dropAllUsesTotemSets", "totemSetsSyncAssignments", "showTotemFlyouts" }) do was.opt[k] = SP.opt[k] end

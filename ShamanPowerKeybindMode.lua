@@ -28,6 +28,7 @@ local GetSpellInfo = GetSpellInfo
 
 local ACTIVE = false
 local capture, topBar, topText, hoverLine   -- built on first use
+local wheelRow               -- (3.0.9.26) the Totem Wheels row under the bar, made the first time the mode opens
 local overlays = {}          -- [button frame] = overlay frame
 local entries = {}           -- this session's bindable buttons: { frame, action, label }
 local byFrame = {}           -- [button frame] = entry
@@ -86,6 +87,8 @@ local function collect()
 	end
 	-- (3.0.9.24) Show Extra Totem Bars: each bar's Drop All (its Call's key), totems and flyout totems
 	for _, it in ipairs(SP.CallBarKeyButtons and SP:CallBarKeyButtons() or {}) do add(it[1], it[2], it[3]) end
+	-- (3.0.9.26) the Reactive Totems Bar: each alert's own key, or in Cast the Totem a key on the button that casts it
+	for _, it in ipairs(SP.ReactiveBarKeyButtons and SP:ReactiveBarKeyButtons() or {}) do add(it[1], it[2], it[3]) end
 	add(_G["ShamanPowerEarthShieldBtn"], "SHAMANPOWER_EARTH_SHIELD", "Earth Shield")   -- (Compact: the Earth Shield line)
 	-- Compact's Your Shield Line: its own binding action, so the core's override click presses the
 	-- click that casts (SetupKeybindings, KeyMouseButton). Only while the line is on: off, its key does nothing
@@ -110,7 +113,8 @@ local function collect()
 		for _, btn in ipairs(flyout and flyout.allButtons or {}) do
 			local name = btn:GetName()
 			if name and btn.totemIndex and btn.totemIndex > 0 then
-				local spell = btn.spellID and GetSpellInfo(btn.spellID) or btn:GetAttribute("mySpell")
+				-- (3.0.9.26) a copy of a totem (Also Show): named with its rank, as it casts
+				local spell = (btn.spCopyRank and btn:GetAttribute("mySpell")) or (btn.spellID and GetSpellInfo(btn.spellID)) or btn:GetAttribute("mySpell")
 				add(btn, "CLICK " .. name .. ":" .. cast, spell or (ELEMENT_NAMES[element] .. " flyout totem"))
 			end
 		end
@@ -132,6 +136,14 @@ local function collect()
 				local spell = btn.spellName or (btn.spellID and GetSpellInfo(btn.spellID))
 				add(btn, "CLICK " .. name .. ":LeftButton", spell or name)
 			end
+		end
+	end
+	-- (3.0.9.26, mockup A151) each Totem Wheel's tile in the row under the bar: the wheel's own key action (Wheels 1-4
+	-- their Bindings.xml actions, an added wheel a CLICK binding on its button), named by the wheel's name
+	for _, t in ipairs(wheelRow and wheelRow.spOn and wheelRow.tiles or {}) do
+		if t.spOn then
+			add(t, t.spAction, t.spLabel)
+			if byFrame[t] then byFrame[t].wheel = true end
 		end
 	end
 end
@@ -164,7 +176,15 @@ local function bindKey(entry, key)
 	end
 	if ok and previous and previous ~= "" and previous ~= entry.action then
 		local was = GetBindingText and GetBindingText(previous, "BINDING_NAME_") or previous
-		print("|cff0070ddShamanPower|r: " .. key .. " was " .. tostring(was) .. "; it now casts " .. entry.label .. ".")
+		-- (3.0.9.26) an added Totem Wheel's CLICK action by the wheel's name
+		local named = SP.KeyActionNames and SP.KeyActionNames[previous]
+		if named then
+			local okName, n = pcall(named)
+			if okName and n then was = n end
+		end
+		-- (a wheel's tile opens its wheel: "does", as the wheels' key boxes say it)
+		print("|cff0070ddShamanPower|r: " .. key .. " was " .. tostring(was) .. "; it now " .. (entry.wheel and "does" or "casts")
+			.. " " .. entry.label .. ".")
 	end
 end
 
@@ -214,6 +234,7 @@ local function refreshOverlays()
 			o:ClearAllPoints()
 			o:SetAllPoints(e.frame)
 			o:SetFrameStrata("TOOLTIP")
+			if e.wheel then o:SetFrameLevel(e.frame:GetFrameLevel() + 2) end   -- (over its tile in the row, itself TOOLTIP)
 			paintOverlay(e)
 			o:Show()
 		else
@@ -414,6 +435,102 @@ local function fitBar()
 	topBar:SetHeight(math.max(56, h))
 end
 
+-- (3.0.9.26, mockup A151, the owner's pick A) the TOTEM WHEELS row right under the bar, as wide as it, in its navy and
+-- 1.5 px edge: a wheel is a hidden button that only shows while its key is held, so each wheel the player has (Wheels
+-- 1-4 and any added with + Add a Wheel, in order) gets a tile here to point at: its first totem's icon (none yet: the
+-- bar's empty-slot art), its name under it (wrapped, never cut). collect() makes each tile one more entry, so it lights,
+-- binds, clears and restores exactly as any button. Made the first time the mode opens; no wheels (the Totem Wheel
+-- module off or not loaded): no row. Shown and hidden with the bar.
+local WHEEL_TILE, WHEEL_COL, WHEEL_PAD = 36, 66, 10
+local function layoutWheelRow()
+	local WH = SP.Wheels
+	local on = WH and WH.Ids and WH.Action and WH.Name and WH.Cfg and true or false
+	if on and WH.ModuleOn and not WH.ModuleOn() then on = false end
+	if not on then
+		if wheelRow then wheelRow.spOn = nil; wheelRow:Hide() end
+		return
+	end
+	local row = wheelRow
+	if not row then
+		row = CreateFrame("Frame", "ShamanPowerKeybindWheels", UIParent)
+		row:SetFrameStrata("TOOLTIP")
+		row:SetFrameLevel(50)   -- (the bar's level)
+		row:EnableMouse(true)
+		row:Hide()
+		local bg = row:CreateTexture(nil, "BACKGROUND")
+		bg:SetAllPoints(row)
+		bg:SetColorTexture(SP:SPColor("windowBg", 0.95))
+		SP:SPMakeBorder(row, "border", 1.5)
+		row.title = row:CreateFontString(nil, "OVERLAY")
+		SP:SetSPFont(row.title, "labels", 10, "")
+		row.title:SetTextColor(SP:SPColor("textDim"))
+		row.title:SetText("TOTEM WHEELS")
+		row.tiles = {}
+		wheelRow = row
+	end
+	row:ClearAllPoints()
+	row:SetPoint("TOPLEFT", topBar, "BOTTOMLEFT", 0, -4)
+	row:SetPoint("TOPRIGHT", topBar, "BOTTOMRIGHT", 0, -4)
+	local width = topBar:GetWidth()
+	local x0 = 14 + math.ceil(row.title:GetStringWidth() or 0) + 16
+	local x, y, lineH = x0, WHEEL_PAD, 0
+	local ids = WH.Ids()
+	local art = SP.FlyoutArrowArt
+	for k, w in ipairs(ids) do
+		local t = row.tiles[k]
+		if not t then
+			t = CreateFrame("Frame", nil, row)
+			t:SetSize(WHEEL_TILE, WHEEL_TILE)
+			t:EnableMouse(true)
+			t:SetScript("OnMouseDown", function(_, button) onMouseButton(nil, button) end)   -- (a mouse's side buttons bind here too)
+			t.icon = t:CreateTexture(nil, "ARTWORK")
+			t.icon:SetAllPoints(t)
+			t.name = row:CreateFontString(nil, "OVERLAY")
+			SP:SetSPFont(t.name, "labels", 10, "")
+			t.name:SetJustifyH("CENTER")
+			t.name:SetWordWrap(true)
+			if t.name.SetNonSpaceWrap then t.name:SetNonSpaceWrap(true) end   -- (a long word wraps too: never cut short)
+			t.name:SetWidth(WHEEL_COL - 4)
+			t.name:SetPoint("TOP", t, "BOTTOM", 0, -4)
+			row.tiles[k] = t
+		end
+		local first = WH.Cfg(w).totems[1]
+		if first and WH.KeyIcon then
+			t.icon:SetTexture(WH.KeyIcon(first))
+			t.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+		elseif art and art.empty then
+			local c = art.empty[1]
+			t.icon:SetTexture(art.texture)
+			t.icon:SetTexCoord(c[1], c[2], c[3], c[4])
+		end
+		t.name:SetText(WH.Name(w))
+		t.name:SetTextColor(SP:SPColor("text"))
+		local nameH = math.ceil(t.name:GetStringHeight() or 0)
+		local h = WHEEL_TILE + 4 + nameH
+		-- the name is part of the tile: pointing at it lights the tile, as on the settings pages' icon rows
+		local side = (WHEEL_COL - 4 - WHEEL_TILE) / 2
+		if t.SetHitRectInsets then t:SetHitRectInsets(-side, -side, 0, -(4 + nameH)) end
+		if x > x0 and x + WHEEL_COL > width - 12 then x, y, lineH = x0, y + lineH + 8, 0 end   -- (a new line of tiles)
+		t:ClearAllPoints()
+		t:SetPoint("TOPLEFT", row, "TOPLEFT", x + (WHEEL_COL - WHEEL_TILE) / 2, -y)
+		t.spAction, t.spLabel, t.spOn = WH.Action(w), WH.Name(w), true
+		t:Show()
+		t.name:Show()
+		lineH = math.max(lineH, h)
+		x = x + WHEEL_COL
+	end
+	for k = #ids + 1, #row.tiles do
+		local t = row.tiles[k]
+		t.spOn = nil
+		t:Hide()
+		t.name:Hide()
+	end
+	row.title:ClearAllPoints()
+	row.title:SetPoint("LEFT", row, "TOPLEFT", 14, -(WHEEL_PAD + WHEEL_TILE / 2))
+	row:SetHeight(y + lineH + WHEEL_PAD)
+	row.spOn = true
+end
+
 -- Hide Out of Combat and Hide When No Totems really hide the totem bar, and the
 -- mode is out of combat only: put back on screen what that rule hid (the same
 -- pieces it shows) for the length of the mode, and keep the rule out of it
@@ -471,6 +588,7 @@ function Leave(save, why)
 	if PAD_KEYS and capture.EnableGamePadButton then capture:EnableGamePadButton(false) end
 	capture:Hide()
 	topBar:Hide()
+	if wheelRow then wheelRow:Hide() end   -- (3.0.9.26: the Totem Wheels row)
 	hideOverlays()
 	-- a fight starting lands here before the lockdown, so the bar can still hide
 	if barShown then
@@ -503,6 +621,7 @@ function SP:SetKeybindMode(on)
 	if not isShaman() then print("|cff0070ddShamanPower|r: Keybind Mode is for shamans' totem and cooldown buttons.") return end
 	if InCombatLockdown() then print("|cff0070ddShamanPower|r: Leave combat before opening Keybind Mode.") return end
 	build()
+	layoutWheelRow()   -- (3.0.9.26: its tiles are entries too; shown with the bar, below)
 	collect()
 	if #entries == 0 then print("|cff0070ddShamanPower|r: No ShamanPower buttons are available for keybinds. Is the Totem Bar shown?") return end
 	ACTIVE = true
@@ -518,12 +637,39 @@ function SP:SetKeybindMode(on)
 	capture:SetPropagateKeyboardInput(false)
 	if PAD_KEYS and capture.EnableGamePadButton then capture:EnableGamePadButton(true) end
 	topBar:Show()
+	if wheelRow and wheelRow.spOn then wheelRow:Show() end
 	setHoverLine()
 	fitBar()
 	refreshOverlays()
 end
 
 function SP:ToggleKeybindMode() self:SetKeybindMode(not ACTIVE) end
+
+-- (3.0.9.26) the wheels changed while the mode is open (a wheel added, deleted or renamed in settings, another
+-- profile; ShamanPower_TotemWheel's WH.Changed calls this): the row and its entries made again, so a deleted wheel's
+-- tile is gone and can never bind a key to a wheel that no longer exists
+function SP:KeybindModeWheelsChanged()
+	if not ACTIVE then return end
+	-- a key that was on a wheel that's gone now: Cancel leaves it unbound (never back on a dead wheel, which the next
+	-- + Add a Wheel would take over with its id)
+	local WH = SP.Wheels
+	if WH and WH.Ids then
+		local live = {}
+		for _, w in ipairs(WH.Ids()) do live["CLICK ShamanPowerWheel" .. w .. ":LeftButton"] = true end
+		for key, action in pairs(changed) do
+			if type(action) == "string" and action:match("^CLICK ShamanPowerWheel%d+:") and not live[action] then
+				changed[key] = ""
+			end
+		end
+	end
+	layoutWheelRow()
+	if wheelRow then wheelRow:SetShown(wheelRow.spOn and true or false) end
+	collect()
+	if hovered then hovered = byFrame[hovered.frame] end   -- (the same button's new entry; a tile gone: none)
+	hideOverlays()
+	refreshOverlays()
+	setHoverLine()
+end
 
 -- ---------------------------------------------------------------------------
 -- (3.0.9.20, the owner: "sounds awful to make a player go out of my settings to do that one bind", then "cant you just
@@ -558,20 +704,36 @@ end
 
 local function withMods(key) return chord(key) end
 
--- one key for the action (as in Keybind Mode): the new key, then its old keys let go; saved
+-- (3.0.9.26) a CLICK action's name for the chat line (an added Totem Wheel's: its own name); others: WoW's own
+SP.KeyActionNames = SP.KeyActionNames or {}
+local function actionName(action)
+	local named = SP.KeyActionNames[action]
+	if named then
+		local ok, n = pcall(named)
+		if ok and n then return n end
+	end
+	return _G["BINDING_NAME_" .. action] or action
+end
+
+-- one key for the action (as in Keybind Mode): the new key, then its old keys let go; saved. (3.0.9.26) A CLICK
+-- action ("CLICK <button>:<mouse button>", an added Totem Wheel) binds as Keybind Mode's flyout keys do
 function SP:BindActionKey(action, key)
 	if InCombatLockdown() or type(action) ~= "string" or type(key) ~= "string" then return false end
 	local old = { GetBindingKey(action) }
 	local previous = GetBindingAction(key)
-	if not SetBinding(key, action) then return false end
+	local ok
+	local clickName, clickMouse = action:match("^CLICK (.-):(.+)$")
+	if clickName then ok = SetBindingClick(key, clickName, clickMouse) else ok = SetBinding(key, action) end
+	if not ok then return false end
 	for _, k in ipairs(old) do
 		if k ~= key then SetBinding(k) end
 	end
 	SaveBindings(GetCurrentBindingSet())
 	if previous and previous ~= "" and previous ~= action then
-		local was = GetBindingText and GetBindingText(previous, "BINDING_NAME_") or previous
+		local was = SP.KeyActionNames[previous] and actionName(previous)
+			or (GetBindingText and GetBindingText(previous, "BINDING_NAME_")) or previous
 		print("|cff0070ddShamanPower|r: " .. key .. " was " .. tostring(was) .. "; it now does "
-			.. tostring(_G["BINDING_NAME_" .. action] or action) .. ".")
+			.. tostring(actionName(action)) .. ".")
 	end
 	settingsChanged()
 	return true
@@ -660,7 +822,7 @@ do
 			order = 0.25,
 			type = "execute",
 			name = "Keybind Mode (hover and press a key)",
-			desc = "Set keys for the Totem Bar, Drop All, Cooldown Bar and flyout totems. Hover a highlighted button and press a key, with Shift, Ctrl or Alt if wanted. Escape over a button clears its key. Done saves; Cancel restores your previous keys. Out of combat only. Also: /sp bind",
+			desc = "Set keys for the Totem Bar, Drop All, Cooldown Bar, flyout totems and Totem Wheels. Hover a highlighted button and press a key, with Shift, Ctrl or Alt if wanted. Escape over a button clears its key. Done saves; Cancel restores your previous keys. Out of combat only. Also: /sp bind",
 			hidden = function() return not isShaman() end,
 			func = function() SP:SetKeybindMode(true) end,
 		}

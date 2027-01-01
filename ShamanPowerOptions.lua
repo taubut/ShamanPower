@@ -1668,7 +1668,7 @@ ShamanPower.options = {
 					args = {
 						hideInTown = {
 							order = 1, type = "toggle", name = "Out Of The Way", width = 1.5,
-							desc = "Out of a fight, not inside a dungeon, raid or battleground, and with no enemy targeted (red or yellow: anything you can attack), ShamanPower's displays get out of the way: in a city or an inn, or anywhere (Where, below). Any one of those brings them back at once.",
+							desc = "Out of a fight, not inside a dungeon, raid or battleground, and with no enemy targeted (red or yellow: anything you can attack), ShamanPower's displays get out of the way: in a city or an inn, or anywhere (Where, below). Any one of those brings them back at once, and so do the Show switches below: any target, the mouse over them, one of your totems down.",
 							get = function() return ShamanPower.opt.hideInTown == true end,
 							set = function(_, v)
 								if v then ShamanPower.opt.hideInTown = true else ShamanPower.opt.hideInTown = nil end
@@ -1677,11 +1677,53 @@ ShamanPower.options = {
 						},
 						townWhere = {
 							order = 1.5, type = "select", name = "Where", width = 1.5,
-							desc = "In A City Or Inn: only while you are resting there. Anywhere Outside A Fight: wherever you are, as long as you have no enemy targeted and are not in a fight or an instance.",
+							desc = "In A City Or Inn: only while you are resting there. Anywhere Outside A Fight: wherever you are, as long as you have no enemy targeted and are not in a fight or an instance. The Show switches below bring them back at more times.",
 							values = { town = "In A City Or Inn", anywhere = "Anywhere Out of Combat" }, sorting = { "town", "anywhere" },
 							disabled = function() return ShamanPower.opt.hideInTown ~= true end,
 							get = function() return ShamanPower.opt.townWhere or "town" end,
 							set = function(_, v) ShamanPower.opt.townWhere = v; ShamanPower:TownRefresh(true) end,
+						},
+						-- (3.0.9.26, Hot Dork) three more times the displays come back, each its own switch, off to start
+						townShowAnyTarget = {
+							order = 1.6, type = "toggle", name = "Show When I Target Anyone", width = "full",
+							desc = "Bring the displays back while you have anyone targeted: an enemy, a friend or yourself.",
+							disabled = function() return ShamanPower.opt.hideInTown ~= true end,
+							get = function() return ShamanPower.opt.townShowAnyTarget == true end,
+							set = function(_, v)
+								if v then ShamanPower.opt.townShowAnyTarget = true else ShamanPower.opt.townShowAnyTarget = nil end
+								ShamanPower:TownRefresh(true)
+							end,
+						},
+						townShowMouseover = {
+							order = 1.7, type = "toggle", name = "Show When I Mouse Over Them", width = "full",
+							desc = function()
+								-- (the Controller Bar is WoW: Forever's; the Earth Shield Tracker where Earth Shield is)
+								local list = "the totem bar, the Cooldown Bar, the Loadout Bar"
+								local ctl = SPCompat and SPCompat.FOREVER
+								local es = not ShamanPower.ESTrackerUnavailable
+								if ctl and es then list = list .. ", the Controller Bar and the Earth Shield Tracker"
+								elseif ctl then list = list .. " and the Controller Bar"
+								elseif es then list = list .. " and the Earth Shield Tracker"
+								else list = "the totem bar, the Cooldown Bar and the Loadout Bar" end
+								return "Bring a faded display back to full while the mouse is over it. Needs Hide or Fade set to Fade:"
+									.. " a hidden display can't be moused over. Works on the displays you can click: " .. list .. "."
+							end,
+							disabled = function() return ShamanPower.opt.hideInTown ~= true or (ShamanPower.opt.townHow or "hide") ~= "fade" end,
+							get = function() return ShamanPower.opt.townShowMouseover == true end,
+							set = function(_, v)
+								if v then ShamanPower.opt.townShowMouseover = true else ShamanPower.opt.townShowMouseover = nil end
+								ShamanPower:TownRefresh(true)
+							end,
+						},
+						townShowTotems = {
+							order = 1.8, type = "toggle", name = "Show While One of My Totems Is Down", width = "full",
+							desc = "Bring the displays back while any of your totems is down.",
+							disabled = function() return ShamanPower.opt.hideInTown ~= true end,
+							get = function() return ShamanPower.opt.townShowTotems == true end,
+							set = function(_, v)
+								if v then ShamanPower.opt.townShowTotems = true else ShamanPower.opt.townShowTotems = nil end
+								ShamanPower:TownRefresh(true)
+							end,
 						},
 						townHow = {
 							order = 2, type = "select", name = "Hide or Fade", width = 1.5,
@@ -2809,6 +2851,37 @@ ShamanPower.options = {
 								ShamanPower:PositionActiveOverlays()
 							end
 						},
+						-- (3.0.9.26, KoDu on Discord 12-02 and 12-23: the dropped totem's icon sat on the duration bar) the
+						-- indicator further out from its button, the way it pops out; 0 (unset) = right next to it, as before
+						activeOverlayDistance = {
+							order = 1.35,
+							type = "range",
+							name = "Dropped Totem Indicator Distance",
+							desc = AvailableShieldNotes(WithNotes("How far the indicator for a dropped, non-assigned totem"
+								.. " (and the Earth Shield one) sits from its button, in pixels, the way Dropped Totem Indicator"
+								.. " Position points. Move it out past a duration bar, its time or a pulse bar on that side."
+								.. " At 0 it sits right next to its button.",
+								CompactOn, "Compact style is on: it has no separate dropped-totem indicator"
+									.. " (the line is whatever is down), so this does nothing right now.",
+								function() return not CompactOn() and ShamanPower.opt.activeTotemAsMain end, "TotemTimers Style or Single Totem is on: the dropped totem is shown on the button itself, so only the Earth Shield indicator uses this.",
+								function() return not CompactOn() and ShamanPower.opt.dynamicTotemMode end,
+								"Dynamic Mode is on: whatever you drop becomes the assigned totem,"
+									.. " so there is never a separate dropped-totem indicator to place.")),
+							width = 1.4,
+							min = 0, max = 60, step = 1,
+							disabled = function(info)
+								return CompactOn()
+							end,
+							get = function(info)
+								return tonumber(ShamanPower.opt.activeOverlayDistance) or 0
+							end,
+							set = function(info, val)
+								val = math.floor((tonumber(val) or 0) + 0.5)
+								if val < 0 then val = 0 end
+								ShamanPower.opt.activeOverlayDistance = val
+								ShamanPower:PositionActiveOverlays()
+							end
+						},
 						cdbarLayout = {
 							order = 1.5,
 							type = "select",
@@ -3514,6 +3587,8 @@ ShamanPower.options = {
 							end,
 							set = function(info, val)
 								ShamanPower.opt.totemBarPadding = val
+								-- (3.0.9.26, sayanel on Discord 12-18) laid out solo too: UpdateRoster lays the bar out only in a group
+								ShamanPower:UpdateLayout()
 								ShamanPower:UpdateRoster()
 							end
 						},
@@ -4275,8 +4350,9 @@ ShamanPower.options = {
 							type = "description",
 							name = "|cff888888Set WoW's Dialog volume to 100% to use this volume slider.|r",
 							width = "full",
-							-- WoW: Forever plays this built-in sound at its own volume, without Dialog
-							hidden = function() return SPCompat.FOREVER end,
+							-- (3.0.9.26) never shown: the slider works whether WoW's Dialog sound is on or off, at any
+							-- Dialog volume (PlaySoundWithVolume sets the channel's volume itself, Ambience with Dialog off)
+							hidden = true,
 						},
 						raidCDShowButtonAnimation = {
 							order = 6,
@@ -7013,6 +7089,7 @@ ShamanPower.options = {
 							type = "description",
 							name = "|cff888888Must have Dialog sound at 100% for this slider to work.|r",
 							width = "full",
+							hidden = true,   -- (3.0.9.26) no longer true: the slider works with Dialog on or off
 						},
 						reactive_font_outline = {
 							order = 14.6,
@@ -7465,6 +7542,7 @@ ShamanPower.options = {
 							type = "description",
 							name = "|cff888888Must have Dialog sound at 100% for this slider to work.|r",
 							width = "full",
+							hidden = true,   -- (3.0.9.26) no longer true: the slider works with Dialog on or off
 						},
 						alerts_header_totems = {
 							order = 20,
@@ -8261,6 +8339,7 @@ ShamanPower.options = {
 							type = "description",
 							name = "|cff888888Must have Dialog sound at 100% for this slider to work.|r",
 							width = "full",
+							hidden = true,   -- (3.0.9.26) no longer true: the slider works with Dialog on or off
 						},
 						tremor_header_commands = {
 							order = 40,
@@ -9170,7 +9249,10 @@ ShamanPower.options = {
 								function() return ShamanPower.FlyoutOpensOnRightClick and ShamanPower:FlyoutOpensOnRightClick() end,
 									"\"Flyout Requires Right-Click\" is on and takes the right-click first, so this does nothing right now.",
 								function() return ShamanPower.KnownShieldCount and ShamanPower:KnownShieldCount() < 2 end,
-									"You know only one of the two shields right now, so there is nothing to switch to yet."),
+									"You know only one of the two shields right now, so there is nothing to switch to yet.",
+								-- (3.0.9.26) Cooldown Bar > Clicks
+								function() return ShamanPower.ShieldRemoveClickActive and ShamanPower:ShieldRemoveClickActive() end,
+									"\"Right-Click Removes Your Shield\" (Cooldown Bar > Clicks) is on and takes the right-click first, so this does nothing right now."),
 							width = "full",
 							hidden = function() return not ShamanPower.opt.showCooldownBar or ShamanPower.opt.cdbarShowShields == false end,
 							disabled = function() return not isShaman end,
@@ -10840,6 +10922,7 @@ do
 	end
 	RefreshAfter(mode.activeTotemAsMain)
 	RefreshAfter(pages.layout_section.args.activeOverlayDirection)
+	RefreshAfter(pages.layout_section.args.activeOverlayDistance)
 	for _, name in ipairs({ "duration_bar_position", "duration_bar_height",
 		"show_duration_text", "duration_text_size" }) do
 		RefreshAfter(duration[name])
@@ -12133,19 +12216,22 @@ do
 			if not (SP.HasTotemSets and SP:HasTotemSets()) then why = "You haven't learned a Call yet."
 			elseif SP:FlyoutBoxMode() then why = "Blizzard-Style Flyout Arrows is on."
 			elseif not SP.opt.showTotemFlyouts then why = "Show Totem Flyouts is off."
-			elseif SP.opt.dropAllUsesTotemSets == false then why = "Drop All Casts Call of the Elements is off."
 			elseif SP.CallBarsMain and SP:CallBarsMain() then why = "Show Extra Totem Bars is on, so each Call has its own Drop All."
 			end
+			-- (3.0.9.26, A158-A160) with Drop All Casts Call of the Elements off too: the Call's totems one per click
 			return "Drop All opens a flyout of your other Calls, like the totem flyouts: on hover, or on right-click with Flyout"
-				.. " Requires Right-Click on (then a right-click on Drop All doesn't cast Totemic Recall). Pick a Call and Drop All"
+				.. " Requires Right-Click on (then a right-click on Drop All doesn't cast Totemic Recall). Open Call Flyout in"
+				.. " Drop All's right-click menu picks Hover, Right-Click or Shift+Click for it alone. Pick a Call and Drop All"
 				.. " casts it from then on, and your four totems follow it: a totem you pick in an element's flyout becomes that"
-				.. " Call's totem. Call of the Elements stays as it is meanwhile. Works in fights too. Not with Blizzard-Style"
+				.. " Call's totem. With Drop All Casts Call of the Elements off, Drop All drops the Call's totems one per click"
+				.. " instead, and the flyout shows all three Calls (Highlight My Call in Drop All's right-click menu lights yours)."
+				.. " Call of the Elements stays as it is meanwhile."
+				.. " Works in fights too. Right-click a Call in the flyout to pick its four totems. Not with Blizzard-Style"
 				.. " Flyout Arrows. Change it out of combat." .. (why and ("\n\nCan't change right now: " .. why) or "")
 		end,
 		hidden = function() return not SPCompat.FOREVER end,
 		disabled = function()
 			return not (SP.HasTotemSets and SP:HasTotemSets()) or SP:FlyoutBoxMode() or not SP.opt.showTotemFlyouts
-				or SP.opt.dropAllUsesTotemSets == false
 				or (SP.CallBarsMain and SP:CallBarsMain() ~= nil)   -- (3.0.9.24: it does nothing while extra bars show)
 		end,
 		get = function() return SP.opt.dropAllCallFlyout == true end,
@@ -12481,7 +12567,7 @@ do
 	group("cooldownbar_appearance", "Cooldown Bar", 1.2)
 	group("flyout_appearance", "Flyouts", 1.3)
 	group("appearance_resets", "Shared Resets", 1.4)
-	move("layout_section", "totembar_appearance", { "layout", "activeOverlayDirection" })
+	move("layout_section", "totembar_appearance", { "layout", "activeOverlayDirection", "activeOverlayDistance" })
 	-- (3.0.9.22, mockup A122; Turtle on Discord 11-29, the owner 12-04) Call Bars, WoW: Forever: a bar for each Call
 	-- ticked, the totem bar being the first (ShamanPowerCallBars.lua). Placeholder names until the owner picks.
 	-- (the owner 12-05: "ITS OWN SECTION ABOVE TOTEM ROWS") its own section on Totem Bar > Style, right above Totem
@@ -12691,7 +12777,7 @@ do
 		}, names = { buffscale = "Scale", totemBarOpacity = "Opacity", totemBarPadding = "Button Spacing",
 			hide_totem_bar_frame = "Hide Background" } },
 		{ header = "behaviour_header", name = "Behavior", keys = {
-			"totemBarFullOpacityWhenActive", "totemBarFadeNoTotem", "totemBarFadeNoTotemOpacity", "activeOverlayDirection",
+			"totemBarFullOpacityWhenActive", "totemBarFadeNoTotem", "totemBarFadeNoTotemOpacity", "activeOverlayDirection", "activeOverlayDistance",
 		} },
 	})
 	SP.OrderSettingsBands(pages.cooldownbar_appearance, {
@@ -13708,7 +13794,8 @@ do
 	local CDBAR_ICONS_SEARCH = "Items: Lightning Shield, Water Shield, Totemic Call, Totemic Recall, Reincarnation, Ankh,"
 		.. " Nature's Swiftness, Mana Tide Totem, Bloodlust, Heroism, Weapon Imbue, Shamanistic Rage, Elemental Mastery,"
 		.. " Lightning Mastery, Rage of the Farseer, Totemic Projection, Riptide, Grounding Totem. Click an item to show or hide it on the bar, right-click it for its"
-		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, Only When Missing, Only When Almost Ready,"
+		.. " settings, drag it to change its place (the bar's order). Show: Only When Running Out, Only When Missing,"
+		.. " Count Oils and Stones as Your Imbue, Only When Almost Ready,"
 		.. " Then Hide Again, Until Used; Running Out At, Almost Ready At (seconds). Where: Cooldown Bar or Totem Bar."
 		.. " Look: Button Style (Same As The Totem Bar), Sweep (Radial, Vertical - Grays Out, Vertical - Fills Back In or"
 		.. " None), Sweep Direction, Progress Bar, Progress Bar Color (Spell Color), Time Left On The Icon, Ankh Count."
@@ -13717,6 +13804,7 @@ do
 		.. " Missing, Running Out, Time Turns Red While Running Out, Test This Item's Effects. Clicks: Right-Click Casts"
 		.. " Your Other Shield. Flyout: Cooldown Flyout Direction, Icon Size, Opacity. Keybind: Set Keys In Keybind Mode."
 		.. " Copy Settings, Paste Settings, Copy Settings To, Copy To All Items, Hide This Item, Reset This Item."
+		.. " Add an Item or Spell (your own, by name or ID, clickable), Remove From the Cooldown Bar."
 	local args = {
 		cdbarIcons = { type = "description", width = "full", name = " ", desc = function()
 			-- (Totemic Recall, or WoW: Forever's Totemic Call, on the totem bar: its icon is on Totem Bar > Bar, and the
@@ -13765,6 +13853,77 @@ do
 				.. " show. Reincarnation can't be cast with a click, so it never lights up.",
 			get = function() return SP.opt.cdbarMouseoverHighlight == true end,
 			set = function(_, v) SP.opt.cdbarMouseoverHighlight = v and true or nil; SP:ApplyCdbarHighlight() end,
+		},
+		-- (3.0.9.26, Hot Dork on Discord 12-19) the shield and imbue buttons click like the totem bar's (Totem Bar >
+		-- Clicks: Right-Click Pulls That Totem Back; the totem flyouts' cast and assign clicks). Each off to start.
+		cdbar_remove_shield = {
+			type = "toggle", width = "full",
+			name = "Right-Click Removes Your Shield",
+			desc = WithNotes(function()
+				local text = "Right-clicking the shield button takes your Lightning Shield or Water Shield off."
+				if SPCompat.FOREVER then text = text .. " It works like Right-Click Pulls That Totem Back on the totem bar." end
+				text = text .. " Works in fights. It takes the right-click before Right-Click Casts Your Other Shield. Your key"
+					.. " and the left-click still cast your shield. When Flyout Requires Right-Click opens your shield flyout"
+					.. " with the right-click, shift+right-click removes your shield instead."
+				if SPCompat.FOREVER then
+					text = text .. " With Swap Left and Right Click on, the two clicks trade: left-click removes, right-click casts."
+				end
+				return text
+			end,
+				function() return SP.ShieldFlyoutTakesRightClick and SP:ShieldFlyoutTakesRightClick() end,
+				"\"Flyout Requires Right-Click\" is on and the shield flyout takes the right-click, so shift+right-click removes your shield."),
+			get = function() return SP.opt.cdbarRightClickRemovesShield == true end,
+			set = function(_, v)
+				SP.opt.cdbarRightClickRemovesShield = v and true or nil
+				if InCombatLockdown() then print("|cff0070ddShamanPower:|r Right-Click Removes Your Shield changes when the fight ends.") end
+				SP:RecreateCooldownBar()
+			end,
+		},
+		-- (TBC Anniversary only: on WoW: Forever the game's way to take an imbue off doesn't see shaman imbues)
+		cdbar_remove_imbue = {
+			type = "toggle", width = "full",
+			name = "Right-Click Removes Your Weapon Imbue",
+			desc = WithNotes("Right-clicking the weapon imbue button takes the imbue off your main hand, and"
+				.. " shift+right-click takes it off your off hand. Works in fights. While this is on, the button's right-click"
+				.. " no longer puts your imbue on your off hand; the flyout still can. Left-click and your key still cast"
+				.. " your imbue. When Flyout Requires Right-Click opens your imbue flyout with the right-click,"
+				.. " shift+right-click takes the imbue off your main hand instead.",
+				function() return SP.ImbueFlyoutTakesRightClick and SP:ImbueFlyoutTakesRightClick() end,
+				"\"Flyout Requires Right-Click\" is on and the imbue flyout takes the right-click, so shift+right-click"
+				.. " takes the imbue off your main hand.",
+				function() return SP.CdbarFlyoutsLikeTotems and SP:CdbarFlyoutsLikeTotems() end,
+				"Flyouts Click Like the Totem Flyouts is on: with two weapons, shift+left-click in the flyout puts an imbue"
+				.. " on your off hand."),
+			hidden = function() return SPCompat.FOREVER and true or false end,
+			get = function() return SP.opt.cdbarRightClickRemovesImbue == true end,
+			set = function(_, v)
+				SP.opt.cdbarRightClickRemovesImbue = v and true or nil
+				if InCombatLockdown() then print("|cff0070ddShamanPower:|r Right-Click Removes Your Weapon Imbue changes when the fight ends.") end
+				SP:RecreateCooldownBar()
+			end,
+		},
+		cdbar_flyouts_like_totems = {
+			type = "toggle", width = "full",
+			name = "Flyouts Click Like the Totem Flyouts",
+			desc = function()
+				local text = "In the shield and weapon imbue flyouts, left-click only casts: the button keeps the shield or imbue"
+					.. " it has. Right-click puts it on the button without casting. This is how the totem flyouts click."
+					.. " With two weapons, shift+left-click casts the imbue on your off hand and shift+right-click makes it"
+					.. " your off hand's.\n\nOff: left-click casts and puts it on the button. The shield's right-click puts it"
+					.. " on the button without casting, and the imbue's right-click casts it on your off hand."
+				if SPCompat.FOREVER then
+					text = text .. "\n\nSwap Left and Right Click trades the two clicks."
+				else
+					text = text .. "\n\nSwap Left and Right Click in Flyouts trades the two clicks, as on the totem flyouts."
+				end
+				return text
+			end,
+			get = function() return SP.opt.cdbarFlyoutsClickLikeTotems == true end,
+			set = function(_, v)
+				SP.opt.cdbarFlyoutsClickLikeTotems = v and true or nil
+				if InCombatLockdown() then print("|cff0070ddShamanPower:|r Flyouts Click Like the Totem Flyouts changes when the fight ends.") end
+				SP:RecreateCooldownBar()
+			end,
 		},
 	}
 	local function take(src, keys) for _, k in ipairs(keys) do if src[k] then args[k] = src[k] end end end
@@ -13819,7 +13978,8 @@ do
 		{ keys = { "show_cooldown_bar" } },   -- under the pictures (every icon page, 2026-10-17)
 		{ header = "bar_header", name = "Bar", keys = { "cdbarLayout", "icon_shape", "icon_dark", "cooldownBarScale", "cooldownBarOpacity",
 			"cooldownBarPadding", "hide_cooldown_bar_frame", "cooldownBarFullOpacityWhenActive", "frame_edge", "icon_borders_square" } },
-		{ header = "clicks_header", name = "Clicks", keys = { "cdbar_click_through", "cdbar_mouseover_highlight" } },
+		{ header = "clicks_header", name = "Clicks", keys = { "cdbar_click_through", "cdbar_mouseover_highlight",
+			"cdbar_remove_shield", "cdbar_remove_imbue", "cdbar_flyouts_like_totems" } },
 		{ header = "progress_header", name = "Progress Bars and Time", keys = { "cdbar_show_progress_bars", "cdbar_progress_position", "cdbar_progress_height",
 			"cdbar_gradient_direction", "cdbar_duration_text", "cdbar_duration_text_size", "cdbar_countdown_colors", "cdbar_timer_colors", "cdbar_numbers_note", "cdbar_numbers_button" },
 			names = { cdbar_duration_text = "Time Text Position", cdbar_duration_text_size = "Time Text Size" } },
@@ -13909,13 +14069,17 @@ do
 		end
 	end
 	-- (WoW: Forever) ONE switch: on = the Cooldown Manager set up for the shields (the first-time dialog does the same)
-	-- and its own shield icon hidden; off = the game's icon back (the layout stays, nothing of the player's is touched)
+	-- and its own shield icon hidden; off = the game's icon back, and (3.0.9.26) what the setup changed of the player's
+	-- (the layout in use, the Cooldown Manager on, the Tracked Buffs bar) put back
 	args.shieldcharges_cdm = { type = "toggle", width = 1.5, name = "Set Up The Cooldown Manager",
-		desc = "On: ShamanPower sets up WoW's Cooldown Manager to watch Lightning Shield and Water Shield (one reload) and hides WoW's own shield icon. Off: WoW's shield icon shows again.",
+		desc = "On: ShamanPower sets up WoW's Cooldown Manager to watch Lightning Shield and Water Shield (one reload) and hides WoW's own shield icon. Off: WoW's shield icon shows again, and WoW's Cooldown Manager goes back to the layout you used before (one reload).",
 		hidden = function() return not (SPCompat and SPCompat.FOREVER) end,
 		get = function() return SP.opt.cdmHideShieldIcon == true end,
 		set = function(_, v)
 			if not v then
+				-- (3.0.9.26, ResidentRedhead) what the setup changed goes back: a question, its button reloads (nothing of
+				-- the player's changed: the switch just goes off, as before)
+				if SP.CdmPutBackAsk and SP:CdmPutBackAsk() then return end
 				SP.opt.cdmHideShieldIcon = false
 				if SP.ShieldGoneBindQueue then SP:ShieldGoneBindQueue() end
 			elseif SP.ShieldGoneCdmReady and SP:ShieldGoneCdmReady() and SP.ShieldGoneLayoutComplete and SP:ShieldGoneLayoutComplete() then
@@ -14092,7 +14256,7 @@ do
 		"alerts_line_spacing", "alerts_grow_up", "alerts_animation", "alerts_duration", "alerts_sound_volume" }) do
 		if ea[k] then ea[k].width = 1.0 end
 	end
-	-- Volume: every alert's sound (each has its own now); the Dialog line is its tooltip
+	-- Volume: every alert's sound (each has its own now)
 	local function anyAlertSound()
 		if SP.ShieldSoundOn and (SP:ShieldSoundOn(1) or SP:ShieldSoundOn(2)
 			or (not SPCompat.FOREVER and SP:ShieldSoundOn(3))) then return true end
@@ -14107,7 +14271,6 @@ do
 			.. (SPCompat.FOREVER and "." or ", and your shields'.")
 			.. " Each alert's own sound is in its menu (right-click it)."
 			.. (SPCompat.FOREVER and " Your own shields' sound is played by the game, so this doesn't change it." or "")
-			.. " Your game's Dialog volume must be at 100% for this to work."
 		ea.alerts_sound_volume.disabled = function() return not anyAlertSound() end
 	end
 	-- Test Alerts: Put Your Usual Totem Back's line too, while that text alert is on (A16 Q9)
@@ -14153,7 +14316,8 @@ do
 		.. " Totem). Debuff Tracking, Track Fear/Charm, Track Poison, Track Disease: click an alert to turn it on or off,"
 		.. " right-click it for its settings. It Shows. Hide While Its Totem Is Down, Hide When Totem Active. Look: Icon Size,"
 		.. " Opacity, Text Size, Font Size, Outline, Font Outline, Background, Hide Background, Border, Hide Border, Debuff"
-		.. " Text, Hide Debuff Text, Debuff Icon, Show Debuff Icon, Totem Name, Hide Totem Name, Copy Look To All Alerts. Spell"
+		.. " Text, Hide Debuff Text, Debuff Icon, Show Debuff Icon, Totem Name, Hide Totem Name, Text Position, Below the Icon,"
+		.. " Inside the Icon, Above the Icon, Copy Look To All Alerts. Spell"
 		.. " Keybind: Show Spell Keybind, When No Key Is Bound, Key Now, the keys found right now, Set Keys In Keybind Mode,"
 		.. " Copy Spell Keybind To All Alerts. Glow: Show Glow Effect, Glow Intensity, Copy Glow To All Alerts. Sound: Play"
 		.. " Sound, Play Alert Sound, Sound, Alert Sound, Volume, Sound Volume, Test Sound, Copy Sound To All Alerts. Copy"
@@ -14172,10 +14336,82 @@ do
 		rt.reactive_test.desc = "Shows every alert for 3 seconds, each with its own look and glow, and plays each alert's own sound."
 	end
 	SP.OptionCustomRow[rt.rtIcons] = "rtIcons"
+	-- (3.0.9.26, A140; Didonko's ask on Discord 12-17, the owner's picks 12-26) the Reactive Totems Bar: a button per
+	-- alert that turns it off or on, or casts its totem (ShamanPower_ReactiveTotems.lua, SP:ReactiveBarOpt). Each
+	-- alert's light in Cast the Totem is in its menu (the Alerts row above).
+	local function BarLoaded() return SP.ReactiveBarOpt ~= nil end
+	local function BarOff() return not (BarLoaded() and SP:ReactiveBarOpt("on") == true) end
+	rt.reactive_bar_show = {
+		type = "toggle", width = "full", name = "Show Reactive Totems Bar",
+		desc = "A small bar with a button for each alert. Click a button to turn its alert off or on, in a fight too."
+			.. " Move it in Unlock UI.",
+		disabled = function() return not BarLoaded() end,
+		get = function() return not BarOff() end,
+		set = function(_, v) if BarLoaded() then SP:SetReactiveBarOpt("on", v and true or false) end end,
+	}
+	rt.reactive_bar_click = {
+		type = "select", width = 1.6, name = "What a Click Does",
+		desc = "Turn the Alert Off or On: a click on a button turns its alert off or on.\n\nCast the Totem: a left-click"
+			.. " casts the totem, a right-click turns its alert off or on, and the button lights up while someone needs the"
+			.. " totem. How it lights up: right-click the alert above.",
+		values = { switch = "Turn the Alert Off or On", cast = "Cast the Totem" },
+		sorting = { "switch", "cast" },
+		disabled = BarOff,
+		get = function() return BarLoaded() and SP:ReactiveBarOpt("click") or "switch" end,
+		set = function(_, v) if BarLoaded() then SP:SetReactiveBarOpt("click", v) end end,
+	}
+	rt.reactive_bar_layout = {
+		type = "select", width = 1.0, name = "Layout",
+		values = { horizontal = "Horizontal", vertical = "Vertical" },
+		sorting = { "horizontal", "vertical" },
+		disabled = BarOff,
+		get = function() return BarLoaded() and SP:ReactiveBarOpt("layout") or "horizontal" end,
+		set = function(_, v) if BarLoaded() then SP:SetReactiveBarOpt("layout", v) end end,
+	}
+	rt.reactive_bar_size = {
+		type = "range", width = 1.0, name = "Icon Size", min = 16, max = 64, step = 1,
+		disabled = BarOff,
+		get = function() return BarLoaded() and SP:ReactiveBarOpt("size") or 26 end,
+		set = function(_, v) if BarLoaded() then SP:SetReactiveBarOpt("size", v) end end,
+	}
+	-- (3.0.9.26; sayanel on Discord 12-19: "In a BG the cleansing totem alert pops all the time even if I'm super far
+	-- away from the target", Didonko 12-17, a CurseForge comment 12-25; the owner picked both, off to start) who the
+	-- alerts are for (ShamanPower_ReactiveTotems.lua SP:ReactiveUnitWanted): the alerts, their sound and the Reactive
+	-- Totems Bar's light
+	local function RTsv() return ShamanPower_ReactiveTotems end
+	local function RTset(key, v)
+		local sv = RTsv()
+		if not sv then return end
+		sv[key] = v and true or false
+		if SP.UpdateReactiveTotems then SP:UpdateReactiveTotems() end
+		if SP.reactiveEngineBuilt and SP.ApplyReactiveEngineVisibility then SP:ApplyReactiveEngineVisibility() end
+		if SP.ApplyReactiveBarLights then SP:ApplyReactiveBarLights() end
+		if SP.ReactiveNearSync then SP:ReactiveNearSync() end
+	end
+	rt.reactive_only_near = {
+		type = "toggle", width = "full", name = "Only Warn About People Near Me",
+		desc = function()
+			local yards = (SPCompat and SPCompat.FOREVER) and "30 yards"
+				or "30 yards for Tremor Totem, 20 for the cleansing totems; 30 inside dungeons and raids"
+			return "A party member's alert shows only while they're within reach of your totems (" .. yards .. " from you)."
+				.. " Your own alerts always show. Where the game can't tell how far away someone is, their alert shows."
+		end,
+		disabled = function() local sv = RTsv() return sv ~= nil and sv.onlyAboutMe == true end,
+		get = function() local sv = RTsv() return sv ~= nil and sv.onlyNearMe == true end,
+		set = function(_, v) RTset("onlyNearMe", v) end,
+	}
+	rt.reactive_only_me = {
+		type = "toggle", width = "full", name = "Only Warn About Me",
+		desc = "Only your own fears, poisons and diseases. A party member's alert never shows.",
+		get = function() local sv = RTsv() return sv ~= nil and sv.onlyAboutMe == true end,
+		set = function(_, v) RTset("onlyAboutMe", v) end,
+	}
 	SP.OrderSettingsBands(F.reactivetotems_section, {
 		{ keys = { "module_missing_note", "engine_note", "instance_only_note", "master_off_note" } },
 		{ header = "alerts_header", name = "Alerts", keys = { "rtIcons" } },
-		{ header = "behaviour_header", name = "Behavior", keys = { "reactive_only_instance" } },
+		{ header = "behaviour_header", name = "Behavior", keys = { "reactive_only_instance", "reactive_only_near", "reactive_only_me" } },
+		{ header = "bar_header", name = "Reactive Totems Bar", keys = { "reactive_bar_show", "reactive_bar_click",
+			"reactive_bar_layout", "reactive_bar_size" } },
 		{ header = "position_header", name = "Position", keys = { "reactive_show", "reactive_locked", "reactive_hide", "reactive_reset" },
 			names = { reactive_show = "Move the Reactive Totems", reactive_locked = "Prevent Alt-Drag", reactive_hide = "Finish Moving",
 				reactive_reset = "Reset Reactive Totem Positions" } },
@@ -14208,6 +14444,59 @@ do
 		if SP.GlowShapeValues then glowShapes, glowOrder = SP:GlowShapeValues() end
 		local function shapeNow() return opt("glowShape") or (SP.opt and SP.opt.glowShape) or "default" end
 		local function icdOff() return off() or not opt("weapon", true) or opt("showICD", true) == false end
+		-- (3.0.9.26, Xuei on Discord 12-02) Icon: the proc's own, a WoW icon, or Your Own Picture: the player's picture
+		-- files from their own folder, added and named the way General > Custom Sounds adds sounds (ShamanPowerMedia.lua)
+		local function iconSource() return opt("iconSource", "proc") end
+		local PIC_FOLDER = SP.CUSTOM_PICTURE_DIR and SP.CUSTOM_PICTURE_DIR:gsub("\\$", "") or "Interface\\AddOns\\ShamanPower_MyPictures"
+		local picFile, picName, picSaid = "", "", nil
+		-- (the settings window keeps gold and strips other colors: Tree.lua KEEP_COLORS) a problem in gold
+		local PIC_STATE = {
+			found = "Found",
+			missing = "|cffffd200Not found:|r check the file name. Just put the file in the folder? Close WoW and start it again.",
+			unknown = "|cffffd200Can't be checked here,|r so the proc keeps its own icon.",
+		}
+		local function ownHidden() return iconSource() ~= "own" end
+		-- Your Pictures: a line, then Show and Remove side by side per picture (Custom Sounds' Play and Remove), straight
+		-- on the page (child groups would turn the page into tabs), rebuilt when the list changes
+		local wfArgs
+		local function rebuildPictures()
+			if not wfArgs then return end
+			for k in pairs(wfArgs) do
+				if type(k) == "string" and k:match("^wf_pic_[psr]%d+$") then wfArgs[k] = nil end
+			end
+			for i, e in ipairs(SP.CustomPictures and SP:CustomPictures() or {}) do
+				local name = e.name
+				wfArgs["wf_pic_p" .. i] = { order = 17 + i * 0.01, type = "description", width = "full", fontSize = "medium",
+					hidden = ownHidden,
+					name = function()
+						local st = SP.customPictureState and SP.customPictureState[name]
+						return name .. " (" .. e.file .. ")" .. (st and PIC_STATE[st] and ("   " .. PIC_STATE[st]) or "")
+					end }
+				wfArgs["wf_pic_s" .. i] = { order = 17 + i * 0.01 + 0.003, type = "execute", width = 0.75, name = "Show",
+					hidden = ownHidden,
+					desc = "Shows the Windfury Proc alert once with " .. name .. ", without its sound.",
+					disabled = function()
+						return off() or not SP.WindfuryProcShowPicture
+							or not (SP.customPictureState and SP.customPictureState[name] == "found")
+					end,
+					func = function() SP:WindfuryProcShowPicture(name) end }
+				wfArgs["wf_pic_r" .. i] = { order = 17 + i * 0.01 + 0.006, type = "execute", width = 0.75, name = "Remove",
+					hidden = ownHidden,
+					desc = "Takes " .. name .. " off this list. If Windfury Proc shows it, the proc's own icon shows"
+						.. " instead. The file in the folder stays.",
+					func = function()
+						for j, x in ipairs(SP:CustomPictures()) do
+							if x == e then SP:RemoveCustomPicture(j) break end
+						end
+						picSaid = "Removed " .. name .. "."
+						rebuildPictures()
+						if SP.RefreshConfig then SP:RefreshConfig() end
+						if SP.UpdateWindfuryProcAppearance then SP:UpdateWindfuryProcAppearance() end
+					end }
+			end
+		end
+		SP.RebuildCustomPictureRows = rebuildPictures
+		if SP.CheckCustomPictures then hooksecurefunc(SP, "CheckCustomPictures", rebuildPictures) end
 		SP.options.args.fluffy.args.windfuryproc_section = { order = 19.7, type = "group", name = "|cff0070ddWindfury Proc|r", args = {
 			module_missing_note = {
 				order = 0.01, type = "description", width = "full",
@@ -14350,6 +14639,99 @@ do
 				get = function() return opt("displayMode", "icon") end,
 				set = function(_, v) set("displayMode", v) end,
 			},
+			wf_icon_source = {
+				order = 11.1, type = "select", width = 1.5, name = "Icon",
+				desc = "The picture it shows. The Proc's Icon: Windfury Weapon's or Windfury Totem's, whichever procced."
+					.. " A WoW Icon: one you pick from the game's icons. Your Own Picture: a picture file of yours.",
+				values = { proc = "The Proc's Icon", wow = "A WoW Icon", own = "Your Own Picture" }, sorting = { "proc", "wow", "own" },
+				disabled = function() return off() or opt("displayMode", "icon") == "text" end,
+				get = function() return iconSource() end,
+				set = function(_, v) set("iconSource", v) end,
+			},
+			wf_icon_wow = {
+				order = 11.2, type = "execute", width = 1.5, name = "Pick an Icon",
+				desc = "Opens the icon picker. The icon you pick shows on every proc.",
+				hidden = function() return iconSource() ~= "wow" end,
+				disabled = function() return off() or opt("displayMode", "icon") == "text" end,
+				func = function()
+					SP:OpenIconPicker({ icon = opt("iconWow") }, function(selected) set("iconWow", selected) end)
+				end,
+			},
+			wf_icon_picture = {
+				order = 11.3, type = "select", width = 1.5, name = "Picture",
+				desc = "One of your pictures, by the name you gave it. Add a picture below.",
+				values = function()
+					local v = {}
+					for _, e in ipairs(SP.CustomPictures and SP:CustomPictures() or {}) do v[e.name] = e.name end
+					return v
+				end,
+				hidden = function() return iconSource() ~= "own" end,
+				disabled = function() return off() or opt("displayMode", "icon") == "text" end,
+				get = function() return opt("iconPicture") end,
+				set = function(_, v) set("iconPicture", v) end,
+			},
+			-- Your Own Picture: the folder, Add a Picture and Your Pictures, as General > Custom Sounds has them (as
+			-- headings and rows: three child groups would turn the page into tabs)
+			wf_header_pic_folder = { order = 15, type = "header", name = "Put Your Pictures in Their Folder", hidden = ownHidden },
+			wf_pic_about = { order = 15.1, type = "description", width = "full", hidden = ownHidden,
+				name = "Make a folder called |cffffffffShamanPower_MyPictures|r in your AddOns folder, next to the"
+					.. " ShamanPower folder, and put your |cffffffff.tga|r or |cffffffff.blp|r pictures in it. A square"
+					.. " picture works best, like 64 x 64 or 128 x 128. ShamanPower's updates never touch that folder." },
+			wf_pic_path = { order = 15.2, type = "input", width = "full", name = "Folder", hidden = ownHidden,
+				desc = "Click Copy Folder Path, or click the box and press Ctrl+A then Ctrl+C.",
+				get = function() return PIC_FOLDER end,
+				set = function() end },   -- read-only: the box always shows the folder
+			wf_pic_copy = { order = 15.3, type = "execute", width = "full", name = "Copy Folder Path", hidden = ownHidden,
+				desc = "Opens a small box with the folder path selected: press Ctrl+C to copy it.",
+				func = function()
+					SP:ShowSPDialog({ key = "customPicturesFolder", title = "Your Pictures Folder",
+						text = "The path is selected: press |cffFFD100Ctrl+C|r to copy it.", editText = PIC_FOLDER })
+				end },
+			wf_pic_restart = { order = 15.4, type = "description", width = "full", hidden = ownHidden,
+				name = "|cffffd200WoW only sees new files when the game starts.|r After you put a file in the folder,"
+					.. " close WoW and start it again (a /reload isn't enough)." },
+			wf_header_pic_add = { order = 16, type = "header", name = "Add a Picture", hidden = ownHidden },
+			new_pic_file = { order = 16.1, type = "input", width = "full", name = "File Name", hidden = ownHidden,
+				desc = "The file's name, like wolf.tga: a .tga or .blp picture. In a folder inside ShamanPower_MyPictures?"
+					.. " Type the folder too, like wolves\\wolf.tga.",
+				disabled = off,
+				get = function() return picFile end,
+				set = function(_, v) picFile = v or "" end },
+			new_pic_name = { order = 16.2, type = "input", width = "full", name = "Name", hidden = ownHidden,
+				desc = "What it's called in the Picture list. Leave it empty to use the file's name.",
+				disabled = off,
+				get = function() return picName end,
+				set = function(_, v) picName = v or "" end },
+			new_pic_go = { order = 16.3, type = "execute", width = "full", name = "Add Picture", hidden = ownHidden,
+				desc = "Adds the picture to your Picture list, and shows it on every proc.",
+				disabled = off,
+				func = function()
+					local ok, st = SP:AddCustomPicture(picFile, picName)
+					if not ok then
+						picSaid = "|cffffd200" .. tostring(st) .. "|r"
+					else
+						local mine = SP:CustomPictures()
+						local e = mine[#mine]
+						picFile, picName = "", ""
+						set("iconPicture", e.name)
+						if st == "missing" then
+							picSaid = "Added " .. e.name .. ", but its file isn't there. Check the file name. Just put the"
+								.. " file in the folder? Close WoW and start it again."
+						elseif st == "unknown" then
+							picSaid = "Added " .. e.name .. ". Its file can't be checked here, so the proc keeps its own icon."
+						else
+							picSaid = "Added " .. e.name .. ". It shows on every proc now."
+						end
+					end
+					rebuildPictures()
+					if SP.RefreshConfig then SP:RefreshConfig() end
+				end },
+			wf_pic_said = { order = 16.4, type = "description", width = "full", fontSize = "medium",
+				hidden = function() return ownHidden() or picSaid == nil end,
+				name = function() return picSaid or "" end },
+			wf_header_pic_yours = { order = 17, type = "header", name = "Your Pictures",
+				hidden = function() return ownHidden() or not SP.CustomPictures or #SP:CustomPictures() == 0 end },
+			-- (each picture's line and Remove: rebuildPictures, 17.01 and up)
 			wf_icon_size = {
 				order = 12, type = "range", width = "full", name = "Icon Size",
 				min = 32, max = 128, step = 1,
@@ -14414,11 +14796,25 @@ do
 			},
 			wf_sound = {
 				order = 32, type = "select", dialogControl = "LSM30_Sound", width = "double", name = "Alert Sound",
-				desc = "The sound it plays on a proc",
+				desc = "The sound it plays on a Windfury Weapon proc. A Windfury Totem proc plays it too, until you pick"
+					.. " another Windfury Totem Sound.",
 				values = AceGUIWidgetLSMlists and AceGUIWidgetLSMlists.sound or {},
 				disabled = soundOff,
 				get = function() return opt("soundName", "Raid Warning") end,
 				set = function(_, v) set("soundName", v) end,
+			},
+			-- (3.0.9.26, a CurseForge comment 12-25) a second sound for the totem's procs: until one is picked (nil) it is
+			-- Alert Sound's; picking Alert Sound's own sound goes back to that, so it follows Alert Sound again
+			wf_sound_totem = {
+				order = 32.5, type = "select", dialogControl = "LSM30_Sound", width = "double", name = "Windfury Totem Sound",
+				desc = "The sound it plays on a Windfury Totem proc. Until you pick another, it's the same as Alert Sound."
+					.. " Sound Volume sets both.",
+				values = AceGUIWidgetLSMlists and AceGUIWidgetLSMlists.sound or {},
+				disabled = function() return soundOff() or not opt("totem", true) end,
+				get = function() return opt("soundTotemName") or opt("soundName", "Raid Warning") end,
+				set = function(_, v)
+					if v == opt("soundName", "Raid Warning") then set("soundTotemName", nil) else set("soundTotemName", v) end
+				end,
 			},
 			wf_sound_volume = {
 				order = 33, type = "range", width = "full", name = "Sound Volume",
@@ -14492,6 +14888,8 @@ do
 				end,
 			},
 		} }
+		wfArgs = SP.options.args.fluffy.args.windfuryproc_section.args
+		rebuildPictures()
 	end
 end
 

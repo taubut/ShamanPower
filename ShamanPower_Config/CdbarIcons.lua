@@ -57,7 +57,7 @@ PIC.ready, PIC.gone, PIC.running = EffectPics(PIC.GOLD), EffectPics(PIC.BLUE), E
 
 -- (the words that say what to do in the settings' blue, so a player sees them first)
 local CAPTION = "|cff3FA9F5CLICK|r an item to show or hide it on the bar. |cff3FA9F5RIGHT-CLICK|r it for its settings."
-	.. " |cff3FA9F5DRAG|r it to move it. |cff3FA9F5Dark|r: not learned yet."
+	.. " |cff3FA9F5DRAG|r it to move it. |cff3FA9F5Dark|r: not learned yet (an item you added: none in your bags)."
 
 -- ---------------------------------------------------------------------------
 -- The items
@@ -148,7 +148,26 @@ end
 
 local function Known(id) return id and SPCompat and SPCompat.KnowsSpellID and SPCompat.KnowsSpellID(id) or false end
 
+-- (3.0.9.26, Pui) one of your own items or spells (SP.CdbarCustomOf, ShamanPower.lua): its record, or nil
+local function CustomOf(t)
+	if type(t) ~= "number" or not (SP.CDBAR_CUSTOM_FIRST and t >= SP.CDBAR_CUSTOM_FIRST and SP.CdbarCustomOf) then return nil end
+	return SP:CdbarCustomOf(t)
+end
+-- an item's name and icons in the row (yours: the game's name and its own icon, asked each time)
+local function NameOf(t)
+	local rec = CustomOf(t)
+	if rec then return SP:CdbarCustomName(rec) end
+	return NAMES[t] or ("Item " .. t)
+end
+local function IconsOf(t)
+	local rec = CustomOf(t)
+	if rec then return { SP:CdbarCustomIcon(rec) } end
+	return ICONS[t]
+end
+
 local function Learned(t)
+	local rec = CustomOf(t)
+	if rec then return SP:CdbarCustomKnown(rec) end
 	if t == SHIELD then
 		for _, s in ipairs(SP.ShieldSpells or {}) do if Known(s[1]) then return true end end
 		return false
@@ -159,6 +178,8 @@ local function Learned(t)
 end
 
 local function ShownOnBar(t)
+	local rec = CustomOf(t)
+	if rec then return not rec.hidden end
 	local key = SHOW_OPTION[t]
 	if not key then return false end
 	local v = OptGet("cdbar_items_section", key)
@@ -595,6 +616,10 @@ local function ClickRows(t)
 	if SP.KnownShieldCount and SP:KnownShieldCount() < 2 then
 		desc = desc .. "\n\nYou know only one of the two shields right now, so there is nothing to switch to yet."
 	end
+	-- (3.0.9.26) Cooldown Bar > Clicks
+	if SP.ShieldRemoveClickActive and SP:ShieldRemoveClickActive() then
+		desc = desc .. "\n\n\"Right-Click Removes Your Shield\" (Cooldown Bar > Clicks) is on and takes the right-click first, so this does nothing right now."
+	end
 	return { OnOffName(t, (swapped and "Left" or "Right") .. "-Click Casts Your Other Shield", "rightClickOther", desc,
 		PIC.none) }
 end
@@ -662,7 +687,7 @@ local function MenuItems(item)
 	local on = ShownOnBar(t)
 	r[#r + 1] = { text = "Show", label = true }
 	r[#r + 1] = { text = on and "Hide This Icon" or "Show This Icon", onClick = function()
-		OptSet(I, SHOW_OPTION[t], not on)
+		if CustomOf(t) then SP:CdbarCustomSetShown(t, not on) else OptSet(I, SHOW_OPTION[t], not on) end
 		MenuRow():Changed(false)
 	end }
 	if FOREVER and (t == 11 or t == RECALL) then
@@ -729,6 +754,14 @@ local function MenuItems(item)
 			"When it counts as running out, for Show and for the Running Out effect."
 			.. (t == SHIELD and " A shield also counts as running out on its last charge." or ""))
 		r[#r].words = "the seconds that count as running out"
+		-- (3.0.9.26, sAks on CurseForge 12-22: a healer using Mana Oil saw the imbue as missing) off to start
+		if t == IMBUE then
+			r[#r + 1] = OnOffName(t, "Count Oils and Stones as Your Imbue", "oilCounts",
+				"On: a weapon oil (Mana Oil, Wizard Oil) or a sharpening stone or weightstone on your weapon lights the"
+				.. " button as if your imbue were on, with its time left. For healers who use an oil instead of an imbue."
+				.. " Off: as before, an oil or a stone reads as the last imbue you put on (Windfury if none).", PIC.plain)
+			r[#r].words = "an oil or a stone on the weapon counts as your imbue"
+		end
 	else
 		r[#r + 1] = Choice("Show", { { "always", "Always", nil, { kind = "sweep", frac = 0.7, text = "2m" } },
 			{ "hide", "When Almost Ready, Then Hide Once Ready", nil, { kind = "sweep", frac = 0.1, text = "3" } },
@@ -836,7 +869,7 @@ local function MenuItems(item)
 	-- copy and reset
 	r[#r + 1] = { text = "Copy & Reset", label = true }
 	r[#r + 1] = { text = "Copy Settings", disabled = not HasAPI("CdItemSnapshot"), onClick = function()
-		Row.clip = { from = t, name = NAMES[t] or ("Item " .. t), snap = SP:CdItemSnapshot(t) }
+		Row.clip = { from = t, name = NameOf(t), snap = SP:CdItemSnapshot(t) }
 		return true
 	end }
 	local clip = Row.clip
@@ -855,7 +888,8 @@ local function MenuItems(item)
 		local o = {}
 		for _, x in ipairs(SP:GetCooldownBarOrder()) do
 			if x ~= t then
-				o[#o + 1] = { text = NAMES[x] or ("Item " .. x), icon = ICONS[x] and ICONS[x][1],
+				local ic = IconsOf(x)
+				o[#o + 1] = { text = NameOf(x), icon = ic and ic[1],
 					onClick = function() Copy(t, x); MenuRow():Changed(false) end }
 			end
 		end
@@ -872,7 +906,94 @@ local function MenuItems(item)
 	r[#r + 1] = SEP
 	-- its test
 	r[#r + 1] = { text = "Test This Button's Effects", onClick = function() return TestItem(t) end }
+	-- (3.0.9.26) one of your own: at the bottom, as a Custom Reminder's Remove
+	if CustomOf(t) then
+		local name = NameOf(t)
+		r[#r + 1] = SEP
+		r[#r + 1] = { text = "Remove From the Cooldown Bar",
+			tip = "Takes " .. name .. " off the Cooldown Bar. Add it again any time with the +.",
+			onClick = function() ns.CdbarCustom.Remove(t, name); return false end }
+	end
 	return r
+end
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.26, Pui on Discord 12-28) Your own items and spells: the + at the end of the Items row opens the two types,
+-- then a box for the name or ID, as Ready Reminders' Custom Reminders + (ReadyIcons.lua). One that won't do keeps the
+-- box open with the reason in red. Remove From the Cooldown Bar (its menu) asks first.
+-- ---------------------------------------------------------------------------
+local CdbarCustom = {
+	ADD_TIP = "Put an item or a spell of your own on the Cooldown Bar: type its name or ID. Click its icon on the bar to"
+		.. " use it, in fights too.",
+	TYPES = {
+		{ "item", "Item", "An item in your bags or one you wear: a trinket, a potion. Type the item's name or ID.",
+			"Type the ID number or Item Name." },
+		{ "spell", "Spell", "A spell you know. Type the spell's name or ID.", "Type the ID number or Spell Name." },
+	},
+}
+ns.CdbarCustom = CdbarCustom
+function CdbarCustom.On() return SP.CdbarCustomAdd ~= nil end
+function CdbarCustom.Refresh()
+	if Row then Row:Changed(false) end
+	local cfg = _G.ShamanPowerConfig
+	if cfg and cfg.RefreshCurrent then cfg:RefreshCurrent() end
+end
+-- the name or ID box for type t; typed and err: the box again, with what was typed and the reason it won't do
+function CdbarCustom.Ask(t, typed, err)
+	local def
+	for _, d in ipairs(CdbarCustom.TYPES) do if d[1] == t then def = d end end
+	if not def then return end
+	SP:ShowSPDialog({
+		key = "cdbarCustomAdd",
+		title = "Add to the Cooldown Bar",
+		subtitle = def[2],
+		width = 420,
+		text = def[4] .. (err and ("\n\n|cffe8574a" .. err .. "|r") or ""),
+		input = { text = typed or "", maxLetters = 60 },   -- (a name or an ID)
+		buttons = {
+			{ text = "Add", onClick = function(dialog)
+				local v = dialog and dialog.GetInput and dialog:GetInput() or ""
+				if InCombatLockdown() then
+					CdbarCustom.Ask(t, v, "The Cooldown Bar's settings can't change in combat - try again after the fight.")
+					return
+				end
+				local ok, why = SP:CdbarCustomAdd(t, v)
+				if ok then CdbarCustom.Refresh() return end
+				if why then CdbarCustom.Ask(t, v, why) end
+			end },
+			{ text = "Cancel" },
+		},
+	})
+end
+-- the + : the two types
+function CdbarCustom.Menu(anchor)
+	if not (CdbarCustom.On() and anchor) then return end
+	ns.ContextMenu:Open(anchor, { header = { text = "Add to the Cooldown Bar" }, items = function()
+		local list = {}
+		for _, d in ipairs(CdbarCustom.TYPES) do
+			list[#list + 1] = { text = d[2], tip = d[3], onClick = function() CdbarCustom.Ask(d[1]); return false end }
+		end
+		return list
+	end })
+end
+-- Remove From the Cooldown Bar: it asks first
+function CdbarCustom.Remove(t, name)
+	SP:ShowSPDialog({
+		key = "cdbarCustomRemove",
+		title = "Remove From the Cooldown Bar",
+		text = "Remove " .. name .. "? Its settings go with it.",
+		buttons = {
+			{ text = "Remove", onClick = function()
+				if InCombatLockdown() then
+					print("|cff0070ddShamanPower|r: |cffe64a4aThe Cooldown Bar's settings can't change in combat - try again after the fight.|r")
+					return
+				end
+				SP:CdbarCustomRemove(t)
+				CdbarCustom.Refresh()
+			end },
+			{ text = "Cancel" },
+		},
+	})
 end
 
 -- ---------------------------------------------------------------------------
@@ -924,12 +1045,12 @@ Row = ns.IconRow.New({
 		Setup()
 		for _, t in ipairs(SP.GetCooldownBarOrder and SP:GetCooldownBarOrder() or {}) do
 			-- (Totemic Recall, Totemic Call: on Totem Bar > Bar while they sit on the totem bar)
-			if not AwayOnTotemBar(t) then out[#out + 1] = { key = t, name = NAMES[t] or ("Item " .. t) } end
+			if not AwayOnTotemBar(t) then out[#out + 1] = { key = t, name = NameOf(t) } end
 		end
 	end,
 	textures = function(item, out)
 		Setup()
-		local ic = ICONS[item.key] or {}
+		local ic = IconsOf(item.key) or {}
 		local n = 0
 		for i = 1, 3 do
 			out[i] = ic[i]
@@ -941,6 +1062,7 @@ Row = ns.IconRow.New({
 	learned = function(item) return Learned(item.key) end,
 	hasOwn = function(item) return SP.CdItemHasOwn and SP:CdItemHasOwn(item.key) or false end,
 	toggle = function(item)
+		if CustomOf(item.key) then SP:CdbarCustomSetShown(item.key, not ShownOnBar(item.key)) return end
 		local key = SHOW_OPTION[item.key]
 		if key then OptSet(I, key, not ShownOnBar(item.key)) end
 	end,
@@ -953,6 +1075,14 @@ Row = ns.IconRow.New({
 	onLocked = function()
 		print("|cff0070ddShamanPower|r: |cffe64a4aThe Cooldown Bar's settings can't change in combat - try again after the fight.|r")
 	end,
+	-- (3.0.9.26, Pui) the + : your own item or spell
+	add = {
+		name = "Add an Item or Spell",
+		tip = CdbarCustom.ADD_TIP,
+		hint = "Click: add an item or a spell",
+		shown = function() return SP.CdbarCustomAdd ~= nil end,
+		click = function() if ns.CdbarCustom then ns.CdbarCustom.Menu(Row and Row.addButton) end end,
+	},
 })
 ns.CustomRows.cdbarIcons = Row
 ns.CdbarRow = Row
@@ -1017,6 +1147,9 @@ function SP.CooldownBarResetPage(sp)
 	end
 	-- each item's own looks a theme holds (Appearance > Themes) stay: the theme stays as it is
 	local looks = sp.CdItemThemeLooks or {}
+	-- (3.0.9.26) your own items and spells (opt.cdbarCustom) are left exactly as they are, their own settings and
+	-- Show / Hide too, as Ready Reminders' Reset This Page leaves Custom Reminders (only the bar's order, shared,
+	-- goes back: they go to its end)
 	if sp.CdItemHasOwn and sp.ResetCdItem then
 		for _, t in ipairs(sp.CDBAR_ITEM_TYPES or { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14 }) do
 			if sp:CdItemHasOwn(t) then

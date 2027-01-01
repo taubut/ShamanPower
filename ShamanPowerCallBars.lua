@@ -15,7 +15,8 @@
 -- under it (above it when the bar is low on the screen), or beside it when the bar is vertical.
 --
 -- A click on a totem casts that totem, a right-click Totemic Recall (the totem bar's own right-click). Drop All drops
--- its Call, a right-click Totemic Recall; the Call's own key (Key Bindings) shows on it. Each bar shows the time of its
+-- its Call ((3.0.9.26, A158-A160) or, with Drop All Casts Call of the Elements off, its totems one per click), a
+-- right-click Totemic Recall; the Call's own key (Key Bindings) shows on it. Each bar shows the time of its
 -- own totems only (duration bar, time left and pulse), and the totem bar leaves a totem that is another bar's to that
 -- bar (SP:CallBarsTakesTotem, asked by ShamanPower.lua's duration bars, dropped-totem overlays and pulse). (The owner,
 -- 12-05) each totem button opens its flyout as the totem bar's do (see Flyouts below).
@@ -131,6 +132,84 @@ function SP:CallBarsTakesTotem(element, name)
 end
 
 -- ---------------------------------------------------------------------------
+-- (3.0.9.26, A158-A160) Drop All Casts Call of the Elements off: a bar's Drop All drops its Call's totems one per click
+-- (ShamanPowerTotemSets.lua SP:CallDropList, the totem bar's own list). f.spSeq = its steps, f.spSeqKey = the name the
+-- game's cast-sequence manager files it under, f.spStep = the count kept from your own casts (when the game can't say)
+-- ---------------------------------------------------------------------------
+
+local function SeqKey(text)
+	if text and type(SecureCmdOptionParse) == "function" then
+		local ok, parsed = pcall(SecureCmdOptionParse, text)
+		if ok and type(parsed) == "string" and parsed ~= "" then return parsed end
+	end
+	return text
+end
+
+-- the step its next click drops (0: none), as the totem bar's Drop All asks (ShamanPower.lua DropAllStep)
+local function StepOf(f)
+	local seq = f.spSeq
+	if not seq or #seq == 0 then return 0 end
+	local query = QueryCastSequence
+	if f.spSeqKey and type(query) == "function" and not SP._dropAllQueryBroken then
+		local ok, index = pcall(query, f.spSeqKey)
+		if ok and type(index) == "number" and not isSecret(index) and index >= 1 and index <= #seq then return index end
+	end
+	local i = f.spStep or 1
+	if i < 1 or i > #seq then i = 1 end
+	return i
+end
+
+-- its icon: the totem its next click drops (one per click), else its Call's
+local function DropIcon(f)
+	local d = f.dropAll
+	if not d then return end
+	if f.spSeq then
+		local step = f.spSeq[StepOf(f)]
+		d.icon:SetTexture(step and step.icon or 136024)
+	elseif f.spOnePer then
+		d.icon:SetTexture(136024)   -- (no totems to drop)
+	else
+		d.icon:SetTexture(spellIcon(SUMMON[f.spPage]) or 136024)
+	end
+end
+local function DropIcons()
+	for _, f in pairs(frames) do
+		if f:IsShown() then DropIcon(f) end
+	end
+end
+
+-- a totem of yours went through: a bar whose next step it was moves on (the count; the game's own answer leads)
+local function SameTotem(step, spellID)
+	if not (step and spellID) then return false end
+	if step.spellID == spellID then return true end
+	local ranks = step.spellID and SPCompat.SpellRanks and SPCompat.SpellRanks(step.spellID)
+	if type(ranks) == "table" then
+		if ranks[spellID] then return true end
+		for _, r in ipairs(ranks) do if r == spellID then return true end end
+	end
+	local a, b = GetSpellInfo(spellID), step.spellName
+	return type(a) == "string" and type(b) == "string" and (a == b or a .. " Totem" == b or b .. " Totem" == a)
+end
+local function OwnCast(spellID)
+	local any = false
+	for _, f in pairs(frames) do
+		local seq = f.spSeq
+		if seq and #seq > 0 and f:IsShown() then
+			local i = f.spStep or 1
+			if i < 1 or i > #seq then i = 1 end
+			if SameTotem(seq[i], spellID) then f.spStep = (i < #seq) and (i + 1) or 1 end
+			any = true
+		end
+	end
+	if any then C_Timer.After(0, DropIcons) end   -- (the game's manager moves on in its own handler for the same event)
+end
+-- every bar's sequence starts over (a fight's end, a death): the count with it
+local function StartOver()
+	for _, f in pairs(frames) do f.spStep = 1 end
+	C_Timer.After(0, DropIcons)
+end
+
+-- ---------------------------------------------------------------------------
 -- A bar
 -- ---------------------------------------------------------------------------
 
@@ -141,6 +220,12 @@ local function Tip(btn)
 		GameTooltip:SetSpellByID(btn.spSpell)
 	else
 		GameTooltip:AddLine(SP:CallBarsName(btn.spPage), 1, 1, 1)
+		-- (3.0.9.26) a Drop All with one per click: the totem its next click drops, as the totem bar's Drop All says
+		local f = frames[btn.spPage]
+		if f and f.dropAll == btn and f.spSeq then
+			local step = f.spSeq[StepOf(f)]
+			if step then GameTooltip:AddLine("Next: " .. (SP.Elements[step.element] or "") .. " - " .. step.spellName, 0, 1, 0) end
+		end
 	end
 	GameTooltip:Show()
 end
@@ -225,6 +310,21 @@ local function Bar(page)
 	d:SetAttribute("type1", "spell")
 	d:SetAttribute("spell1", SUMMON[page])
 	d.icon:SetTexture(spellIcon(SUMMON[page]) or 136024)
+	-- (3.0.9.26) one per click: a press starts its sequence's reset clock (Start Over After); the icon looks again once
+	-- that time has passed (the count starts over with the game's)
+	d:SetScript("PostClick", function(_, _, down)
+		if down or not f.spSeq then return end
+		local at = GetTime()
+		f.spPressAt = at
+		local secs = SP:DropAllResetSetting()
+		if secs > 0 then
+			C_Timer.After(secs + 2, function()
+				if f.spPressAt ~= at then return end   -- (pressed again since: that press's timer looks)
+				f.spStep = 1
+				DropIcon(f)
+			end)
+		end
+	end)
 	f.dropAll = d
 	local sep = f:CreateTexture(nil, "ARTWORK")
 	sep:SetColorTexture(0.5, 0.5, 0.5, 0.8)   -- (the totem bar's separator line)
@@ -239,7 +339,12 @@ local function SetTotem(b, element, idx)
 	b.spSpell = id
 	b:SetAttribute("type1", "spell")   -- (an Empty one too: a flyout pick in a fight gives it its spell)
 	if id then
-		b:SetAttribute("spell1", SPCompat.TotemCastSpell(id, GetSpellInfo(id)))   -- (its picked rank, as the bar's)
+		-- (its picked rank, as the bar's; 3.0.9.26: the Call your bar is on holds your assignments, so its main copy's rank)
+		if b.spPage == SP:CallPage() and SP.MainTotemCast then
+			b:SetAttribute("spell1", SP:MainTotemCast(element, id, GetSpellInfo(id)))
+		else
+			b:SetAttribute("spell1", SPCompat.TotemCastSpell(id, GetSpellInfo(id)))
+		end
 		b.icon:SetTexture(SP:GetTotemIcon(element, idx) or spellIcon(id))
 		b.emptyArt:Hide()
 	else
@@ -247,7 +352,24 @@ local function SetTotem(b, element, idx)
 		b.icon:SetTexture(nil)   -- (the art has rounded corners: nothing peeks out behind them)
 		b.emptyArt:Show()
 	end
+	-- (3.0.9.26) its R1 (R2...) while it casts the main copy, as the totem bar's button
+	local rank
+	if id and b.spPage == SP:CallPage() and SP.StoredCopyMain and SP:StoredCopyMain(element) then
+		local copy = SP:TotemCopyMain(element)
+		if copy and SP:TotemBaseIndex(copy) == idx then rank = select(2, SP:TotemCopyParts(copy)) end
+	end
+	if rank or b.spCopyMark then SP:PaintCopyMark(b, rank) end
 	return id
+end
+
+-- (3.0.9.26, Draqone on Discord 12-20: "when I enable a double totem bar, for example Ancestors + Elements, style
+-- settings like transparency, dark icons and so on only apply to Elements") Dark Icons: the totem bar's switch
+-- (ApplyIconDark) on these bars' totems and Drop All too. Off: nothing is made.
+local function Darken(f)
+	if not (SP.DarkIcon and SP.IconDarkOf) then return end
+	local on = SP:IconDarkOf("totem")
+	for _, b in pairs(f.buttons) do SP:DarkIcon(b, b.icon, "totem", on) end
+	SP:DarkIcon(f.dropAll, f.dropAll.icon, "totem", on)
 end
 
 -- The look: the totem bar's panel (its background and border, their colors and Frame Edges), the icon shape, the
@@ -284,6 +406,7 @@ local function Dress(f)
 		b.times.bar:SetAlpha(alpha)
 	end
 	SP:ShapeIconTexture(f.dropAll.icon, f.dropAll.icon, "totem")
+	Darken(f)
 end
 
 -- Keybind Shown (opt.showButtonKeybinds): a totem's key as the totem bar finds one, Drop All's its Call's own
@@ -307,7 +430,7 @@ end
 
 -- (3.0.9.24, Klown on Discord: "second won't let me keybind at all") Keybind Mode (ShamanPowerKeybindMode.lua): each
 -- shown extra bar's buttons and the key each takes. Drop All: its Call's own key (Key Bindings > ShamanPower > Call of
--- the ...), which casts the same Call. A totem button, and each totem in its flyout: a key on the button itself, as
+-- the ...), which does what the button does (its Call, or (3.0.9.26) its totems one per click). A totem button, and each totem in its flyout: a key on the button itself, as
 -- Quick Totems have. { button, binding action, name in Keybind Mode }
 function SP:CallBarKeyButtons()
 	local out = {}
@@ -427,6 +550,34 @@ end
 -- one stays on the totem bar alone)
 -- ---------------------------------------------------------------------------
 
+-- (3.0.9.26, A158-A160) what its Drop All's click does: its Call (Drop All Casts Call of the Elements on, as always), or
+-- with it off that Call's four totems one per click, the macro its Call's key runs too (SP:UpdateCallKeyButtons). Out of
+-- a fight (Layout). Then its icon, and its Call small in the corner (Show Call Icon In Corner).
+local function DropKind(f, page, idx)
+	local d = f.dropAll
+	local was = f.spSeqKey
+	f.spOnePer = SP:CallOnePerClick()
+	if f.spOnePer then
+		local steps, text = SP:CallDropList(page, idx)
+		local m = text and ("/castsequence " .. text) or nil
+		d:SetAttribute("type1", m and "macro" or nil)
+		d:SetAttribute("macrotext1", m)
+		d:SetAttribute("spell1", nil)
+		d.spSpell = nil
+		f.spSeq = text and steps or nil
+		f.spSeqKey = SeqKey(text)
+	else
+		d:SetAttribute("type1", "spell")
+		d:SetAttribute("spell1", SUMMON[page])
+		d:SetAttribute("macrotext1", nil)
+		d.spSpell = SUMMON[page]
+		f.spSeq, f.spSeqKey = nil, nil
+	end
+	if f.spSeqKey ~= was then f.spStep = 1 end   -- (a new sequence starts at its first totem)
+	DropIcon(f)
+	if SP.PaintCallCorner then SP:PaintCallCorner(d, page) end
+end
+
 local FlyLayout   -- (Flyouts, below)
 local function Layout(f, page, rank)
 	local o = SP.opt
@@ -439,6 +590,7 @@ local function Layout(f, page, rank)
 	end
 	f.dropAll:SetAttribute("type2", recall and "spell" or nil)
 	f.dropAll:SetAttribute("spell2", recall)
+	DropKind(f, page, idx)
 
 	local order = o.totemBarOrder or { 1, 2, 3, 4 }
 	local shown = {}
@@ -648,6 +800,32 @@ local function PaintAll()
 		if f and f:IsShown() then
 			for _, b in pairs(f.buttons) do
 				if b:IsShown() then Paint(b) end
+			end
+		end
+	end
+end
+
+-- (3.0.9.26, Draqone on Discord 12-20) Full Opacity When Totem Placed and Fade Elements With No Totem Down, as
+-- UpdateTotemBarOpacity sets the totem bar's buttons: each button by its own totem. These bars take Opacity from the
+-- totem bar's frame (their parent): a button at full looks past it (as Totemic Call on the bar,
+-- UpdateTotemicCallOpacity), a faded one takes its share of it. A fade rule holding the bar down: that alone.
+local function Opacity()
+	local o, extra = SP.opt, CB.extra
+	if not (o and extra) then return end
+	local opacity = o.totemBarOpacity or 1.0
+	local full = o.totemBarFullOpacityWhenActive and not SP.totemBarFaded
+	local fade = (not SP.totemBarFaded) and o.totemBarFadeNoTotem and (o.totemBarFadeNoTotemOpacity or 0.4) or nil
+	for _, page in ipairs(extra) do
+		local f = frames[page]
+		if f then
+			for _, b in pairs(f.buttons) do
+				local up = false
+				if (full or fade) and b.spSpell then
+					local h, name = SP:GetElementTotemInfo(b.element)
+					up = (h and not isSecret(h) and Matches(name, b.spSpell)) and true or false
+				end
+				b:SetIgnoreParentAlpha((full and up) and true or false)
+				b:SetAlpha((fade and not up and opacity > 0) and math.min(1, fade / opacity) or 1)
 			end
 		end
 	end
@@ -984,6 +1162,9 @@ local function Refresh()
 			end
 		end
 	end
+	-- (3.0.9.26) a button's totem may have changed, or a bar came or went: the totem bar's opacity pass again, and
+	-- these bars' with it (Opacity, from its hook)
+	if CB.extra or was then SP:UpdateTotemBarOpacity() end
 	PaintAll()
 	-- switched on or off: the Call flyout put away or back (and, with no flyout, the bar back on Elements)
 	if (main ~= nil) ~= (was ~= nil) and SP.UpdateDropAllButton then SP:UpdateDropAllButton() end
@@ -1142,6 +1323,21 @@ if type(SP.ThemePaintDurationBars) == "function" then
 	end)
 end
 
+-- (3.0.9.26, Draqone on Discord 12-20) the totem bar's opacity rules and Dark Icons, on these bars at once (alpha and
+-- a texture: in a fight too). UpdateTotemBarVisibility: a fade rule out of a fight sets the bar's buttons itself.
+for _, name in ipairs({ "UpdateTotemBarOpacity", "UpdateTotemBarVisibility" }) do
+	if type(SP[name]) == "function" then hooksecurefunc(SP, name, Opacity) end
+end
+if type(SP.ApplyIconDark) == "function" then
+	hooksecurefunc(SP, "ApplyIconDark", function()
+		for _, f in pairs(frames) do Darken(f) end
+	end)
+end
+-- (3.0.9.26, A158-A160) one per click: each bar's Drop All icon follows your casts (the totem bar's own pass), and starts
+-- over with the game's sequence on a death
+if type(SP.DropAllOwnCast) == "function" then hooksecurefunc(SP, "DropAllOwnCast", function(_, spellID) OwnCast(spellID) end) end
+if type(SP.OnDropAllSequenceReset) == "function" then hooksecurefunc(SP, "OnDropAllSequenceReset", StartOver) end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("SPELLS_CHANGED")
@@ -1154,6 +1350,7 @@ events:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_TOTEM_UPDATE" then
 		PaintAll()
 	elseif event == "PLAYER_REGEN_ENABLED" then
+		StartOver()   -- (3.0.9.26) one per click: the game starts each sequence over when a fight ends (reset=combat)
 		-- the flyout picks made in the fight, saved now (the helpers already put them on the buttons and in the game)
 		local picks = CB.picks
 		CB.picks = nil

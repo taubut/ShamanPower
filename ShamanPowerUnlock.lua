@@ -85,15 +85,35 @@ local MODULES = {
 				end
 			end
 			local s = SP.opt.shieldChargeDisplay
-			if f.earth and not ShamanPower.ESTrackerUnavailable and s and s.showEarthShield == true then
+			local earthOn = f.earth and not ShamanPower.ESTrackerUnavailable and s and s.showEarthShield == true
+			if earthOn then
 				f.earth.spMoverLabel = "Earth Shield Charges"
 				out[#out + 1] = f.earth
+			end
+			-- (3.0.9.26, killerstroke) each shield's second copy (Show a Second Copy): a box of its own
+			local copies = { { f.playerCopy, "LS", "Lightning Shield Charges (Second Copy)" },
+				{ f.waterCopy, "WS", "Water Shield Charges (Second Copy)" }, { f.earthCopy, "ES", "Earth Shield Charges (Second Copy)" } }
+			local firstCopy
+			for i, c in ipairs(copies) do
+				local frame, shield = c[1], c[2]
+				local on = frame and SP:ShieldOpt(shield, "copy") and SP:ShieldOpt(shield, "enabled") and (i ~= 3 or earthOn)
+				if on then
+					frame.spMoverLabel = c[3]
+					out[#out + 1] = frame
+					-- Lightning and Water Shield's copies on the same spot: one name on the two boxes, as the shields' own
+					if i == 2 and firstCopy and firstCopy.spSpotX == frame.spSpotX and firstCopy.spSpotY == frame.spSpotY then
+						firstCopy.spMoverLabel = "Lightning / Water Shield Charges (Second Copy)"
+						frame.spMoverLabel = "Lightning / Water Shield Charges (Second Copy)"
+					end
+					if i == 1 then firstCopy = frame end
+				end
 			end
 			return out
 		end,
 		reset = function()
 			if not SP.ResetShieldSpot then return end
 			for which = 1, 3 do SP:ResetShieldSpot(which) end
+			if SP.ResetShieldCopySpot then for which = 1, 3 do SP:ResetShieldCopySpot(which) end end   -- (3.0.9.26)
 		end,
 		enabled = function()
 			if not SP.ShieldOpt then return false end
@@ -178,16 +198,22 @@ SP.UnlockModules = MODULES
 
 -- One Shield Charges box's Reset: that shield back on its starting spot, the others stay
 function SP:ResetShieldChargeFramePosition(frame)
+	if frame and frame.spWhich and frame.spCopy then   -- (3.0.9.26) a second copy: back under its shield
+		if SP.ResetShieldCopySpot then SP:ResetShieldCopySpot(frame.spWhich) end
+		return
+	end
 	if frame and frame.spWhich and SP.ResetShieldSpot then SP:ResetShieldSpot(frame.spWhich) end
 end
 
--- the wheel over a shield's box: that shield's own Scale (Ctrl: its Opacity)
+-- the wheel over a shield's box: that shield's own Scale (Ctrl: its Opacity). (3.0.9.26) A second copy's box: its
+-- Second Copy Scale (Ctrl: the shield's Opacity, which the copy shares)
 local SHIELD_OF = { "LS", "WS", "ES" }
 function SP:ShieldBoxAccess(name, frame)
 	local shield = frame and SHIELD_OF[frame.spWhich or 0]
 	if not (shield and SP.ShieldOpt) then return nil end
 	local lo = (name == "opacity") and 0.1 or 0.5
 	local hi = (name == "opacity") and 1.0 or 3.0
+	if frame.spCopy and name == "scale" then name = "copyScale" end
 	return function() return SP:ShieldOpt(shield, name) end,
 		function(v) SP:SetShieldOpt(shield, name, v) end, lo, hi, 0.05, true
 end

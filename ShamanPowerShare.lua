@@ -126,7 +126,9 @@ end
 function SP:DecodeShare(str)
 	if not (Serializer and Deflate) then return nil, "files needed to share settings are missing" end
 	if type(str) ~= "string" then return nil, "paste a setup code first" end
-	str = strtrim(str)
+	-- (3.0.9.26) a long code copied out of chat, a phone or a text file can come with line breaks or spaces in it;
+	-- a code never has any of its own (letters, digits and brackets only), so they all go
+	str = str:gsub("%s+", "")
 	if str:sub(1, #PREFIX) ~= PREFIX then return nil, "not a ShamanPower setup code" end
 	local body = str:sub(#PREFIX + 1)
 	local compressed = Deflate:DecodeForPrint(body)

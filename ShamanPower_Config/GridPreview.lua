@@ -52,10 +52,14 @@ local function Icon(parent, element, index)
 	local icon = frame:CreateTexture(nil, "ARTWORK")
 	icon:SetPoint("TOPLEFT", frame, "TOPLEFT", 1, -1)
 	icon:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -1, 1)
-	local texture = index and index > 0 and SP:GetTotemIcon(element, index)
+	-- (3.0.9.26) a copy of a totem (Also Show): its totem's icon and its R1, R2... as on the bar
+	local base, rank
+	if SP.TotemCopyParts then base, rank = SP:TotemCopyParts(index) end
+	local texture = index and index > 0 and SP:GetTotemIcon(element, base or index)
 	icon:SetTexture(texture or SP.ElementIcons and SP.ElementIcons[element] or QUESTION)
 	Core:MakeBorder(frame, "border")
 	frame.icon, frame.totemIndex = icon, index
+	if rank then SP:PaintCopyMark(frame, rank) end
 	if index == 0 then
 		icon:SetAlpha(0.3)
 		Label(frame, "-"):SetPoint("CENTER", frame, "CENTER", 0, 0)
@@ -143,6 +147,8 @@ local function BuildGrid(inner)
 	root:SetPoint("CENTER", inner, "CENTER", 0, 0)
 	root:SetScale(opt.buffscale or 0.9)
 	local illustrative = false
+	-- (3.0.9.26, sayanel) the choices sit Button Spacing apart, as on the real Grid (GAP stays between rows)
+	local step = SIZE + (tonumber(opt.totemBarPadding) or 2)
 	for element = 1, 4 do
 		if not SP.IsElementShown or SP:IsElementShown(element) then
 			local choices, fallback = Choices(element)
@@ -151,8 +157,8 @@ local function BuildGrid(inner)
 			if not split then vertical = opt.layout == "Vertical" or opt.layout == "VerticalLeft" end
 			local row = CreateFrame("Frame", nil, root)
 			row.element, row.vertical, row.choices = element, vertical, choices
-			row:SetSize(vertical and SIZE + 16 or (SIZE + GAP) * (#choices + 1) + 8,
-				vertical and (SIZE + GAP) * (#choices + 1) + 26 or SIZE + 34)
+			row:SetSize(vertical and SIZE + 16 or step * (#choices + 1) + 8,
+				vertical and step * (#choices + 1) + 26 or SIZE + 34)
 			-- a theme's Grid ring colour (Appearance > Themes); nil = today's
 			local gr, gg, gb
 			if SP.ThemeColor then gr, gg, gb = SP:ThemeColor("st.grid", element) end
@@ -170,6 +176,7 @@ local function BuildGrid(inner)
 			end
 			Label(row, NAMES[element]):SetPoint("TOPLEFT", row, "TOPLEFT", 6, -4)
 			local assigned = assignments and assignments[element] or 0
+			if SP.ChoiceFor then assigned = SP:ChoiceFor(element, assigned) end   -- (3.0.9.26: a main copy, with its R1)
 			local main = Icon(row, element, assigned)
 			main:SetPoint("TOPLEFT", row, "TOPLEFT", 8, -20)
 			PartyDots(main)
@@ -180,8 +187,8 @@ local function BuildGrid(inner)
 			end
 			for index, totemIndex in ipairs(choices) do
 				local button = Icon(row, element, totemIndex)
-				button:SetPoint("TOPLEFT", main, "TOPLEFT", vertical and 0 or index * (SIZE + GAP),
-					vertical and -index * (SIZE + GAP) or 0)
+				button:SetPoint("TOPLEFT", main, "TOPLEFT", vertical and 0 or index * step,
+					vertical and -index * step or 0)
 				if totemIndex == assigned then
 					-- same plain element-coloured edge as the real Grid (a fitted
 					-- UI-ActionButton-Border draws a box inside the icon)

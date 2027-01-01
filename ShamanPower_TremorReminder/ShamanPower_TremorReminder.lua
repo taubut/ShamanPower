@@ -59,6 +59,11 @@ if not SPCompat.FOREVER then
         ["Harbinger Skyriss"] = true,
         ["Bleeding Hollow Scryer"] = true,
 
+        -- (3.0.9.26, ballaler on CurseForge 12-16: the gargoyles in Stratholme) Stratholme: Terrifying Howl 8715, a
+        -- fear (vmangos, cmangos and Wowhead in the 2026-10-02 research; the spell is in this client's own data). The
+        -- Forever list already has it.
+        ["Rockwing Screecher"] = true,
+
         -- Karazhan
         ["Nightbane"] = true,
         ["The Big Bad Wolf"] = true,
@@ -725,6 +730,7 @@ else
         [5259] = "Atal'ai Witch Doctor",
         [10184] = "Onyxia",
         [10398] = "Thuzadin Shadowcaster",
+        [10409] = "Rockwing Screecher",
         [11982] = "Magmadar",
         [15547] = "Spectral Charger",
         [16461] = "Concubine",
@@ -1106,9 +1112,12 @@ local function CheckTarget()
 
     -- instanced map on a restricted client: the target's name is secret, so it is
     -- never read there and only a boss fight can bring the reminder up
+    -- (3.0.9.26, Crewser004 on CurseForge 12-14) a dead target never warns: a fear-caster's corpse is still a unit
+    -- you can attack, so looting one brought the reminder (and its sound) up
     if not wanted then
-        local exists, hostile = UnitExists("target"), UnitCanAttack("player", "target")
-        if not issecretvalue(exists) and not issecretvalue(hostile) and exists and hostile then
+        local exists, hostile, gone = UnitExists("target"), UnitCanAttack("player", "target"), UnitIsDeadOrGhost("target")
+        if not issecretvalue(exists) and not issecretvalue(hostile) and exists and hostile
+            and (issecretvalue(gone) or not gone) then
             local hidden, guid = SPIdentitySecret("target")
             if not hidden then wanted = IsTargetFearCaster(guid) end
         end
@@ -1135,6 +1144,8 @@ eventFrame:RegisterEvent("ENCOUNTER_END")
 eventFrame:RegisterEvent("PLAYER_DEAD")
 eventFrame:RegisterEvent("PLAYER_ALIVE")
 eventFrame:RegisterEvent("PLAYER_UNGHOST")
+-- (3.0.9.26, Crewser004) your target dying while the reminder is up takes it down (nothing else is asked then)
+eventFrame:RegisterUnitEvent("UNIT_HEALTH", "target")
 
 eventFrame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == "ShamanPower_TremorReminder" then
@@ -1185,6 +1196,10 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
 
     elseif event == "PLAYER_DEAD" or event == "PLAYER_ALIVE" or event == "PLAYER_UNGHOST" then
         CheckTarget()
+
+    elseif event == "UNIT_HEALTH" then
+        -- only while it is up (it fires on every hit your target takes)
+        if isShowing then CheckTarget() end
 
     elseif event == "PLAYER_ENTERING_WORLD" then
         -- a loading screen ends any boss fight that was on; re-check on zone changes

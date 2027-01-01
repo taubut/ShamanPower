@@ -14,12 +14,14 @@ local PATREON = "https://www.patreon.com/cw/ShamanPower"
 
 -- the names, A to Z within each list (updated with each release)
 ns.SUPPORTERS = {
-	earthenRing = {},
+	earthenRing = {
+		"Pui",
+	},
 	supporters = {
 		"Afren",
 		"Bobjee",
+		"Ermoke Elfbane",
 		"Sophos",
-		"Tony Linthicum",
 		"Zegma",
 	},
 }

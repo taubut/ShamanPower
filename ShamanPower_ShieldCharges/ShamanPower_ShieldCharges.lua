@@ -60,12 +60,19 @@ local FRAME_DEF = {
 	{ key = "earth", name = "ShamanPowerEarthShieldCharge", kind = "earth", color = { 0.2, 0.8, 0.2 } },      -- Earth Shield
 }
 local shieldSpot   -- below: one shield's spot (x, y)
-local function makeShieldFrame(which)
+-- (3.0.9.26, killerstroke) each shield's second copy (Show a Second Copy): a display of its own, made the first time
+-- it is turned on, kept with the others as shieldChargeFrames.<key>Copy (playerCopy, waterCopy, earthCopy). The
+-- helpers (copy.Spot, copy.Scale, copy.Of ...) are below.
+local copy = { NAME = { "ShamanPowerPlayerShieldChargeCopy", "ShamanPowerWaterShieldChargeCopy", "ShamanPowerEarthShieldChargeCopy" },
+	KEY = { "playerCopy", "waterCopy", "earthCopy" }, SHIELD = { "LS", "WS", "ES" } }
+local function makeShieldFrame(which, isCopy)
 	local def = FRAME_DEF[which]
-	local frame = CreateFrame("Frame", def.name, UIParent)
+	local frame = CreateFrame("Frame", isCopy and copy.NAME[which] or def.name, UIParent)
 	frame.spWhich, frame.spKind = which, def.kind
+	frame.spCopy = isCopy or nil
 	frame:SetSize(60, 60)
-	local x, y = shieldSpot(which)
+	local x, y
+	if isCopy then x, y = copy.Spot(which) else x, y = shieldSpot(which) end
 	frame:SetPoint("CENTER", UIParent, "CENTER", x, y)
 	frame.spSpotX, frame.spSpotY = x, y
 	frame:SetFrameStrata("MEDIUM")
@@ -102,11 +109,15 @@ local function makeShieldFrame(which)
 			self:ClearAllPoints()
 			self:SetPoint("CENTER", UIParent, "CENTER", fx, fy)
 		end
-		if SP.SetShieldSpot then SP:SetShieldSpot(self.spWhich, fx, fy) end
+		if self.spCopy then
+			if SP.SetShieldCopySpot then SP:SetShieldCopySpot(self.spWhich, fx, fy) end   -- (3.0.9.26: the second copy's own)
+		elseif SP.SetShieldSpot then
+			SP:SetShieldSpot(self.spWhich, fx, fy)
+		end
 	end)
 
 	frame:Hide()
-	SP.shieldChargeFrames[def.key] = frame
+	SP.shieldChargeFrames[isCopy and copy.KEY[which] or def.key] = frame
 	return frame
 end
 
@@ -122,6 +133,10 @@ function SP:CreateShieldChargeDisplays()
 	if not self.shieldChargeFrames.player then makeShieldFrame(1) end
 	if not self.shieldChargeFrames.water then makeShieldFrame(2) end
 	if not self.shieldChargeFrames.earth then makeShieldFrame(3) end
+	-- (3.0.9.26) a shield's second copy: made the first time its Show a Second Copy is on
+	for w = 1, 3 do
+		if not self.shieldChargeFrames[copy.KEY[w]] and self:ShieldOpt(copy.SHIELD[w], "copy") then makeShieldFrame(w, true) end
+	end
 
 	-- Register shield charge updates with consolidated update system (10fps)
 	if not self.updateSystem.subsystems["shieldCharge"] then
@@ -338,9 +353,40 @@ local function orbSig(settings, which)
 	local gen = SP.chargeStyleGen or 0   -- Charge Colors / Charge Bar Gradient changed
 	if not a then return gen end
 	return tostring(a) .. "|" .. tostring(settings.orbColor) .. "|" .. tostring(settings.orbEmpty ~= false) .. "|" .. gen
-		.. "|" .. tostring(settings[ANIM_KEY[which]] == true)
+		.. "|" .. tostring(settings[ANIM_KEY[which]] == true) .. "|" .. tostring(settings.orbCurve)   -- (3.0.9.26: Orb Curve)
 end
 local function animOn(settings, which) return settings[ANIM_KEY[which]] == true and isStorm(orbLookOf(settings, which)) end
+
+-- (3.0.9.26, f8: SALA on Discord 12-18, and the owner's picks A142 / A145 "C without the dots") Orb Curve. 0 is
+-- today's straight strip, drawn as always. Above 0 every orb is drawn on its own, on one circular arc that is 180
+-- degrees at 100%: spaced evenly along the arc, each one turned with it, the row's ends rising (an upright bar bends
+-- sideways, Mirror the Orbs picks the side). Three orbs also spread from 1.0 to 1.4 orb cells apart over the first
+-- 25%, so the slider never jumps. Each orb is its cell of the same strip, so every look, color and theme stays.
+local CURVE_SPREAD, CURVE_SPREAD_BY = 1.4, 0.25
+local function curveOf(settings)
+	local c = tonumber(settings and settings.orbCurve)
+	if c and c > 0 then return math.min(c, 1) end
+	return nil
+end
+-- orb i of n on the curve, from the row's middle (cell = one orb's length on the strip): along the row, up from it,
+-- and its turn (radians, counterclockwise)
+local function curveAt(n, pct, cell, i)
+	local space = 1
+	if n == 3 then space = 1 + (CURVE_SPREAD - 1) * math.min(1, pct / CURVE_SPREAD_BY) end
+	local gap = cell * space
+	local step = math.pi * pct / (n - 1)
+	if step <= 0 then return (i - (n + 1) / 2) * gap, 0, 0 end
+	local a = (i - (n + 1) / 2) * step
+	local r = gap / step
+	return r * math.sin(a), r * (1 - math.cos(a)), a
+end
+-- a point of the row (along, up) and a turn, on a bar lying flat or stood up (stood up, the row's "up" is to the
+-- left, as the strip turns; Mirror the Orbs flips it to the right)
+local function curveOnBar(vertical, mirror, x, y, a)
+	if mirror then y, a = -y, -a end
+	if vertical then return -y, x, a end
+	return x, y, a
+end
 
 -- Shared with the options and Appearance > Themes: one shield's look, and setting it
 function SP:GetShieldLook(which)
@@ -397,6 +443,8 @@ local OPT = {
 	orbEmpty = { suffix = "orbEmpty", def = true, nilIs = true },
 	anim = { key = ANIM_KEY, def = false, nilIs = false },
 	texture = { suffix = "barTexture", def = "default", nilIs = "default" },
+	-- (3.0.9.26, f8) Orb Curve: 0 (today's straight row, saved as nil) to 1 (a half circle)
+	curve = { suffix = "orbCurve", def = 0, nilIs = 0 },
 	chargeColor = { key = CHARGE_COLOR_KEY, color = true },
 	gradient = { key = { "chargeGradientLS", "chargeGradientWS", "chargeGradientES" }, def = "default", nilIs = "default" },
 	gradientDirection = { key = { "chargeGradientLSDirection", "chargeGradientWSDirection", "chargeGradientESDirection" }, def = "default", nilIs = "default" },
@@ -410,12 +458,20 @@ local OPT = {
 	goneGlowThick = { suffix = "goneGlowThick", def = 0.2 },
 	sound = { sound = true },        -- (ShamanPowerShieldSound.lua keeps these two: shared with Expiring Alerts)
 	soundName = { sound = true },
+	-- (3.0.9.26, killerstroke on CurseForge 12-26: one near the raid frames, one elsewhere) Show a Second Copy: the
+	-- same display a second time, off to start. Its own: its spot (copyX / copyY, nil = just under the shield's own
+	-- spot, following it until it is moved) and Second Copy Scale. Everything else is the shield's: when it shows,
+	-- Opacity, the icon, number, charge bar, colors, While Shield Is Missing, and every look a theme sets.
+	copy = { suffix = "secondCopy", def = false, nilIs = false },
+	copyScale = { suffix = "secondCopyScale", def = 1.0 },
+	copyX = { suffix = "secondCopyX" },
+	copyY = { suffix = "secondCopyY" },
 }
 local GROUPS = { "show", "icon", "bar", "color", "sound", "gone" }
 local GROUP_NAMES = {
-	show = { "show", "scale", "opacity" },
+	show = { "show", "scale", "opacity", "copy", "copyScale" },
 	icon = { "icon", "number", "numberPosition" },
-	bar = { "bar", "look", "direction", "mirror", "orbColor", "orbEmpty", "anim", "texture" },
+	bar = { "bar", "look", "direction", "mirror", "orbColor", "orbEmpty", "anim", "texture", "curve" },
 	color = { "chargeColor", "gradient", "gradientDirection", "gradientColor1", "gradientColor2", "gradientFade" },
 	sound = { "sound", "soundName" },
 	gone = { "goneEffect", "goneGlowColor", "goneGlowShape", "goneGlowThick" },
@@ -439,7 +495,7 @@ end
 -- One shield's view: its own values under the field names the drawing reads.
 local VIEW_FIELD = { showIcon = "icon", showNumber = "number", numberPosition = "numberPosition", showChargeBar = "bar",
 	chargeBarDirection = "direction", orbColor = "orbColor", orbEmpty = "orbEmpty", scale = "scale", opacity = "opacity",
-	chargeBarMirror = "mirror" }
+	chargeBarMirror = "mirror", orbCurve = "curve" }
 local views = { {}, {}, {} }
 shieldView = function(which)
 	local s = SP.opt and SP.opt.shieldChargeDisplay or NO_SETTINGS
@@ -517,6 +573,10 @@ local function rawSet(self, which, name, v)
 		end
 	end
 	local s = self.opt.shieldChargeDisplay
+	if name == "curve" then   -- (3.0.9.26) 0 to 1; 0 is the straight row (nil)
+		v = tonumber(v)
+		if v then v = math.max(0, math.min(1, v)) end
+	end
 	if spec.color then
 		if type(v) == "table" then v = { r = v.r or v[1] or 1, g = v.g or v[2] or 1, b = v.b or v[3] or 1 } else v = nil end
 	elseif spec.nilIs ~= nil and v == spec.nilIs then
@@ -547,7 +607,7 @@ function SP:ShieldOpt(shield, name)
 	if name == "show" then return SHOW_HIDE[v] and v or "up" end
 	if v == nil then v = startOf(name, which) end
 	if spec.color then return copyValue(v) end
-	if name == "orbEmpty" or name == "anim" or name == "enabled" or name == "icon" or name == "number" or name == "bar" then
+	if name == "orbEmpty" or name == "anim" or name == "enabled" or name == "icon" or name == "number" or name == "bar" or name == "copy" then
 		if name == "orbEmpty" or name == "enabled" or name == "number" then return v ~= false end
 		return v == true
 	end
@@ -616,6 +676,7 @@ function SP:ResetShield(shield, all)
 	if all then
 		local k = KEY[which]
 		s[k.enabled], s[k.x], s[k.y] = nil, nil, nil
+		s[k.copyX], s[k.copyY] = nil, nil   -- (3.0.9.26: its second copy's spot too)
 	end
 	self:ShieldChanged(shield, "reset")
 end
@@ -696,6 +757,67 @@ function SP:ShieldChargeFrameOf(which)
 	return d and self.shieldChargeFrames[d.key] or nil
 end
 
+-- (3.0.9.26, killerstroke) the second copy: its spot (its own once moved; until then just under the shield's own
+-- spot, following it, so it never starts on top of it), its Scale, and its frame while it is on
+copy.DROP = -90   -- (a 48 px icon with a charge bar under it, at 100%, fits between the two)
+copy.Spot = function(which)
+	local s = SP.opt and SP.opt.shieldChargeDisplay or NO_SETTINGS
+	local k = KEY[which]
+	local x, y = s[k.copyX], s[k.copyY]
+	if x == nil or y == nil then
+		local ox, oy = shieldSpot(which)
+		return ox, oy + copy.DROP
+	end
+	return x, y
+end
+copy.Scale = function(which)
+	local s = SP.opt and SP.opt.shieldChargeDisplay or NO_SETTINGS
+	return tonumber(s[KEY[which].copyScale]) or 1
+end
+-- a display's own scale: a second copy has its own, the rest their shield's
+copy.ScaleOf = function(frame)
+	if frame.spCopy then return copy.Scale(frame.spWhich) end
+	return shieldView(frame.spWhich).scale
+end
+-- its frame (made the first time); nil while its Show a Second Copy is off (one shown before is hidden, its game
+-- layer too)
+copy.Of = function(which)
+	local f = SP.shieldChargeFrames[copy.KEY[which]]
+	if SP:ShieldOpt(copy.SHIELD[which], "copy") then return f or makeShieldFrame(which, true) end
+	if f then
+		if f:IsShown() then f:Hide() end
+		if f.engine and f.engine:IsShown() then f.engine:Hide() end
+	end
+	return nil
+end
+function SP:SetShieldCopySpot(which, x, y)
+	if not self.opt then return end
+	self:EnsureProfileTable("shieldChargeDisplay")
+	local s, k = self.opt.shieldChargeDisplay, KEY[which]
+	s[k.copyX], s[k.copyY] = x, y
+	local f = self.shieldChargeFrames[copy.KEY[which]]
+	if f then f.spSpotX, f.spSpotY = x, y end   -- (it is there already: dropped on it)
+end
+-- a second copy's box Reset (Unlock UI), and Reset This Shield Display: back under its shield
+function SP:ResetShieldCopySpot(which)
+	if not self.opt then return end
+	self:EnsureProfileTable("shieldChargeDisplay")
+	local s, k = self.opt.shieldChargeDisplay, KEY[which]
+	s[k.copyX], s[k.copyY] = nil, nil
+	local f = self.shieldChargeFrames[copy.KEY[which]]
+	if f and not InCombatLockdown() then
+		local x, y = copy.Spot(which)
+		f:ClearAllPoints(); f:SetPoint("CENTER", UIParent, "CENTER", x, y)
+		f.spSpotX, f.spSpotY = x, y
+	end
+end
+function SP:ShieldCopySpotMoved(which)
+	local s, k = self.opt and self.opt.shieldChargeDisplay, KEY[which]
+	return s ~= nil and k ~= nil and (s[k.copyX] ~= nil or s[k.copyY] ~= nil)
+end
+-- the second copy's frame for a shield (1 Lightning, 2 Water, 3 Earth), nil when there is none (Unlock UI, the tests)
+function SP:ShieldChargeCopyFrameOf(which) return self.shieldChargeFrames[copy.KEY[which] or ""] end
+
 -- bumped when a theme moves these colours: the game-drawn displays read them
 -- once, when built, so a new stamp rebuilds them (out of combat, see the end)
 local themeStamp = 0
@@ -719,6 +841,7 @@ end
 function SP:ShieldChargeDisplayExtent(frame)
 	local settings = shieldView(frame and frame.spWhich or 1)
 	local s = settings.scale or 1
+	if frame and frame.spCopy then s = copy.Scale(frame.spWhich) end   -- (3.0.9.26: a second copy's own Scale)
 	local icon, number, _, bar, barSide = displayParts(settings)
 	local halfW, above, below = 0, 0, 0
 	local BAR_WIDTH, BAR_HEIGHT = BAR_WIDTH, BAR_HEIGHT   -- the orb strip's size with Orbs on
@@ -746,6 +869,26 @@ function SP:ShieldChargeDisplayExtent(frame)
 	elseif bar then
 		halfW = math.max(halfW, BAR_WIDTH / 2 * s)
 		below = math.max(below, ((icon and ICON_SIZE / 2) or (number and NUMBER_BOTTOM) or 0) * s + (BAR_GAP + BAR_HEIGHT) * s)
+	end
+	-- (3.0.9.26) Orb Curve: the row reaches further along itself, and its ends rise (stood up: to the left, Mirror the
+	-- Orbs: to the right), past the display only on the side away from the icon or number
+	local pct = bar and look and curveOf(settings)
+	if pct then
+		local n = MAX_CHARGES[(cb and cb.spKind) or (((frame and frame.spWhich) == 3) and "earth") or "player"]
+		local cell = BAR_WIDTH / n
+		local ex, ey = curveAt(n, pct, cell, n)
+		local halfAlong, rise = (math.abs(ex) + cell / 2) * s, ey * s
+		-- (the strip moves out by the rise where the ends bend toward the icon or number, placeParts: the reach grows by it
+		-- either way)
+		if barSide == "right" or barSide == "left" then
+			above, below = math.max(above, halfAlong), math.max(below, halfAlong)
+			halfW = halfW + rise
+		else
+			halfW = math.max(halfW, halfAlong)
+			if barSide == "above" then above = above + rise
+			elseif icon or number then below = below + rise
+			else above = math.max(above, BAR_HEIGHT / 2 * s + rise) end
+		end
 	end
 	return halfW, above, below
 end
@@ -791,6 +934,154 @@ end
 -- backing, with thin dark dividers between the segments drawn over the fill.
 local styleChargeBar   -- below: today's bar or the orbs
 local stormModels      -- below: Animated Lightning (Storm Orbs)
+-- (3.0.9.26) Orb Curve on a bar: bar.spCurve holds its orbs drawn one by one (rings: the empty track's cells, lit:
+-- the strip's cells, x / y: each orb's middle from the bar's middle) while a curve is set; the strip itself and its
+-- track go see-through then. engine: the bar on the game's copy (WoW: Forever, in fights), whose lit orbs the game
+-- shows itself (buildChargeContainer): only its rings show.
+-- One cell of a strip at (cx, cy) from rel's middle, turned by rot; stood up as the strip stands (its left end at the
+-- bottom; mirrored: flipped across)
+local function curveCell(t, rel, file, n, i, vertical, mirror, cx, cy, rot, cw, th)
+	t:SetTexture(file)
+	local u0, u1 = (i - 1) / n, i / n
+	if vertical then
+		if mirror then t:SetTexCoord(u1, 1, u0, 1, u1, 0, u0, 0) else t:SetTexCoord(u1, 0, u0, 0, u1, 1, u0, 1) end
+		t:SetSize(th, cw)
+	else
+		t:SetTexCoord(u0, u1, 0, 1)
+		t:SetSize(cw, th)
+	end
+	t:ClearAllPoints()
+	t:SetPoint("CENTER", rel, "CENTER", cx, cy)
+	if t.SetRotation then t:SetRotation(rot) end
+end
+-- (the review's S2) Charge Bar Gradient on curved orbs: each orb shaded with its part of the gradient, as the straight
+-- strip's fill spreads it over the orbs lit (two colors reused: no garbage per paint). c.grad: the ends (curveLayout).
+local curveColors = {}
+local function curveShade(t, c, i, lit)
+	local A, B = curveColors.A, curveColors.B
+	if not A then
+		if not CreateColor then return end
+		A, B = CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1)
+		curveColors.A, curveColors.B = A, B
+	end
+	local g = c.grad
+	if g.along then
+		-- along the strip: this orb's stretch of the lit part, on the orb's own along axis
+		local f0, f1 = (i - 1) / lit, i / lit
+		A:SetRGBA(g.r1 + (g.r2 - g.r1) * f0, g.g1 + (g.g2 - g.g1) * f0, g.b1 + (g.b2 - g.b1) * f0, g.a1 + (g.a2 - g.a1) * f0)
+		B:SetRGBA(g.r1 + (g.r2 - g.r1) * f1, g.g1 + (g.g2 - g.g1) * f1, g.b1 + (g.b2 - g.b1) * f1, g.a1 + (g.a2 - g.a1) * f1)
+	else
+		-- across the strip (Glass, or a picked direction across it): every orb the whole gradient
+		A:SetRGBA(g.r1, g.g1, g.b1, g.a1); B:SetRGBA(g.r2, g.g2, g.b2, g.a2)
+	end
+	t:SetGradient(g.orient, A, B)
+end
+SP.ShieldCurveShade = curveShade   -- (the game's copy in fights, buildChargeContainer)
+-- the lit orbs: one per charge (none on the game's copy: the game shows those)
+local function curveValue(bar, v)
+	local c = bar.spCurve
+	if not (c and c.on) then return end
+	v = (not c.engine and tonumber(v)) or 0
+	for i = 1, c.n do
+		local t = c.lit[i]
+		local on = i <= v
+		t:SetShown(on)
+		if on and c.grad and t.SetGradient then curveShade(t, c, i, v) end
+	end
+end
+-- the curve laid out on the bar as it is now (styled and sized), or put back to today's strip
+local function curveLayout(bar)
+	local settings = shieldView(bar.spWhich or 1)
+	local pct = bar.spOrbs and curveOf(settings) or nil
+	local c = bar.spCurve
+	local fill = bar:GetStatusBarTexture()
+	if not pct then
+		if c and c.on then
+			c.on = nil
+			for i = 1, #c.lit do c.lit[i]:Hide() end
+			for i = 1, #c.rings do c.rings[i]:Hide() end
+			if fill then fill:SetAlpha(1) end
+			if bar.back then bar.back:SetAlpha(1) end
+		end
+		return
+	end
+	if not c then c = { lit = {}, rings = {}, x = {}, y = {}, ox = {}, oy = {} }; bar.spCurve = c end
+	c.on = true
+	c.engine = bar.spEngine == true
+	local n = MAX_CHARGES[bar.spKind]
+	local vertical = bar:GetOrientation() == "VERTICAL"
+	local mirror = bar.spMirror == true
+	local len = (vertical and bar:GetHeight() or bar:GetWidth()) or 0
+	local thk = (vertical and bar:GetWidth() or bar:GetHeight()) or 0
+	local cell = len / n
+	local back = bar.back
+	local emptyFile = ORB_DIR .. (isStorm(bar.spOrbs) and "Orbs_StormEmpty_" or "Orbs_Empty_") .. n
+	local br, bg, bb, ba = 1, 1, 1, 1
+	if back then br, bg, bb, ba = back:GetVertexColor() end
+	local r, g, b = bar:GetStatusBarColor()
+	local blend = (fill and fill:GetBlendMode()) or "BLEND"
+	local rings = settings.orbEmpty ~= false
+	-- (the review's S2) Glowing and Flat orbs keep this shield's Charge Bar Gradient (styleChargeBar paints it on the
+	-- strip's fill for those two looks only)
+	c.grad = nil
+	if (bar.spOrbs == "glow" or bar.spOrbs == "flat") and SP.BarGradientEnds then
+		local way, orient, r1, g1, b1, a1, r2, g2, b2, a2 = SP:BarGradientEnds(SHIELD_AREA[bar.spWhich or 1], r, g, b, 1, vertical)
+		if way then
+			local gr = c.gradT or {}
+			c.gradT = gr
+			gr.along, gr.orient = orient == (vertical and "VERTICAL" or "HORIZONTAL"), orient
+			gr.r1, gr.g1, gr.b1, gr.a1, gr.r2, gr.g2, gr.b2, gr.a2 = r1, g1, b1, a1, r2, g2, b2, a2
+			c.grad = gr
+		end
+	end
+	for i = 1, n do
+		local x, y, a = curveAt(n, pct, cell, i)
+		-- the orb's own middle: the strip's baked dip (orbCenter's) turned with its cell
+		local arc = ((n == 3 and i == 2) and -0.039 or 0.039) * thk
+		c.ox[i], c.oy[i] = curveOnBar(vertical, mirror, x - arc * math.sin(a), y + arc * math.cos(a), a)
+		x, y, a = curveOnBar(vertical, mirror, x, y, a)
+		c.x[i], c.y[i] = x, y
+		local e = c.rings[i]
+		if not e then e = bar:CreateTexture(nil, "BACKGROUND", nil, 1); c.rings[i] = e end
+		curveCell(e, bar, emptyFile, n, i, vertical, mirror, x, y, a, cell, thk)
+		e:SetVertexColor(br, bg, bb, ba)
+		e:SetShown(rings)
+		local t = c.lit[i]
+		if not t then t = bar:CreateTexture(nil, "ARTWORK", nil, 1); c.lit[i] = t end
+		curveCell(t, bar, bar.spOrbBase or bar.spOrbFile, n, i, vertical, mirror, x, y, a, cell, thk)
+		t:SetVertexColor(r, g, b, 1)
+		t:SetBlendMode(blend)
+	end
+	c.n = n
+	if fill then fill:SetAlpha(0) end
+	if back then back:SetAlpha(0) end
+	curveValue(bar, bar:GetValue())
+end
+-- a shield's orb strip and its tint as styleChargeBar paints them (the game's curved copy builds its orbs from it):
+-- the strip, r, g, b, the blend
+local function orbPaint(settings, which, kind)
+	local look = orbLookOf(settings, which)
+	local file
+	if look == "icon" then file = ORB_DIR .. ORB_ICON[which]
+	elseif isStorm(look) then file = ORB_DIR .. (STORM_LOOK[look][which] or STORM_LOOK.storm[which])
+	else file = ORB_DIR .. "Orbs_" .. ((look == "flat") and "Flat" or "Glow") .. "_" .. MAX_CHARGES[kind] end
+	local c = SHIELD_COLOR[kind]
+	local r, g, b = c[1], c[2], c[3]
+	local cr, cg, cbl = customChargeColor(settings, which)
+	if look == "icon" then
+		r, g, b = 1, 1, 1
+	elseif cr then
+		r, g, b = cr, cg, cbl
+	elseif isStorm(look) then
+		r, g, b = 1, 1, 1
+	elseif settings.orbColor == "shield" then
+		local sc = ORB_SHIELD_COLOR[which] or ORB_SHIELD_COLOR[1]
+		r, g, b = sc[1], sc[2], sc[3]
+	end
+	local add = isStorm(look) and not (look == "storm" and which == 2)
+	return file, r, g, b, (add and "ADD") or "BLEND"
+end
+
 local function createChargeBar(parent, kind, which)
 	local n, c = MAX_CHARGES[kind], SHIELD_COLOR[kind]
 	local bar = CreateFrame("StatusBar", nil, parent)
@@ -834,6 +1125,7 @@ styleChargeBar = function(bar, which)
 		-- its middle orb sticks out to the other side); the empty track follows (placeParts)
 		local dir = settings.chargeBarDirection
 		bar.spMirror = (settings.chargeBarMirror == true and (dir == "right" or dir == "left")) or nil
+		bar.spOrbBase = file   -- (3.0.9.26: Orb Curve cuts its orbs from the strip itself and turns them)
 		if bar.spMirror then file = file .. "_M" end
 		bar.spOwnTexture = true
 		if bar.spOrbFile ~= file then bar:SetStatusBarTexture(file); bar.spOrbFile = file; bar.spBarTex = nil end
@@ -896,6 +1188,7 @@ styleChargeBar = function(bar, which)
 		if cr then r, g, b = cr, cg, cbl end   -- Charge Colors
 		bar:SetStatusBarColor(r, g, b)   -- (Charge Bar Gradient shades it through the texture hook)
 	end
+	if bar.spOrbs or bar.spCurve then curveLayout(bar) end   -- (3.0.9.26) Orb Curve, or back to the straight strip
 end
 
 -- A charge used (out of combat, and on Anniversary): the orb it was pops, grows
@@ -921,7 +1214,10 @@ local function orbPop(bar, index)
 	local pos = (index - 0.5) / n * len
 	p:ClearAllPoints()
 	p:SetSize(thk * 0.8, thk * 0.8)
-	if vertical then p:SetPoint("CENTER", bar, "BOTTOM", 0, pos) else p:SetPoint("CENTER", bar, "LEFT", pos, 0) end
+	local c = bar.spCurve
+	if c and c.on and c.x[index] then
+		p:SetPoint("CENTER", bar, "CENTER", c.x[index], c.y[index])   -- (3.0.9.26) on its orb, on the curve
+	elseif vertical then p:SetPoint("CENTER", bar, "BOTTOM", 0, pos) else p:SetPoint("CENTER", bar, "LEFT", pos, 0) end
 	p:SetVertexColor(bar:GetStatusBarColor())
 	p:Show()
 	p.ag:Stop(); p.ag:Play()
@@ -938,6 +1234,8 @@ local MODEL_ID = { 166492, 166381, 166605 }
 local MODEL_UNITS = 77           -- the aura's model size, in this display's units
 -- the center of orb i on a strip (the arc: the middle orb sits a little lower)
 local function orbCenter(bar, i)
+	local c = bar.spCurve
+	if c and c.on and c.ox[i] then return "CENTER", c.ox[i], c.oy[i] end   -- (3.0.9.26) on the curve
 	local n = MAX_CHARGES[bar.spKind]
 	local vertical = bar:GetOrientation() == "VERTICAL"
 	local len = vertical and bar:GetHeight() or bar:GetWidth()
@@ -1004,24 +1302,54 @@ local function shieldIDs(which)
 end
 -- Orb n's center on the display frame for a Storm-family strip, from the settings
 -- (the same sums placeParts does): the live bar may show the other shield's look.
-local function stormOrbOnFrame(settings, kind, s, n, which)
+-- (3.0.9.26) the orb strip's middle on the display frame, from the settings (placeParts' sums): x, y, stood up, its
+-- length and thickness (scaled). The look's own strip size (Bubble's is small); the Storm size without a look.
+local function barOnFrame(settings, kind, s, which)
 	local icon, number, _, _, barSide = displayParts(settings)
-	local count = MAX_CHARGES[kind]
-	local look = orbLookOf(settings, which) or "storm"   -- (that shield's strip size: Bubble's is small)
+	local look = orbLookOf(settings, which) or "storm"
 	local blen, bthk = orbLength(kind, look) * s, orbThickness(look) * s
-	local arc = ((count == 3 and n == 2) and -0.039 or 0.039) * bthk
+	-- (the review's S3) moved out by the curve's rise when its ends bend toward the icon or number (as placeParts)
+	local rise = 0
+	local pct = orbLookOf(settings, which) and curveOf(settings)
+	if pct then
+		local n = MAX_CHARGES[kind]
+		local _, y = curveAt(n, pct, blen / n, n)
+		rise = y
+	end
 	if barSide == "right" or barSide == "left" then
 		local side = (icon and ICON_SIZE / 2) or (number and NUMBER_SIDE) or nil
+		local mirror = settings.chargeBarMirror == true
 		local cx = 0
-		if side then cx = (side + BAR_GAP) * s + bthk / 2 end
+		if side then
+			cx = (side + BAR_GAP) * s + bthk / 2
+			if (barSide == "right" and not mirror) or (barSide == "left" and mirror) then cx = cx + rise end
+		end
 		if barSide == "left" then cx = -cx end
-		return cx, -blen / 2 + (n - 0.5) / count * blen
+		return cx, 0, true, blen, bthk
 	end
 	local above = barSide == "above"
 	local reach = (icon and ICON_SIZE / 2) or (number and (above and NUMBER_TOP or NUMBER_BOTTOM)) or nil
 	local cy = 0
-	if reach then cy = (reach + BAR_GAP) * s + bthk / 2 end
+	if reach then
+		cy = (reach + BAR_GAP) * s + bthk / 2
+		if not above then cy = cy + rise end
+	end
 	if not above then cy = -cy end
+	return 0, cy, false, blen, bthk
+end
+local function stormOrbOnFrame(settings, kind, s, n, which)
+	local count = MAX_CHARGES[kind]
+	local cx, cy, vertical, blen, bthk = barOnFrame(settings, kind, s, which)
+	local arc = ((count == 3 and n == 2) and -0.039 or 0.039) * bthk
+	local pct = curveOf(settings)
+	if pct then
+		-- (3.0.9.26) Orb Curve: the orb on the arc (its baked dip turned with it)
+		local x, y, a = curveAt(count, pct, blen / count, n)
+		x, y = x - arc * math.sin(a), y + arc * math.cos(a)
+		x, y = curveOnBar(vertical, vertical and settings.chargeBarMirror == true, x, y, a)
+		return cx + x, cy + y
+	end
+	if vertical then return cx, -blen / 2 + (n - 0.5) / count * blen end
 	return -blen / 2 + (n - 0.5) / count * blen, cy + arc
 end
 local function dropGates(frame)
@@ -1081,7 +1409,8 @@ local function ensureGates(frame, kind, settings, s)
 	local want = kind == "player" and which ~= 3 and animOn(settings, which)
 	local sig = want and (tostring(which) .. "|" .. tostring(s) .. "|" .. tostring(settings.chargeBarDirection)
 		.. "|" .. tostring(settings.showIcon) .. "|" .. tostring(settings.showNumber) .. "|" .. tostring(settings.numberPosition)
-		.. "|" .. tostring(orbLookOf(settings, which))) or false
+		.. "|" .. tostring(orbLookOf(settings, which))
+		.. "|" .. tostring(settings.orbCurve) .. "|" .. tostring(settings.chargeBarMirror)) or false   -- (3.0.9.26: Orb Curve)
 	if frame.stormGateSig == sig then
 		-- the same gates: shown again after the settings preview hid them (none built:
 		-- nothing to do, and no empty table made on every update)
@@ -1121,6 +1450,17 @@ local function placeParts(box, s, icon, number, corner, iconTex, text, chargeBar
 	-- the bar's length and thickness: today's bar, or the orb strip
 	local blen, bthk = BAR_WIDTH, BAR_HEIGHT
 	if chargeBar and chargeBar.spOrbs then blen, bthk = orbLength(chargeBar.spKind, chargeBar.spOrbs), orbThickness(chargeBar.spOrbs) end
+	-- (3.0.9.26, the review's S3) Orb Curve: when its ends bend toward the icon or number, the strip moves out by as far
+	-- as they rise, so they never reach it
+	local rise = 0
+	if chargeBar and chargeBar.spOrbs then
+		local pct = curveOf(shieldView(chargeBar.spWhich or 1))
+		if pct then
+			local n = MAX_CHARGES[chargeBar.spKind]
+			local _, y = curveAt(n, pct, blen / n, n)
+			rise = y * s
+		end
+	end
 	if chargeBar and (barSide == "right" or barSide == "left") then
 		-- Charge Bar Direction: Vertical. Stood up beside the icon / number (never
 		-- over it), on the side picked, filling from the bottom; with nothing else
@@ -1138,10 +1478,12 @@ local function placeParts(box, s, icon, number, corner, iconTex, text, chargeBar
 		chargeBar:ClearAllPoints()
 		chargeBar:SetSize(bthk * s, h)
 		local side = (icon and ICON_SIZE / 2) or (number and NUMBER_SIDE) or nil
+		-- (stood up, the curve's ends bend left; Mirror the Orbs: right)
+		local mirror = chargeBar.spMirror == true
 		if side and barSide == "left" then
-			chargeBar:SetPoint("RIGHT", box, "CENTER", -(side + BAR_GAP) * s, 0)
+			chargeBar:SetPoint("RIGHT", box, "CENTER", -(side + BAR_GAP) * s - (mirror and rise or 0), 0)
 		elseif side then
-			chargeBar:SetPoint("LEFT", box, "CENTER", (side + BAR_GAP) * s, 0)
+			chargeBar:SetPoint("LEFT", box, "CENTER", (side + BAR_GAP) * s + ((not mirror) and rise or 0), 0)
 		else
 			chargeBar:SetPoint("CENTER", box, "CENTER", 0, 0)
 		end
@@ -1168,7 +1510,7 @@ local function placeParts(box, s, icon, number, corner, iconTex, text, chargeBar
 		if reach and above then
 			chargeBar:SetPoint("BOTTOM", box, "CENTER", 0, (reach + BAR_GAP) * s)
 		elseif reach then
-			chargeBar:SetPoint("TOP", box, "CENTER", 0, -(reach + BAR_GAP) * s)
+			chargeBar:SetPoint("TOP", box, "CENTER", 0, -(reach + BAR_GAP) * s - rise)   -- (3.0.9.26: down by the curve's rise)
 		else
 			chargeBar:SetPoint("CENTER", box, "CENTER", 0, 0)
 		end
@@ -1183,6 +1525,8 @@ local function placeParts(box, s, icon, number, corner, iconTex, text, chargeBar
 			d:SetPoint("BOTTOM", chargeBar, "BOTTOMLEFT", w * i / n, 0)
 		end
 	end
+	-- (3.0.9.26) Orb Curve: the orbs laid out again on the bar's new size and side
+	if chargeBar and (chargeBar.spOrbs or chargeBar.spCurve) then curveLayout(chargeBar) end
 end
 
 -- Draw one display with the addon's own parts. Restricted: the engine draws
@@ -1348,9 +1692,36 @@ local function barGoneEffect(cb, which, s, on)
 	h = h or barGoneHost(cb)
 	local w, ht = cb:GetWidth() or 0, cb:GetHeight() or 0
 	local vertical = cb:GetOrientation() == "VERTICAL"
+	local cv = cb.spCurve
 	local sig = fx .. "|" .. r .. "," .. g .. "," .. b .. "|" .. w .. "x" .. ht .. "|" .. tostring(cb.spOrbFile) .. "|" .. tostring(vertical)
+		.. "|" .. tostring(cv and cv.on and cv.x[1])   -- (3.0.9.26: Orb Curve)
 	if h.on and h.sig == sig then return end
 	h.sig = sig
+	if cv and cv.on then
+		-- (3.0.9.26) Orb Curve: Glow and Pulse light the orbs themselves where they sit on the curve (a box's edges
+		-- would miss them)
+		for i = 1, 4 do h.edges[i]:Hide() end
+		for _, ring in ipairs(h.rings) do for j = 1, 4 do ring[j]:Hide() end end
+		h.lit:Hide()
+		h.cells = h.cells or {}
+		for i = 1, cv.n do
+			local t = h.cells[i]
+			if not t then t = h:CreateTexture(nil, "OVERLAY", nil, 1); t:SetBlendMode("ADD"); h.cells[i] = t end
+			local src = cv.lit[i]
+			t:SetTexture(cb.spOrbBase or cb.spOrbFile)
+			t:SetTexCoord(src:GetTexCoord())
+			t:SetSize(src:GetSize())
+			t:ClearAllPoints()
+			t:SetPoint("CENTER", cb, "CENTER", cv.x[i], cv.y[i])
+			if t.SetRotation and src.GetRotation then t:SetRotation(src:GetRotation()) end
+			t:SetVertexColor(r, g, b, 0.8)
+			t:Show()
+		end
+		for i = cv.n + 1, #h.cells do h.cells[i]:Hide() end
+		if not h.on then h.on = true; h:Show(); h.anim:Play() end
+		return
+	end
+	if h.cells then for i = 1, #h.cells do h.cells[i]:Hide() end end
 	-- the edges: a hair on a thin bar, thicker as the bar grows (its thinner side rules: a bar stood up too)
 	local thin = math.max(1, math.floor(math.min(w, ht) * 0.1 + 0.5))
 	local E = h.edges
@@ -1471,6 +1842,7 @@ local function paintDisplay(frame, kind, settings, s, charges, present, restrict
 		end
 		cb.spLast = v
 		cb:SetValue(v)
+		if cb.spCurve then curveValue(cb, v) end   -- (3.0.9.26) Orb Curve's own orbs
 		cb:Show()
 		local anim = cb.spOrbs and animOn(settings, cb.spWhich or 1)
 			and (sample or SP.shieldChargesDemoActive or not (SPCompat and SPCompat.secretsRegime))   -- Forever: the gates draw them
@@ -1530,6 +1902,9 @@ local function buildChargeContainer(frame, kind, scale, sets, icon, number, corn
 		local idMap = {}
 		for _, id in ipairs(set.ids) do idMap[id] = true end
 		local which = isES and 3 or (set.name == "Water Shield" and 2 or 1)
+		-- (3.0.9.26) Orb Curve: the curve's rings sit on the charge bar; each orb is a slot of its own (below)
+		local settings = shieldView(which)
+		local curved = (bar and curveOf(settings) and orbLookOf(settings, which)) and true or false
 		pcall(function()
 			container:AddAuraSlot("charges_" .. set.name:gsub("%s", ""), "HELPFUL|PLAYER", {
 				candidateFilters = { includeSpellIDs = idMap },
@@ -1545,7 +1920,10 @@ local function buildChargeContainer(frame, kind, scale, sets, icon, number, corn
 						iconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 						iconTex:SetTexture(shieldIcon(which))
 					end
-					if bar then chargeBar = createChargeBar(button, kind, which) end
+					if bar then
+						chargeBar = createChargeBar(button, kind, which)
+						chargeBar.spEngine = curved or nil   -- (3.0.9.26) Orb Curve: its rings only; the game lights each orb (below)
+					end
 					if number then
 						local carrier = CreateFrame("Frame", nil, button)
 						carrier:SetAllPoints(button)
@@ -1559,7 +1937,7 @@ local function buildChargeContainer(frame, kind, scale, sets, icon, number, corn
 					-- the icon in a fight; anchored to the frame, the kit sits exactly on the display
 					placeParts(frame, scale, icon, number, corner, iconTex, count, chargeBar, barSide)
 					if iconTex then pcall(button.SetIcon, button, iconTex) end
-					if chargeBar then
+					if chargeBar and not curved then
 						pcall(button.SetApplicationBar, button, chargeBar,
 							{ maxApplications = maxCharges, minApplications = 0, interpolation = interpolation })
 					end
@@ -1570,6 +1948,52 @@ local function buildChargeContainer(frame, kind, scale, sets, icon, number, corn
 				end,
 			})
 		end)
+		-- (3.0.9.26) Orb Curve in a fight: one slot per orb, as Compact's game-shown segments: its bar is only the
+		-- game's switch (shown while the shield has that many charges or more), the orb on it is its cell of the strip,
+		-- placed and turned on the curve exactly as the addon draws it out of a fight
+		if curved then
+			local pct = curveOf(settings)
+			local file, r, g, b, blend = orbPaint(settings, which, kind)
+			local cx, cy, vertical, blen, bthk = barOnFrame(settings, kind, scale, which)
+			local mirror = vertical and settings.chargeBarMirror == true
+			local cell = blen / maxCharges
+			-- (the review's S2) the Charge Bar Gradient on Glowing / Flat orbs, spread as over a full shield (the count is
+			-- hidden in a fight: exact at full charges)
+			local shade
+			local look = orbLookOf(settings, which)
+			if (look == "glow" or look == "flat") and SP.BarGradientEnds then
+				local way, orient, r1, g1, b1, a1, r2, g2, b2, a2 = SP:BarGradientEnds(SHIELD_AREA[which], r, g, b, 1, vertical)
+				if way then
+					shade = { grad = { along = orient == (vertical and "VERTICAL" or "HORIZONTAL"), orient = orient,
+						r1 = r1, g1 = g1, b1 = b1, a1 = a1, r2 = r2, g2 = g2, b2 = b2, a2 = a2 } }
+				end
+			end
+			for i = 1, maxCharges do
+				local x, y, a = curveOnBar(vertical, mirror, curveAt(maxCharges, pct, cell, i))
+				pcall(function()
+					container:AddAuraSlot("orb" .. i .. "_" .. set.name:gsub("%s", ""), "HELPFUL|PLAYER", {
+						candidateFilters = { includeSpellIDs = idMap },
+						initializeFrame = function(button)
+							button:ClearAllPoints()
+							button:SetAllPoints(frame)
+							if button.SetMouseClickEnabled then pcall(button.SetMouseClickEnabled, button, false) end
+							if button.SetMouseMotionEnabled then pcall(button.SetMouseMotionEnabled, button, false) end
+							local sw = CreateFrame("StatusBar", nil, button)
+							sw:SetPoint("CENTER", frame, "CENTER", cx + x, cy + y)
+							sw:SetSize(cell, bthk)
+							sw:SetMinMaxValues(i, i + 1)
+							sw:SetValue(i)
+							local t = sw:CreateTexture(nil, "ARTWORK", nil, 1)
+							curveCell(t, frame, file, maxCharges, i, vertical, mirror, cx + x, cy + y, a, cell, bthk)
+							t:SetVertexColor(r, g, b, 1)
+							if shade and t.SetGradient then curveShade(t, shade, i, maxCharges) end
+							t:SetBlendMode(blend)
+							pcall(button.SetApplicationBar, button, sw, { minApplications = i, maxApplications = i + 1 })
+						end,
+					})
+				end)
+			end
+		end
 	end
 	container:Hide()
 	return container
@@ -1707,6 +2131,17 @@ local function itemMaelstrom(item)
 	local ok2, info = pcall(C_CooldownViewer.GetCooldownViewerCooldownInfo, id)
 	return ok2 and type(info) == "table" and infoHas(info, MW_IDS) or false
 end
+-- (3.0.9.26, isak on Discord 12-09, Maxter_ and Lapa 12-23: Maelstrom Weapon gone from WoW's own Tracked Buffs) the
+-- game's Maelstrom icon is hidden only while ShamanPower shows Maelstrom Weapon itself (Ready Reminders on, its
+-- Maelstrom Weapon reminder on). Before, it was hidden whenever Set Up The Cooldown Manager was on, so with that
+-- reminder off nothing showed Maelstrom Weapon anywhere
+local function mwShownByUs()
+	if not (SP.ReadyRemindersEnabled and SP.ReadyRemindersEnabled() and SP.ReadyReminderOn) then return false end
+	for _, e in ipairs(SP.ReadyReminderSpells or {}) do
+		if e.key == "maelstrom" then return SP.ReadyReminderOn(e) == true end
+	end
+	return false
+end
 -- the Cooldown Manager's word on shield w (1 Lightning, 2 Water), acted on
 local function shieldSay(w, up)
 	goneHook.bound = true
@@ -1826,7 +2261,7 @@ local function bindShieldHooks()
 					local w = itemShield(item)
 					if w then have[w] = true end
 					local mw = w == nil and itemMaelstrom(item)   -- (3.0.9.16) Maelstrom Weapon's item: hidden too
-					hideShieldItem(item, SP.opt ~= nil and SP.opt.cdmHideShieldIcon == true and ((wanted and w ~= nil) or (mw and not SP:IsOff())))   -- (only once the player took ShamanPower's setup, or turned the switch on)
+					hideShieldItem(item, SP.opt ~= nil and SP.opt.cdmHideShieldIcon == true and ((wanted and w ~= nil) or (mw and not SP:IsOff() and mwShownByUs())))   -- (only once the player took ShamanPower's setup, or turned the switch on; Maelstrom only while ShamanPower shows it, 3.0.9.26)
 				end
 			end
 		end
@@ -1843,7 +2278,11 @@ local function bindShieldHooks()
 	if not goneHook.settingsWatch and EventRegistry and EventRegistry.RegisterCallback then
 		goneHook.settingsWatch = true
 		-- the Cooldown Settings window and Edit Mode: the shield icon back while they are open, hidden again after
-		for _, ev in ipairs({ "CooldownViewerSettings.OnShow", "CooldownViewerSettings.OnHide", "EditMode.Enter", "EditMode.Exit" }) do
+		-- (3.0.9.26, found reading Blizzard_CooldownViewer for Maxter_'s report) and every Cooldown Manager data change: one
+		-- that keeps the item count hands the items other cooldowns in place (OnCooldownDataChanged, no RefreshLayout), and
+		-- the viewers hear it through the function EventRegistry was handed at their OnShow, from before our hook, so that
+		-- hook never ran while a viewer stayed on screen: an item handed another buff kept the shield's alpha 0
+		for _, ev in ipairs({ "CooldownViewerSettings.OnShow", "CooldownViewerSettings.OnHide", "EditMode.Enter", "EditMode.Exit", "CooldownViewerSettings.OnDataChanged" }) do
 			pcall(EventRegistry.RegisterCallback, EventRegistry, ev, queueBind, goneHook)
 		end
 	end
@@ -2163,7 +2602,22 @@ function SP:ShieldGoneShowTrackedBuffs()
 	s.value = always
 	local ok, err = pcall(C_EditMode.SaveLayouts, info)
 	if not ok then s.value = was return false, tostring(err) end
+	local pb = SP:CdmPutBackNotes()   -- (3.0.9.26) what it was, for Set Up The Cooldown Manager turned off
+	if pb and pb.tracked == nil then pb.tracked = was end
 	return true
+end
+
+-- (3.0.9.26, ResidentRedhead on Discord 12-09: "The base cooldown manager no longer comes up after uninstalling the
+-- mod") What the setup changed of the player's own, kept per character (the Cooldown Manager's layouts are the
+-- character's): the layout in use before ShamanPower's for each class and spec (layout[tag] = its ID, 0 = WoW's
+-- default layout), the Cooldown Manager turned on by the setup (viewerOff), and the Tracked Buffs bar's Edit Mode
+-- Visibility before (tracked). Set Up The Cooldown Manager turned off puts these back (SP:CdmPutBack, below).
+function SP:CdmPutBackNotes()
+	local c = self.db and self.db.char
+	if type(c) ~= "table" then return nil end
+	if type(c.cdmPutBack) ~= "table" then c.cdmPutBack = { layout = {} } end
+	if type(c.cdmPutBack.layout) ~= "table" then c.cdmPutBack.layout = {} end
+	return c.cdmPutBack
 end
 
 function SP:ShieldGoneSetup()
@@ -2174,7 +2628,11 @@ function SP:ShieldGoneSetup()
 	local setCVar = (C_CVar and C_CVar.SetCVar) or SetCVar
 	if getCVar and setCVar then
 		local ok, v = pcall(getCVar, "cooldownViewerEnabled")
-		if ok and (v == "0" or v == 0) then pcall(setCVar, "cooldownViewerEnabled", "1") end
+		if ok and (v == "0" or v == 0) then
+			pcall(setCVar, "cooldownViewerEnabled", "1")
+			local pb = self:CdmPutBackNotes()   -- (3.0.9.26) it was off: off again when the switch goes off
+			if pb then pb.viewerOff = true end
+		end
 	end
 	local want = cdmWant()
 	if not next(want) then return false, "the game's catalog has no shield you know" end
@@ -2212,6 +2670,7 @@ function SP:ShieldGoneSetup()
 		data[4][id] = "ShamanPower"
 	end
 	local layout = layouts[id]
+	local before = data[2][tag]   -- (3.0.9.26) the layout in use until now (nil: WoW's default one)
 	data[2][tag] = id   -- (active for this class and spec)
 	-- its lists, whole: the shields in Tracked Buffs, everything else out of sight. A layout made
 	-- before is rebuilt the same way (3.0.9.2): set up again, it only ever tracks the shields
@@ -2222,6 +2681,11 @@ function SP:ShieldGoneSetup()
 	local ok, e2 = pcall(C.SetLayoutData, out)
 	if not ok then return false, tostring(e2) end
 	if C.GetLayoutData() ~= out then return false, "the game did not keep the string" end
+	-- (3.0.9.26) the player's own layout, kept once: set up again, ShamanPower's is the one in use and says nothing
+	if before ~= id then
+		local pb = self:CdmPutBackNotes()
+		if pb then pb.layout[tag] = before or 0 end   -- (0: WoW's default layout, as the game stores it)
+	end
 	self.opt.cdmHideShieldIcon = true   -- (the player took ShamanPower's layout: its own shield display takes the icon's place)
 	local okBar, whyBar = self:ShieldGoneShowTrackedBuffs()   -- (3.0.9.7: WoW's Tracked Buffs bar shown, so its shield item exists)
 	if not okBar and whyBar then print("|cff0070ddShamanPower|r: couldn't show WoW's Tracked Buffs bar (" .. whyBar .. ").") end
@@ -2252,6 +2716,156 @@ function SP:ShieldGoneLayoutComplete()
 		if type(have[cat]) == "table" then for _, cid in ipairs(have[cat]) do inLayout[cid] = true end end
 		for _, cid in ipairs(ids) do if not inLayout[cid] then return false end end
 	end
+	return true
+end
+
+-- (3.0.9.26, ResidentRedhead) Set Up The Cooldown Manager turned off: what the setup changed goes back. Each of this
+-- class's specs that has ShamanPower's layout in use goes back to the layout it used before (kept by the setup; a
+-- setup from before 3.0.9.26 kept only the whole string before, opt.cdmLayoutBackup, read for it), or to WoW's default
+-- layout when that one is gone or unknown. ShamanPower's layout itself stays in the list (the player can pick it
+-- again there). The Cooldown Manager goes off again if the setup turned it on, and the Tracked Buffs bar gets its
+-- Visibility back if the setup changed it and it is still on Always. nil: nothing of the player's to put back.
+local function putBackPlan()
+	if not (SPCompat and SPCompat.FOREVER) then return nil end
+	local pb = SP:CdmPutBackNotes()
+	local plan = { tags = {}, names = {} }
+	local any = false
+	local C = C_CooldownViewer
+	if C and C.GetLayoutData and C.SetLayoutData then
+		local data = cdmDecode(C.GetLayoutData())
+		if data and data[1] == 5 and type(data[2]) == "table" and type(data[3]) == "table" and type(data[4]) == "table" then
+			local classID = select(3, UnitClass("player")) or 0
+			local backup = cdmDecode(SP.opt and SP.opt.cdmLayoutBackup)
+			for tag, id in pairs(data[2]) do
+				if type(tag) == "number" and math.floor(tag / 10) == classID and data[4][id] == "ShamanPower" then
+					-- WoW's default layout is ID 0 in the string (Blizzard_CooldownViewer's DEFAULT_LAYOUT_ID): written as 0,
+					-- never left out (a spec with no entry gets its first layout: ShamanPower's)
+					local was = pb and pb.layout[tag]
+					if was == nil and backup and type(backup[2]) == "table" and backup[2][tag] ~= id then was = backup[2][tag] or 0 end
+					local layouts = data[3][tag]
+					if was ~= 0 and (type(was) ~= "number" or was == id or type(layouts) ~= "table" or type(layouts[was]) ~= "table") then was = 0 end
+					plan.tags[tag] = was
+					local name = (was ~= 0 and data[4][was]) or "WoW's default layout"
+					if not plan.names[name] then plan.names[name] = true; plan.names[#plan.names + 1] = name end
+					any = true
+				end
+			end
+			if any then plan.data = data end
+		end
+	end
+	if pb and pb.viewerOff then
+		local getCVar = (C_CVar and C_CVar.GetCVar) or GetCVar
+		local ok, v = false, nil
+		if getCVar then ok, v = pcall(getCVar, "cooldownViewerEnabled") end
+		if ok and (v == "1" or v == 1) then plan.viewerOff = true; any = true end
+	end
+	if pb and pb.tracked ~= nil then
+		local _, s = editModeTracked()
+		if s and s.value == visibleSetting("Always", 0) and pb.tracked ~= s.value then plan.tracked = pb.tracked; any = true end
+	end
+	if not any then return nil end
+	return plan
+end
+SP.CdmPutBackPlan = putBackPlan   -- (the tests)
+
+-- Put it back: true, or false and why. The reload that makes the game keep it is the caller's (the question's button).
+function SP:CdmPutBack()
+	if not (SPCompat and SPCompat.FOREVER) then return false, "no Cooldown Manager on this client" end
+	if InCombatLockdown() then return false, "in a fight" end
+	local plan = putBackPlan()
+	local pb = self:CdmPutBackNotes()
+	if plan and plan.data then
+		local C = C_CooldownViewer
+		for tag, was in pairs(plan.tags) do plan.data[2][tag] = was end   -- (0: WoW's default layout)
+		local out, e = cdmEncode(plan.data)
+		if not out then return false, e end
+		local ok, e2 = pcall(C.SetLayoutData, out)
+		if not ok then return false, tostring(e2) end
+		if C.GetLayoutData() ~= out then return false, "the game did not keep the layout" end
+		if pb then for tag in pairs(plan.tags) do pb.layout[tag] = nil end end
+	end
+	if plan and plan.viewerOff then
+		local setCVar = (C_CVar and C_CVar.SetCVar) or SetCVar
+		if setCVar then pcall(setCVar, "cooldownViewerEnabled", "0") end
+	end
+	if pb then pb.viewerOff = nil end
+	if plan and plan.tracked ~= nil then
+		local info, s = editModeTracked()
+		if info and s then
+			local was = s.value
+			s.value = plan.tracked
+			if not pcall(C_EditMode.SaveLayouts, info) then s.value = was end
+		end
+	end
+	if pb then pb.tracked = nil end
+	if self.opt then
+		self.opt.cdmHideShieldIcon = false
+		self.opt.cdmShieldDeclined = true   -- (turned off on purpose: the shield question isn't asked again; the page's switch brings it back)
+	end
+	queueBind()
+	return true
+end
+
+-- the switch turned off: the question (true), or nothing of the player's to put back (false: the switch just goes off)
+local VISIBLE_NAME = { [1] = "In Combat", [2] = "Hidden" }
+function SP:CdmPutBackAsk()
+	if not (SPCompat and SPCompat.FOREVER) or not self.ShowSPDialog then return false end
+	local plan = putBackPlan()
+	if not plan then return false end
+	if InCombatLockdown() then
+		print("|cff0070ddShamanPower|r: |cffe64a4aShield Charges' settings can't change in combat - try again after the fight.|r")
+		return true
+	end
+	local lines = {}
+	if plan.data then
+		lines[#lines + 1] = "\n\226\128\162 Switches WoW's Cooldown Manager back to the layout you used before: |cffFFD100"
+			.. table.concat(plan.names, "|r and |cffFFD100") .. "|r"
+	end
+	if plan.viewerOff then lines[#lines + 1] = "\n\226\128\162 Turns WoW's Cooldown Manager off again, as it was before" end
+	if plan.tracked ~= nil then
+		local word = (plan.tracked == visibleSetting("InCombat", 1) and VISIBLE_NAME[1])
+			or (plan.tracked == visibleSetting("Hidden", 2) and VISIBLE_NAME[2]) or nil
+		if word then
+			lines[#lines + 1] = "\n\226\128\162 Sets WoW's Tracked Buffs bar back to " .. word .. " in Edit Mode"
+		else
+			lines[#lines + 1] = "\n\226\128\162 Sets WoW's Tracked Buffs bar back to how it was in Edit Mode"
+		end
+	end
+	-- (the review's N2) Ready Reminders' Maelstrom Weapon sound at 5 stacks counts the layout's Maelstrom item in fights too
+	local mwSound = SP.ReadyReminderIconOpt and SP:ReadyReminderIconOpt("maelstrom", "soundOnReady") and true or false
+	self:ShowSPDialog({
+		key = "cdmPutBack",
+		title = "Put Your Cooldown Manager Back",
+		text = "Turning this off puts back what ShamanPower's setup changed in WoW's Cooldown Manager:"
+			.. table.concat(lines)
+			.. "\n\226\128\162 Shows WoW's own shield icon again"
+			.. "\n\226\128\162 Reloads your UI"
+			.. "\n\nShamanPower's layout stays in the Cooldown Manager's layout list, so you can pick it again there."
+			.. " With your own layout in use, ShamanPower can tell when your Lightning Shield or Water Shield falls off"
+			.. " during a fight only if that layout tracks them."
+			.. (mwSound and " The same goes for your Maelstrom Weapon sound at 5 stacks: it needs Maelstrom Weapon tracked there." or ""),
+		buttons = {
+			{ text = "Put It Back and Reload", onClick = function()
+				if InCombatLockdown() then   -- (a fight began while the question was open: the page's own line)
+					print("|cff0070ddShamanPower|r: |cffe64a4aShield Charges' settings can't change in combat - try again after the fight.|r")
+					return
+				end
+				local ok, why = SP:CdmPutBack()
+				if ok then
+					if C_UI and C_UI.Reload then C_UI.Reload() elseif ReloadUI then ReloadUI() end
+				else
+					print("|cff0070ddShamanPower|r: couldn't put your Cooldown Manager back (" .. tostring(why) .. "). To do it yourself: open WoW's Cooldown Manager settings and pick your own layout in its layout menu.")
+				end
+			end },
+			-- Cancel: nothing changes, the switch stays on
+			{ text = "Cancel", onClick = function()
+				if LibStub then
+					local reg = LibStub("AceConfigRegistry-3.0", true)
+					if reg then reg:NotifyChange("ShamanPower") end
+				end
+			end },
+		},
+	})
 	return true
 end
 -- (3.0.9.16, the owner's rule) Maelstrom Weapon goes into ShamanPower's Cooldown Manager layout ONLY when the player
@@ -2383,7 +2997,8 @@ function SP:CdmMaelstromAsk()
 	local tracked = mwTracked()
 	if tracked == true then return end   -- (in Tracked Buffs already)
 	local own = tracked ~= nil and select(4, mwLayout()) == true   -- (3.0.9.24) the player's own layout is the one in use
-	local hides = tracked == nil or (self.opt and self.opt.cdmHideShieldIcon == true)
+	-- (3.0.9.26) WoW's icon is hidden only while ShamanPower shows Maelstrom Weapon itself (mwShownByUs)
+	local hides = (tracked == nil or (self.opt and self.opt.cdmHideShieldIcon == true)) and mwShownByUs()
 	self:ShowSPDialog({
 		key = "cdmMaelstrom",
 		title = "Maelstrom Weapon Sound in Fights",
@@ -2440,6 +3055,11 @@ do
 				if opt == "soundOnReady" and value and mwSoundWanted() then SP:CdmMaelstromAsk() end
 			end)
 		end
+		-- (3.0.9.26) the Maelstrom Weapon reminder or Ready Reminders turned on or off: WoW's Maelstrom icon follows at once
+		if SP.ReadyReminderSetSpell then
+			hooksecurefunc(SP, "ReadyReminderSetSpell", function(_, key) if key == "maelstrom" then queueBind() end end)
+		end
+		if SP.SetReadyRemindersEnabled then hooksecurefunc(SP, "SetReadyRemindersEnabled", function() queueBind() end) end
 		C_Timer.After(3, firstLogin)
 	end)
 end
@@ -2557,12 +3177,28 @@ end
 local PF, ON = {}, {}   -- (reused: the update makes no tables)
 local function placeFrame(frame)
 	if InCombatLockdown() then return end
-	local x, y = shieldSpot(frame.spWhich)
+	local x, y
+	if frame.spCopy then x, y = copy.Spot(frame.spWhich) else x, y = shieldSpot(frame.spWhich) end   -- (3.0.9.26)
 	if frame.spSpotX ~= x or frame.spSpotY ~= y then
 		frame.spSpotX, frame.spSpotY = x, y
 		frame:ClearAllPoints()
 		frame:SetPoint("CENTER", UIParent, "CENTER", x, y)
 	end
+end
+-- (3.0.9.26) a shield's second copy, drawn right after its shield with the same answer and the same settings, at its
+-- own spot and Scale; hidden (its game layer too) whenever its shield is
+copy.Show = function(c, kind, v, charges, present, restricted, iconWhich, noGray, alpha, locked)
+	placeFrame(c)
+	paintDisplay(c, kind, v, copy.Scale(c.spWhich), charges, present, restricted, iconWhich, noGray)
+	c:SetAlpha(alpha)
+	c:EnableMouse(not locked)
+	c:Show()
+end
+copy.Hide = function(which)
+	local c = SP.shieldChargeFrames[copy.KEY[which]]
+	if not c then return end
+	if c:IsShown() then c:Hide() end
+	if c.engine and c.engine:IsShown() then c.engine:Hide() end
 end
 
 function SP:UpdateShieldChargeDisplays()
@@ -2616,14 +3252,23 @@ function SP:UpdateShieldChargeDisplays()
 		-- (they track the shield themselves, in and out of combat, once built)
 		if SPCompat and SPCompat.secretsRegime and not self.shieldChargesDemoActive then
 			for w = 1, 2 do
-				if on[w] then local v = shieldView(w); ensureGates(pf[w], "player", v, v.scale) end
+				if on[w] then
+					local v = shieldView(w)
+					ensureGates(pf[w], "player", v, v.scale)
+					local c = copy.Of(w)   -- (3.0.9.26: its second copy's own, at its Scale)
+					if c then ensureGates(c, "player", v, copy.Scale(w)) end
+				end
 			end
 		end
 		if restricted then
 			-- auras are secret: the game draws the count on each shield's display (nothing while it is not up)
 			hasShield = true
 			for w = 1, 2 do
-				if on[w] then self:EnsureShieldChargeEngine(pf[w], "player", shieldView(w).scale) end
+				if on[w] then
+					self:EnsureShieldChargeEngine(pf[w], "player", shieldView(w).scale)
+					local c = copy.Of(w)   -- (3.0.9.26: the second copy has a game layer of its own)
+					if c then self:EnsureShieldChargeEngine(c, "player", copy.Scale(w)) end
+				end
 			end
 		else
 			-- Check for Lightning Shield or Water Shield; the answer holds until the next aura event
@@ -2699,7 +3344,11 @@ function SP:UpdateShieldChargeDisplays()
 				for w = 1, 2 do
 					-- (every pass, not only when missing: a part switched off out of a fight, say the charge bar,
 					-- rebuilds the kit now, not in the next fight, where it cannot be rebuilt)
-					if on[w] then self:EnsureShieldChargeEngine(pf[w], "player", shieldView(w).scale) end
+					if on[w] then
+						self:EnsureShieldChargeEngine(pf[w], "player", shieldView(w).scale)
+						local c = copy.Of(w)   -- (3.0.9.26)
+						if c then self:EnsureShieldChargeEngine(c, "player", copy.Scale(w)) end
+					end
 				end
 			end
 		end
@@ -2714,8 +3363,12 @@ function SP:UpdateShieldChargeDisplays()
 		for w = 1, 2 do
 			local frame = pf[w]
 			local v = on[w] and shieldView(w) or nil
+			-- (3.0.9.26) its second copy, while Show a Second Copy is on: shown exactly when the shield is
+			local c = v and copy.Of(w) or nil
+			if not c then copy.Hide(w) end
 			-- (Only When Missing: the game's count never shows; there is nothing to count while it shows)
 			if frame.engine then frame.engine:SetShown(restricted and v ~= nil and not v.onlyMissing) end
+			if c and c.engine then c.engine:SetShown(restricted and not v.onlyMissing) end
 			if v then
 				placeFrame(frame)
 				-- Determine visibility
@@ -2743,8 +3396,13 @@ function SP:UpdateShieldChargeDisplays()
 					frame:SetAlpha((v.opacity or 1) * (SP.TownAlphaMul and SP:TownAlphaMul("sc") or 1))   -- (A27)
 					frame:EnableMouse(not locked)
 					frame:Show()
+					if c then
+						copy.Show(c, "player", v, (upWhich == w) and charges or 0, present, restricted, w, restricted and gray ~= w,
+							frame:GetAlpha(), locked)
+					end
 				else
 					frame:Hide()
+					if c then c:Hide() end
 				end
 			else
 				frame:Hide()
@@ -2755,6 +3413,8 @@ function SP:UpdateShieldChargeDisplays()
 		wsFrame:Hide()
 		if lsFrame.engine then lsFrame.engine:Hide() end
 		if wsFrame.engine then wsFrame.engine:Hide() end
+		copy.Hide(1)
+		copy.Hide(2)
 	end
 
 	-- Update Earth Shield
@@ -2766,10 +3426,12 @@ function SP:UpdateShieldChargeDisplays()
 		placeFrame(earthFrame)
 
 		local restricted = self:ShieldChargesRestricted()
+		local c = copy.Of(3)   -- (3.0.9.26) its second copy, while Show a Second Copy is on
 		if restricted then
 			-- auras are secret: the engine draws the count on the tracked target
 			hasShield = ShamanPower.esTrackedTargetGUID ~= nil
 			self:EnsureShieldChargeEngine(earthFrame, "earth", scale)
+			if c then self:EnsureShieldChargeEngine(c, "earth", copy.Scale(3)) end
 		else
 			-- Get Earth Shield charges from FindEarthShieldTarget
 			local esTarget, esCharges = self:FindEarthShieldTarget()
@@ -2782,8 +3444,12 @@ function SP:UpdateShieldChargeDisplays()
 				and not self.shieldChargesDemoActive then
 				self:EnsureShieldChargeEngine(earthFrame, "earth", scale)
 			end
+			if c and SPCompat and SPCompat.secretsRegime and not c.engine and not InCombatLockdown() and not self.shieldChargesDemoActive then
+				self:EnsureShieldChargeEngine(c, "earth", copy.Scale(3))
+			end
 		end
 		if earthFrame.engine then earthFrame.engine:SetShown(restricted) end
+		if c and c.engine then c.engine:SetShown(restricted) end
 
 		-- Determine visibility
 		local shouldShow = hasShield or not v.hideNoShields
@@ -2797,11 +3463,14 @@ function SP:UpdateShieldChargeDisplays()
 			earthFrame:SetAlpha((v.opacity or 1) * (SP.TownAlphaMul and SP:TownAlphaMul("sc") or 1))   -- (A27)
 			earthFrame:EnableMouse(not locked)
 			earthFrame:Show()
+			if c then copy.Show(c, "earth", v, charges, hasShield, restricted, 3, nil, earthFrame:GetAlpha(), locked) end
 		else
 			earthFrame:Hide()
+			if c then c:Hide() end
 		end
 	else
 		earthFrame:Hide()
+		copy.Hide(3)
 	end
 end
 
@@ -2873,6 +3542,25 @@ function SP:ShieldChargesDemoRefresh()
 		earthFrame:Show()
 	else
 		earthFrame:Hide()
+	end
+	-- (3.0.9.26) each second copy: in Unlock UI on its own spot at its own Scale, so it has a box to drag; never in the
+	-- settings preview (that shows each shield's look once)
+	local unlock = self.unlockDemoAll and not self.shieldChargesDemoPane and self.IsMasterUnlocked and self:IsMasterUnlocked()
+	for w = 1, 3 do
+		local shown = unlock and self:ShieldOpt(copy.SHIELD[w], "enabled")
+			and (w ~= 3 or earthShieldWanted(self.opt.shieldChargeDisplay or NO_SETTINGS))
+		local c = shown and copy.Of(w) or nil
+		if c then
+			local v = shieldView(w)
+			local n = (w == 3) and d.earth or d.player
+			placeFrame(c)
+			paintDisplay(c, FRAME_DEF[w].kind, v, copy.Scale(w), n, n > 0, false, w)
+			c:SetAlpha(v.opacity)
+			c:EnableMouse(false)
+			c:Show()
+		else
+			copy.Hide(w)
+		end
 	end
 end
 
@@ -3016,7 +3704,7 @@ ThemeColorsMoved()   -- the colours in use now (today's, or a saved theme's), be
 local function RebuildEngineForTheme()
 	themeStamp = themeStamp + 1
 	for _, f in pairs(SP.shieldChargeFrames) do
-		if f.engine then SP:EnsureShieldChargeEngine(f, f.spKind, shieldView(f.spWhich).scale) end
+		if f.engine then SP:EnsureShieldChargeEngine(f, f.spKind, copy.ScaleOf(f)) end   -- (3.0.9.26: a second copy's own Scale)
 	end
 	SP._shieldWake = true
 end

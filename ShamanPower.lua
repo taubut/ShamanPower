@@ -862,54 +862,120 @@ end
 -- is routed through the Dialog channel with Sound_DialogVolume temporarily
 -- lowered. Rules that keep this from hurting the client:
 --   * never touch Sound_Enable* CVars - toggling one restarts the sound engine,
---     which is a visible freeze; if Dialog is disabled we just play on Master
+--     which is a visible freeze; if Dialog is disabled the Ambience channel is
+--     used the same way (3.0.9.26), and with both disabled we just play on Master
 --   * only SetCVar when the value actually changes
 --   * one shared restore timer, and the ORIGINAL volume is captured once,
 --     before the first change, so overlapping alerts cannot drift it
-local soundRestoreOriginal   -- user's Sound_DialogVolume before we touched it
-local soundRestoreTimer
-local function RestoreDialogVolume()
-	soundRestoreTimer = nil
-	if soundRestoreOriginal ~= nil then
-		if GetCVar("Sound_DialogVolume") ~= soundRestoreOriginal then
-			SetCVar("Sound_DialogVolume", soundRestoreOriginal)
-		end
-		soundRestoreOriginal = nil
+--   * (3.0.9.26) the player's volume is never left changed: it is put back only
+--     while the channel still holds the value WE set (a change the player made in
+--     the meantime is kept, and becomes the one put back after the next alert);
+--     put back on logout and /reload too, and in case that isn't saved, a note
+--     (db.global.soundLowered) puts it back at the next login
+-- (a do-block: the main chunk is close to Lua's 200-local limit)
+do
+	local soundRestoreOriginal   -- user's volume on that channel before we touched it
+	local soundRestoreCVar = "Sound_DialogVolume"   -- the channel volume we lowered
+	local soundRestoreTarget     -- the value we set it to
+	local soundRestoreTimer
+	-- the channel still holds the value we set (compared as numbers: the game may write "0.25" back differently)
+	local function StillOurs(cvar, target)
+		local now, ours = tonumber(GetCVar(cvar)), tonumber(target)
+		return now ~= nil and ours ~= nil and math.abs(now - ours) < 0.001
 	end
-end
+	local function Note() return ShamanPower.db and ShamanPower.db.global end
+	local function RestoreDialogVolume(keepNote)
+		soundRestoreTimer = nil
+		if soundRestoreOriginal ~= nil then
+			if StillOurs(soundRestoreCVar, soundRestoreTarget) and GetCVar(soundRestoreCVar) ~= soundRestoreOriginal then
+				SetCVar(soundRestoreCVar, soundRestoreOriginal)
+			end
+			soundRestoreOriginal, soundRestoreTarget = nil, nil
+			-- (on logout the note stays: a SetCVar made while logging out may not be saved; the next login checks it)
+			local g = Note()
+			if g and not keepNote then g.soundLowered = nil end
+		end
+	end
+	local function RestoreAfterTimer() RestoreDialogVolume() end   -- (the timer passes itself: never taken as keepNote)
+	local watch = CreateFrame("Frame")
+	watch:RegisterEvent("PLAYER_LOGIN")
+	watch:RegisterEvent("PLAYER_LOGOUT")   -- (a /reload too)
+	watch:SetScript("OnEvent", function(_, event)
+		if event == "PLAYER_LOGOUT" then
+			if soundRestoreTimer then soundRestoreTimer:Cancel() end
+			RestoreDialogVolume(true)
+			return
+		end
+		-- the last session ended while a volume was lowered: put it back if it still holds the value we set
+		local g = Note()
+		local rec = g and g.soundLowered
+		if type(rec) == "table" then
+			if type(rec.cvar) == "string" and rec.original ~= nil and StillOurs(rec.cvar, rec.target) then
+				SetCVar(rec.cvar, rec.original)
+			end
+			g.soundLowered = nil
+		end
+	end)
+	-- (3.0.9.26, Crewser004 on CurseForge 12-23: "the volume adjustment does not work") the channel a sound below
+	-- 100 plays on: Dialog; with WoW's Dialog sound off (every sound played on Master at full volume then, whatever
+	-- its Volume said) Ambience, lowered the same way. Both off: nil, Master at full volume as before.
+	local function LowVolumeChannel()
+		if GetCVar("Sound_EnableDialog") ~= "0" then return "Dialog", "Sound_DialogVolume" end
+		if GetCVar("Sound_EnableAmbience") ~= "0" then return "Ambience", "Sound_AmbienceVolume" end
+		return nil
+	end
 
-function ShamanPower:PlaySoundWithVolume(soundOrFile, volume, isFile)
-	-- WoW: Forever gives a built-in sound (a sound kit, not a file) a volume of its own:
-	-- it plays on Master at that volume, and the Dialog channel never comes into it
-	if not isFile and SPCompat.FOREVER and C_Sound and C_Sound.PlaySound then
-		if volume and volume <= 0 then return end
-		C_Sound.PlaySound(soundOrFile, "Master", false, false, nil, (volume and volume < 100) and volume / 100 or nil)
-		return
-	end
-	if not volume or volume >= 100 or GetCVar("Sound_EnableDialog") == "0" then
-		if volume and volume <= 0 then return end
-		if isFile then
-			PlaySoundFile(soundOrFile, "Master")
-		else
-			PlaySound(soundOrFile, "Master")
+	function ShamanPower:PlaySoundWithVolume(soundOrFile, volume, isFile)
+		-- WoW: Forever gives a built-in sound (a sound kit, not a file) a volume of its own:
+		-- it plays on Master at that volume, and the Dialog channel never comes into it
+		if not isFile and SPCompat.FOREVER and C_Sound and C_Sound.PlaySound then
+			if volume and volume <= 0 then return end
+			C_Sound.PlaySound(soundOrFile, "Master", false, false, nil, (volume and volume < 100) and volume / 100 or nil)
+			return
 		end
-		return
+		local channel, volumeCVar
+		if volume and volume < 100 then channel, volumeCVar = LowVolumeChannel() end
+		if not channel then
+			if volume and volume <= 0 then return end
+			if isFile then
+				PlaySoundFile(soundOrFile, "Master")
+			else
+				PlaySound(soundOrFile, "Master")
+			end
+			return
+		end
+		if volume <= 0 then return end
+		-- the other channel still lowered (Dialog switched on or off since): that one back first
+		if soundRestoreOriginal ~= nil and soundRestoreCVar ~= volumeCVar then
+			if soundRestoreTimer then soundRestoreTimer:Cancel() end
+			RestoreDialogVolume()
+		end
+		if soundRestoreOriginal == nil then
+			soundRestoreCVar = volumeCVar
+			soundRestoreOriginal = GetCVar(volumeCVar)
+		elseif not StillOurs(volumeCVar, soundRestoreTarget) then
+			soundRestoreOriginal = GetCVar(volumeCVar)   -- (the player changed it in the meantime: theirs now)
+		end
+		local target = tostring(volume / 100)
+		if GetCVar(volumeCVar) ~= target then
+			SetCVar(volumeCVar, target)
+		end
+		soundRestoreTarget = target
+		-- the note for the next login, in case this session ends before it's put back
+		local g = Note()
+		if g then
+			local rec = g.soundLowered
+			if type(rec) ~= "table" then rec = {} g.soundLowered = rec end
+			rec.cvar, rec.original, rec.target = volumeCVar, soundRestoreOriginal, target
+		end
+		if isFile then
+			PlaySoundFile(soundOrFile, channel)
+		else
+			PlaySound(soundOrFile, channel)
+		end
+		if soundRestoreTimer then soundRestoreTimer:Cancel() end
+		soundRestoreTimer = C_Timer.NewTimer(5, RestoreAfterTimer)
 	end
-	if volume <= 0 then return end
-	if soundRestoreOriginal == nil then
-		soundRestoreOriginal = GetCVar("Sound_DialogVolume")
-	end
-	local target = tostring(volume / 100)
-	if GetCVar("Sound_DialogVolume") ~= target then
-		SetCVar("Sound_DialogVolume", target)
-	end
-	if isFile then
-		PlaySoundFile(soundOrFile, "Dialog")
-	else
-		PlaySound(soundOrFile, "Dialog")
-	end
-	if soundRestoreTimer then soundRestoreTimer:Cancel() end
-	soundRestoreTimer = C_Timer.NewTimer(5, RestoreDialogVolume)
 end
 
 function ShamanPower:GetSoundFile(soundName)
@@ -1494,8 +1560,11 @@ function ShamanPower:OnProfileChanged()
 	-- the game-drawn shield layer keeps the settings it was built with: the new profile's
 	-- sweep, count, bar and text (after the fight if this runs in one)
 	if self.RebuildShieldChargeContainer then self:RebuildShieldChargeContainer() end
-	-- (3.0.9.17) the new profile's totem ranks, when either profile has any
-	if self._totemRanksWritten or type(self.opt.totemRank) == "table" then self:RefreshTotemCasts() end
+	-- (3.0.9.17) the new profile's totem ranks, when either profile has any (3.0.9.26: or copies, Also Show)
+	if self._totemRanksWritten or type(self.opt.totemRank) == "table" or self._totemCopiesWritten
+		or type(self.opt.totemCopies) == "table" then
+		self:RefreshTotemCasts()
+	end
 end
 
 function ShamanPower:BindKeys()
@@ -2992,6 +3061,19 @@ function ShamanPower:UpdateDynamicTotemIcons()
 		else
 			local activeIndex = self:GetActiveTotemIndex(element)
 
+			-- (3.0.9.26) the choice whose cast click dropped it: a copy becomes the main copy, its totem lets one go
+			local cast = self.copyCastPending and self.copyCastPending[element]
+			if cast and GetTime() - ((self.copyCastAt and self.copyCastAt[element]) or 0) > 2 then
+				self.copyCastPending[element], cast = nil, nil
+			end
+			if cast and activeIndex and self:TotemBaseIndex(cast) == activeIndex then
+				self.copyCastPending[element] = nil
+				if self:StoredCopyMain(element) ~= (self:TotemCopyParts(cast) and cast or nil) then
+					self:NoteTotemChoice(element, cast)
+					needsFullUpdate = true
+				end
+			end
+
 			-- If there's an active totem and it's different from the assignment, update it
 			if activeIndex and activeIndex ~= assignments[element] then
 				assignments[element] = activeIndex
@@ -3018,6 +3100,7 @@ function ShamanPower:UpdateDynamicTotemIcons()
 				btn.icon:SetTexture(icon)
 			end
 			self:ShowEmptySlotArt(element, totemIndex == 0)
+			if self:StoredCopyMain(element) or (btn and btn.spCopyMark) then self:PaintMainCopyMark(element) end   -- (3.0.9.26)
 		end
 	end
 
@@ -3957,6 +4040,7 @@ function ShamanPower:RefreshTotemCasts()
 	if InCombatLockdown() then self.totemCastsPending = true return end
 	self.totemCastsPending = nil
 	self._totemRanksWritten = (type(self.opt and self.opt.totemRank) == "table") or nil
+	self._totemCopiesWritten = (type(self.opt and self.opt.totemCopies) == "table") or nil   -- (3.0.9.26)
 	if self:IsOff() then return end
 	self:RecreateTotemFlyouts()
 	self:UpdateMiniTotemBar()
@@ -3972,6 +4056,288 @@ function ShamanPower:RefreshTotemCasts()
 	self:UpdateSPMacros()
 	if self.QuickTotemsChanged then self:QuickTotemsChanged() end
 	if self.UpdateManaTint then self:UpdateManaTint() end
+end
+
+-- ----------------------------------------------------------------------------
+-- (3.0.9.26, Vaxum on Discord 12-28 and 12-29, mockup A147) Also Show: one more of a totem at one fixed rank, for
+-- each rank picked in the second part of its Rank menu (Totem Bar > Bar): rank 1 Searing Totem for Fire Nova's
+-- threat on a pull beside the top rank for damage, with nothing to change between pulls. opt.totemCopies =
+-- { [the totem's rank-1 spell ID] = { [rank] = true } }, in the profile; nil (every profile until a rank is
+-- picked): no copies, nothing changes. The totem itself keeps its own Rank.
+-- A copy is one more choice in its element's flyout (and so on Grid and Totem Rows), under a totem index of its
+-- own past the game's: rank * 100 + the totem's index (Searing Totem, Fire's 2nd, at rank 1: 102), which the
+-- flyout order and Hide From The Flyout keep as they keep a totem's. The assignment never holds one: a copy picked
+-- as the element's main totem assigns the totem itself (what other shamans, the trackers, the wheels and the
+-- loadouts see) and is remembered beside it (db.char.totemCopyMain, the character's like its assignments), so the
+-- button, Drop All, the macros and the Call bar cast the copy's rank.
+-- ----------------------------------------------------------------------------
+ShamanPower.TOTEM_COPY_STEP = 100
+
+-- a copy's totem index and rank; nil for a totem's own index (Empty too)
+function ShamanPower:TotemCopyParts(idx)
+	local step = self.TOTEM_COPY_STEP
+	if type(idx) ~= "number" or idx < step then return nil end
+	local base = idx % step
+	return base, (idx - base) / step
+end
+-- the totem's own index (a copy's totem; any other index as it is)
+function ShamanPower:TotemBaseIndex(idx)
+	return (self:TotemCopyParts(idx)) or idx
+end
+function ShamanPower:TotemCopyIndex(idx, rank)
+	return rank * self.TOTEM_COPY_STEP + idx
+end
+
+-- the ranks a totem also shows, lowest first, into out
+function ShamanPower:TotemCopyRanks(id, out)
+	out = out or {}
+	wipe(out)
+	local t = self.opt and self.opt.totemCopies
+	local mine = type(t) == "table" and t[id]
+	if type(mine) == "table" then
+		for rank, on in pairs(mine) do
+			if on == true and type(rank) == "number" then out[#out + 1] = rank end
+		end
+		table.sort(out)
+	end
+	return out
+end
+-- any rank shown for this totem (read only: no table made)
+function ShamanPower:HasTotemCopies(id)
+	local t = self.opt and self.opt.totemCopies
+	local mine = type(t) == "table" and t[id]
+	return type(mine) == "table" and next(mine) ~= nil
+end
+function ShamanPower:HasTotemCopy(id, rank)
+	local t = self.opt and self.opt.totemCopies
+	local mine = type(t) == "table" and t[id]
+	if type(mine) ~= "table" then return false end
+	return mine[rank] == true
+end
+
+-- Also Show a rank (on) or not. The flyouts are built again out of a fight; in one, when it ends (as Rank's pick).
+-- A copy let go that was its element's main totem: the totem itself is the main totem again.
+function ShamanPower:SetTotemCopy(id, rank, on)
+	local o = self.opt
+	if not o or type(id) ~= "number" or type(rank) ~= "number" then return end
+	if on then
+		if type(o.totemCopies) ~= "table" then o.totemCopies = {} end
+		if type(o.totemCopies[id]) ~= "table" then o.totemCopies[id] = {} end
+		o.totemCopies[id][rank] = true
+	else
+		local t = type(o.totemCopies) == "table" and o.totemCopies[id]
+		if type(t) == "table" then
+			t[rank] = nil
+			if not next(t) then o.totemCopies[id] = nil end
+		end
+		if type(o.totemCopies) == "table" and not next(o.totemCopies) then o.totemCopies = nil end
+		-- nothing of it is kept: its main-totem mark, Hide From The Flyout, its place in the flyout order
+		local keys = { "earth", "fire", "water", "air" }
+		for element = 1, 4 do
+			local base, r = self:TotemCopyParts(self:StoredCopyMain(element))
+			if base and r == rank and self:GetTotemSpell(element, base) == id then self:SetTotemCopyMain(element, nil) end
+			for idx, tid in pairs(self.Totems and self.Totems[element] or {}) do
+				if tid == id then
+					local copy = self:TotemCopyIndex(idx, rank)
+					self:UnbindTotemCopyKeys(element, copy)
+					if type(o.flyoutTotems) == "table" then o.flyoutTotems[keys[element] .. "_" .. copy] = nil end
+					local saved = type(o.flyoutOrder) == "table" and o.flyoutOrder[element]
+					if type(saved) == "table" then
+						for i = #saved, 1, -1 do if saved[i] == copy then table.remove(saved, i) end end
+					end
+				end
+			end
+		end
+	end
+	self:RefreshTotemCasts()
+end
+-- every copy gone (Reset This Page), and no main copy or key kept for them
+function ShamanPower:ClearTotemCopies()
+	for element = 1, 4 do
+		for _, copy in ipairs(self:TotemCopies(element, nil, true)) do self:UnbindTotemCopyKeys(element, copy) end
+		self:SetTotemCopyMain(element, nil)
+	end
+	if self.opt then self.opt.totemCopies = nil end
+end
+-- A copy taken out takes its keys with it (Keybind Mode's CLICK bindings on its flyout button): the button is retired,
+-- not deleted, and a key left on it would still cast its rank. Out of a fight (the menus that take one out are locked
+-- in one).
+function ShamanPower:UnbindTotemCopyKeys(element, copy)
+	if InCombatLockdown() or not (GetBindingKey and SetBinding) then return end
+	local name, changed = "ShamanPowerFlyout" .. element .. "Btn" .. copy, false
+	for _, mouse in ipairs({ "LeftButton", "RightButton" }) do
+		for _, key in ipairs({ GetBindingKey("CLICK " .. name .. ":" .. mouse) }) do
+			SetBinding(key)
+			changed = true
+		end
+	end
+	if changed and SaveBindings and GetCurrentBindingSet then SaveBindings(GetCurrentBindingSet()) end
+end
+
+-- An element's copies, their indexes into out (by the totem's place in the game's list, then rank). all: every one
+-- saved (the Totem Bar > Bar list, the flyout order); else the ones this character can cast (the flyout's buttons).
+function ShamanPower:TotemCopies(element, out, all)
+	out = out or {}
+	wipe(out)
+	local t = self.opt and self.opt.totemCopies
+	local totems = self.Totems and self.Totems[element]
+	if type(t) ~= "table" or not totems then return out end
+	local last = self.GetTotemIndexLimit and self:GetTotemIndexLimit(element) or 10
+	for idx = 1, math.max(last, 10) do
+		local id = totems[idx]
+		if id and type(t[id]) == "table" then
+			for _, rank in ipairs(self:TotemCopyRanks(id)) do
+				if all or SPCompat.TotemRankKnown(id, rank) then out[#out + 1] = self:TotemCopyIndex(idx, rank) end
+			end
+		end
+	end
+	return out
+end
+-- a copy index that stands for a copy saved now (rank learned or not)
+function ShamanPower:TotemCopyExists(element, idx)
+	local base, rank = self:TotemCopyParts(idx)
+	if not base then return false end
+	local id = self.Totems and self.Totems[element] and self.Totems[element][base]
+	return id ~= nil and self:HasTotemCopy(id, rank)
+end
+
+-- What a choice casts (a totem's index: its Rank's pick, as always; a copy's: its own rank) and the spell its
+-- tooltip shows (the game's tooltip of that rank, which names the rank)
+function ShamanPower:TotemChoiceCast(element, idx, fallback)
+	local base, rank = self:TotemCopyParts(idx)
+	local id = self:GetTotemSpell(element, base or idx)
+	if not id then return nil end
+	if rank then return (select(3, SPCompat.TotemRankCast(id, rank, true))) end
+	return SPCompat.TotemCastSpell(id, fallback or GetSpellInfo(id))
+end
+function ShamanPower:TotemChoiceTooltipID(element, idx)
+	local base, rank = self:TotemCopyParts(idx)
+	local id = self:GetTotemSpell(element, base or idx)
+	if not id then return nil end
+	if rank then
+		local rankID = SPCompat.TotemRankCast(id, rank, true)
+		return rankID or id
+	end
+	return SPCompat.TotemTooltipID(id) or id
+end
+
+-- the copy picked as an element's main totem, as saved
+function ShamanPower:StoredCopyMain(element)
+	local c = self.db and self.db.char
+	local t = c and c.totemCopyMain
+	local v = type(t) == "table" and t[element] or nil
+	if type(v) == "number" then return v end
+	return nil
+end
+function ShamanPower:SetTotemCopyMain(element, idx)
+	local c = self.db and self.db.char
+	if not c then return end
+	if idx then
+		if type(c.totemCopyMain) ~= "table" then c.totemCopyMain = {} end
+		c.totemCopyMain[element] = idx
+	elseif type(c.totemCopyMain) == "table" then
+		c.totemCopyMain[element] = nil
+		if not next(c.totemCopyMain) then c.totemCopyMain = nil end
+	end
+end
+-- The copy that is the element's main totem now (its index), or nil: the one picked, while its totem is the one
+-- assigned (a flyout pick in a fight counts already), it is still shown (Also Show, this profile) and its rank is
+-- learned. Another totem assigned since (the Totem Assignments window, a loadout, a Call, another shaman): let go.
+function ShamanPower:TotemCopyMain(element)
+	local idx = self:StoredCopyMain(element)
+	local base, rank = self:TotemCopyParts(idx)
+	if not base then return nil end
+	if self:AssignedIndex(element) ~= base then
+		if ShamanPower_Assignments and self.player and ShamanPower_Assignments[self.player] then self:SetTotemCopyMain(element, nil) end
+		return nil
+	end
+	local id = self:GetTotemSpell(element, base)
+	if not (id and self:HasTotemCopy(id, rank) and SPCompat.TotemRankKnown(id, rank)) then return nil end
+	return idx
+end
+-- an element's totem index as the bar draws it: its main copy in place of the totem that copy is of
+function ShamanPower:ChoiceFor(element, idx)
+	if not (idx and idx > 0 and self:StoredCopyMain(element)) then return idx end
+	local copy = self:TotemCopyMain(element)
+	if copy and self:TotemBaseIndex(copy) == idx then return copy end
+	return idx
+end
+-- the choice the element's button casts: the main copy, else the assignment (0: none)
+function ShamanPower:AssignedChoice(element)
+	return self:ChoiceFor(element, self:AssignedIndex(element))
+end
+-- What everything that casts the element's main totem casts for its assigned totem (spellID): the main copy's
+-- rank, else the totem's own Rank as always
+function ShamanPower:MainTotemCast(element, spellID, fallback)
+	if spellID and self:StoredCopyMain(element) then
+		local copy = self:TotemCopyMain(element)
+		if copy and self:GetTotemSpell(element, self:TotemBaseIndex(copy)) == spellID then
+			local cast = self:TotemChoiceCast(element, copy)
+			if cast then return cast end
+		end
+	end
+	return SPCompat.TotemCastSpell(spellID, fallback)
+end
+-- A choice picked (a flyout's assign click, or with Dynamic Mode / Grid's Left-Click Also Assigns its cast click):
+-- a copy becomes the main copy, anything else lets one go. Before the assignment is written (its updates read it)
+function ShamanPower:NoteTotemChoice(element, idx)
+	if self:TotemCopyParts(idx) then self:SetTotemCopyMain(element, idx) else self:SetTotemCopyMain(element, nil) end
+end
+
+-- The mark's size for a button `width` px wide: 0.36 of it (10 on the flyouts' 28 px, 13 on a 36 px icon, 7 on
+-- Compact's 15 px flyouts, where Number Keys sit top left)
+function ShamanPower:CopyMarkSize(width)
+	return math.max(7, math.floor((width or 28) * 0.36 + 0.5))
+end
+-- The mark, the one every R1 in game uses (the totem bar's copies and the Totem Wheel's fixed-rank spots): R1 (R2,
+-- R3...) in white with a black outline in the bottom-right corner of the icon, in the bar's label font (Fonts &
+-- Textures: Names and Labels, the keys' font), sized with the button, on the cooldown text's layer (or the frame the
+-- caller hangs on btn.spCopyMarkHost) so a sweep never covers it. The key sits top right and the time in the middle.
+-- dotShift (the element's own button only): Party Range Dots are showing in its corners, so the mark sits just left
+-- of the last dot. rank nil: no mark.
+function ShamanPower:PaintCopyMark(btn, rank, dotShift)
+	if not btn then return end
+	local fs = btn.spCopyMark
+	if not rank then
+		if fs then fs:Hide() end
+		return
+	end
+	if not fs then
+		local host = btn.spCopyMarkHost or (btn.cooldownText and btn.cooldownText:GetParent()) or btn
+		fs = host:CreateFontString(nil, "OVERLAY")
+		fs:SetJustifyH("RIGHT")
+		fs:SetShadowOffset(0, 0)
+		btn.spCopyMark = fs
+	end
+	self:SetSPFont(fs, "labels", self:CopyMarkSize(btn:GetWidth()), "OUTLINE", "Fonts\\ARIALN.TTF")
+	fs:SetTextColor(1, 1, 1, 1)
+	local dx = -1
+	if dotShift then dx = -(((self.opt and self.opt.partyDotSize) or 5) + 2) end
+	fs:ClearAllPoints()
+	fs:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", dx, 1)
+	fs:SetText("R" .. rank)
+	fs:Show()
+end
+-- the element's button: the mark while it shows its main copy (not while a dropped totem is shown in its place,
+-- not on Compact's lines, which have no icon, and not on the twist's Air button)
+function ShamanPower:PaintMainCopyMark(element)
+	local btn = self.totemButtons and self.totemButtons[element]
+	if not btn then return end
+	local rank
+	if self:StoredCopyMain(element) then
+		local copy = self:TotemCopyMain(element)
+		local _, r = self:TotemCopyParts(copy)
+		rank = r
+		if rank and (btn.compactLayoutOn or (element == 4 and self.opt.enableTotemTwisting)) then rank = nil end
+		if rank and self:ShowsActiveTotemOnBar() then
+			local active = self:GetActiveTotemIndex(element)
+			if active and active ~= self:TotemBaseIndex(copy) then rank = nil end
+		end
+	end
+	-- Party Range Dots in its corners, showing (in a group; a roster change lays the bar out again)
+	local o = self.opt
+	local dots = rank and o and o.showPartyRangeDots and (o.partyDotPosition or "corners") == "corners" and IsInGroup()
+	self:PaintCopyMark(btn, rank, dots)
 end
 
 function ShamanPower:GetTwistTotemIcon()
@@ -5592,12 +5958,16 @@ function ShamanPower:GetActiveOverlayAnchor(btn)
 		elseif self.opt.layout == "Vertical" then dir = "right"
 		else dir = self:FlyoutGoesBelow(btn) and "below" or "above" end
 	end
+	-- (3.0.9.26, KoDu on Discord 12-02: the dropped totem's icon sat on the duration bar) Dropped Totem Indicator
+	-- Distance: this many pixels further out from its button, the way it pops out, so it can sit past a duration bar,
+	-- its time or a pulse bar on that side. Unset (0) = right next to the button, as before.
+	local far = tonumber(self.opt.activeOverlayDistance) or 0
 	-- fifth return: the side of the button it sits on, in FlyoutDirection's terms
-	if dir == "below" then return "TOP", "BOTTOM", 0, -2, "bottom"
-	elseif dir == "left" then return "RIGHT", "LEFT", -2, 0, "left"
-	elseif dir == "right" then return "LEFT", "RIGHT", 2, 0, "right"
+	if dir == "below" then return "TOP", "BOTTOM", 0, -2 - far, "bottom"
+	elseif dir == "left" then return "RIGHT", "LEFT", -2 - far, 0, "left"
+	elseif dir == "right" then return "LEFT", "RIGHT", 2 + far, 0, "right"
 	end
-	return "BOTTOM", "TOP", 0, 2, "top"
+	return "BOTTOM", "TOP", 0, 2 + far, "top"
 end
 
 function ShamanPower:PositionActiveOverlays()
@@ -5636,7 +6006,9 @@ function ShamanPower:PositionActiveOverlays()
 	end
 	local esOv = self.esActiveOverlay
 	local esBtn = _G["ShamanPowerEarthShieldBtn"]
-	if esOv and esOv.frame and esBtn then
+	-- (3.0.9.26) as the totem ones: a frame made protected by something secure anchored to it waits for the end of
+	-- the fight (PLAYER_REGEN_ENABLED places every indicator again)
+	if esOv and esOv.frame and esBtn and not (InCombatLockdown() and esOv.frame:IsProtected()) then
 		local p, rp, ox, oy = self:GetActiveOverlayAnchor()
 		esOv.frame:ClearAllPoints()
 		esOv.frame:SetPoint(p, esBtn, rp, ox, oy)
@@ -6166,6 +6538,9 @@ end
 
 -- the same check by element and totem index, for the settings (loadout pickers mark what is not learned yet)
 function ShamanPower:KnowsTotem(element, totemIndex)
+	-- (3.0.9.26) a copy (Also Show): its rank learned
+	local base, rank = self:TotemCopyParts(totemIndex)
+	if base then return SPCompat.TotemRankKnown(self:GetTotemSpell(element, base), rank) end
 	return PlayerKnowsTotem(self:GetTotemSpell(element, totemIndex))
 end
 ShamanPower.PlayerKnowsTotem = PlayerKnowsTotem
@@ -8331,7 +8706,8 @@ function ShamanPower:UpdateTotemButtons()
 				end
 			elseif spellName then
 				btn:SetAttribute("type1", "spell")
-				btn:SetAttribute("spell1", SPCompat.TotemCastSpell(spellID, spellName))   -- (3.0.9.17) its picked rank
+				-- (3.0.9.17) its picked rank; (3.0.9.26) the main copy's rank when one is picked
+				btn:SetAttribute("spell1", self:MainTotemCast(element, spellID, spellName))
 			else
 				-- Nothing assigned: keep the cast type, so a totem assigned from the flyout
 				-- mid-fight (which can only write spell1) still casts, on both clients. A
@@ -8353,7 +8729,7 @@ function ShamanPower:UpdateTotemButtons()
 				-- The corner-totem option makes right-click cast the assigned totem
 				local assignedIndex = assignments[element] or 0
 				local assignedSpellID = assignedIndex > 0 and self:GetTotemSpell(element, assignedIndex)
-				local assignedSpellName = assignedSpellID and SPCompat.TotemCastSpell(assignedSpellID, GetSpellInfo(assignedSpellID))
+				local assignedSpellName = assignedSpellID and self:MainTotemCast(element, assignedSpellID, GetSpellInfo(assignedSpellID))
 				if assignedSpellName then
 					btn:SetAttribute("type2", "spell")
 					btn:SetAttribute("spell2", assignedSpellName)
@@ -8392,6 +8768,7 @@ function ShamanPower:UpdateTotemButtons()
 				-- Compact style: draw the line visuals (or restore the icon)
 				if self.ApplyCompactButtonLayout then self:ApplyCompactButtonLayout(btn) end
 			end
+			self:PaintMainCopyMark(element)   -- (3.0.9.26) R1 on it while a copy is its main totem
 		end
 	end
 
@@ -8671,7 +9048,8 @@ function ShamanPower:RefreshTotemBarHelpers()
 				local M = _G["SPFM" .. element .. "_" .. btn.totemIndex]
 				if M then
 					local action, spell
-					if self.TotemBarSlotSpell then action, spell = self:TotemBarSlotSpell(element, btn.totemIndex) end
+					-- (3.0.9.26: a copy's slot is its totem's; Blizzard's bar keeps one rank of a totem, its own)
+					if self.TotemBarSlotSpell then action, spell = self:TotemBarSlotSpell(element, self:TotemBaseIndex(btn.totemIndex)) end
 					M:SetAttribute("type", action and "multispell" or nil)
 					M:SetAttribute("action", action)
 					M:SetAttribute("spell", spell)
@@ -8692,9 +9070,11 @@ function ShamanPower:ApplyFlyoutPickMacros()
 		local flyout = entry.flyout
 		local tail = closeOnCast and ("\n/click SPFC" .. key .. "\n/click SPFR" .. key) or ""
 		for _, btn in ipairs(flyout.allButtons or flyout.buttons or {}) do
+			-- (a key may carry a modifier: "shift-1" is shift-type1, 3.0.9.26: the imbue flyout's off-hand cast)
 			for n, base in pairs(btn.spPick or {}) do
-				btn:SetAttribute("type" .. n, "macro")
-				btn:SetAttribute("macrotext" .. n, base .. tail)
+				local mod, num = tostring(n):match("^(.-)(%d+)$")
+				btn:SetAttribute(mod .. "type" .. num, "macro")
+				btn:SetAttribute(mod .. "macrotext" .. num, base .. tail)
 			end
 		end
 	end
@@ -9260,37 +9640,63 @@ end
 -- that order; a totem not in it (learned since) follows, in the game's order. Nothing saved: the
 -- game's order. The flyout buttons carry their rank (flyoutRank, and the secure relayout's
 -- myTotemIndex), so the hover flyout, the Grid's rows and the box in a fight all follow it.
+-- (3.0.9.26) A totem's copies (Also Show) are in the order too, under their own indexes: one not placed yet goes
+-- right after its totem.
 function ShamanPower:FlyoutOrder(element, out)
 	out = out or {}
 	wipe(out)
 	local totems = self.Totems and self.Totems[element] or {}
 	local saved = self.opt and self.opt.flyoutOrder and self.opt.flyoutOrder[element]
+	if not (self.opt and self.opt.totemCopies) then
+		-- no copies (every profile until one is picked): the walk as it always was
+		local seen = {}
+		if type(saved) == "table" then
+			for _, idx in ipairs(saved) do
+				if totems[idx] and not seen[idx] then seen[idx] = true; out[#out + 1] = idx end
+			end
+		end
+		local last = self.GetTotemIndexLimit and self:GetTotemIndexLimit(element) or 10
+		for idx = 1, math.max(last, 10) do
+			if totems[idx] and not seen[idx] then seen[idx] = true; out[#out + 1] = idx end
+		end
+		return out
+	end
+	local copies = self:TotemCopies(element, nil, true)
+	local isCopy = {}
+	for _, c in ipairs(copies) do isCopy[c] = true end
 	local seen = {}
+	local placed = {}
 	if type(saved) == "table" then
 		for _, idx in ipairs(saved) do
-			if totems[idx] and not seen[idx] then seen[idx] = true; out[#out + 1] = idx end
+			if (totems[idx] or isCopy[idx]) and not seen[idx] then seen[idx] = true; placed[#placed + 1] = idx end
 		end
 	end
 	local last = self.GetTotemIndexLimit and self:GetTotemIndexLimit(element) or 10
 	for idx = 1, math.max(last, 10) do
-		if totems[idx] and not seen[idx] then seen[idx] = true; out[#out + 1] = idx end
+		if totems[idx] and not seen[idx] then seen[idx] = true; placed[#placed + 1] = idx end
+	end
+	for _, idx in ipairs(placed) do
+		out[#out + 1] = idx
+		if totems[idx] and #copies > 0 then
+			for _, c in ipairs(copies) do
+				if not seen[c] and self:TotemBaseIndex(c) == idx then seen[c] = true; out[#out + 1] = c end
+			end
+		end
 	end
 	return out
 end
--- the game's own order: the same walk with nothing saved
+-- the game's own order (each copy right after its totem): the same walk with nothing saved
 function ShamanPower:FlyoutOrderIsUsual(element)
 	local saved = self.opt and self.opt.flyoutOrder and self.opt.flyoutOrder[element]
 	if type(saved) ~= "table" then return true end
 	if self:FlyoutEmptyPlace(element) > 0 then return false end   -- (3.0.9.22) Empty moved off the front
 	local order = self:FlyoutOrder(element)
-	local totems = self.Totems and self.Totems[element] or {}
-	local last = self.GetTotemIndexLimit and self:GetTotemIndexLimit(element) or 10
-	local i = 0
-	for idx = 1, math.max(last, 10) do
-		if totems[idx] then
-			i = i + 1
-			if order[i] ~= idx then return false end
-		end
+	local o = self.opt
+	o.flyoutOrder[element] = nil
+	local usual = self:FlyoutOrder(element)
+	o.flyoutOrder[element] = saved
+	for i = 1, math.max(#order, #usual) do
+		if order[i] ~= usual[i] then return false end
 	end
 	return true
 end
@@ -9315,10 +9721,27 @@ function ShamanPower:FlyoutEmptyPlace(element)
 	local saved = self.opt and self.opt.flyoutOrder and self.opt.flyoutOrder[element]
 	if type(saved) ~= "table" then return 0 end
 	local totems = self.Totems and self.Totems[element] or {}
-	local n, seen = 0, {}
+	local n, seen, prev = 0, {}, nil
 	for _, idx in ipairs(saved) do
-		if idx == 0 then return n end
-		if totems[idx] and not seen[idx] then seen[idx] = true; n = n + 1 end
+		if idx == 0 then
+			-- (3.0.9.26) a copy not dragged yet sits right after its totem (FlyoutOrder): Empty stays after it too
+			if prev and n > 0 and self.opt.totemCopies then
+				local order = self:FlyoutOrder(element)
+				for i, x in ipairs(order) do
+					if x == prev then
+						n = i
+						while order[n + 1] and not seen[order[n + 1]] and self:TotemCopyParts(order[n + 1])
+							and self:TotemBaseIndex(order[n + 1]) == self:TotemBaseIndex(prev) do
+							n = n + 1
+						end
+						break
+					end
+				end
+			end
+			return n
+		end
+		-- (3.0.9.26) a copy counts as the totem it sits among
+		if (totems[idx] or self:TotemCopyExists(element, idx)) and not seen[idx] then seen[idx] = true; n = n + 1; prev = idx end
 	end
 	return 0
 end
@@ -9370,18 +9793,35 @@ function ShamanPower:CreateTotemFlyout(element)
 	local rankOf = {}
 	for i, idx in ipairs(self:FlyoutOrder(element)) do rankOf[idx] = i end
 
-	for totemIndex, spellID in pairs(totems) do
+	-- every totem, then (3.0.9.26) the copies Also Show adds (the ones whose rank is learned), each under its own index
+	local entries = {}
+	for totemIndex, spellID in pairs(totems) do entries[#entries + 1] = { totemIndex, spellID } end
+	for _, copyIdx in ipairs(self:TotemCopies(element)) do
+		local id = totems[self:TotemBaseIndex(copyIdx)]
+		if id then entries[#entries + 1] = { copyIdx, id } end
+	end
+
+	for _, entry in ipairs(entries) do
+		local totemIndex, spellID = entry[1], entry[2]
+		local copyBase, copyRank = self:TotemCopyParts(totemIndex)
 		-- Ask knowledge by ID; the localized name below is used for casting.
 		-- (3.0.9.17) its picked rank: the cast, the assign action and mySpell all carry the same text the bar's button does
-		local spellName = SPCompat.TotemCastSpell(spellID, GetSpellInfo(spellID))
-		local isKnown = PlayerKnowsTotem(spellID)
+		-- (3.0.9.26) a copy: its own rank, always
+		local spellName, isKnown
+		if copyRank then
+			spellName = select(3, SPCompat.TotemRankCast(spellID, copyRank, true))
+			isKnown = spellName ~= nil
+		else
+			spellName = SPCompat.TotemCastSpell(spellID, GetSpellInfo(spellID))
+			isKnown = PlayerKnowsTotem(spellID)
+		end
 		-- Talent-gated totems (Totem of Wrath, Mana Tide) always get a button, so
 		-- a respec can show/hide them through the normal flyout filter with no
 		-- /reload - exactly like the settings toggles do.
 		-- spellName must resolve: a talent totem the client has no spell data for
 		-- (Totem of Wrath on the Mainline line) would otherwise force a nameless,
 		-- iconless, uncastable button into the flyout.
-		local isTalentTotem = self.TalentTotems and self.TalentTotems[spellID] ~= nil and spellName ~= nil
+		local isTalentTotem = not copyRank and self.TalentTotems and self.TalentTotems[spellID] ~= nil and spellName ~= nil
 
 		-- Check if totem is enabled in flyout settings (default to true if not set)
 		local flyoutKey = elementKey .. "_" .. totemIndex
@@ -9496,7 +9936,7 @@ function ShamanPower:CreateTotemFlyout(element)
 			-- Always reset icon state (button may be reused after SetParent(nil))
 			btn.icon:ClearAllPoints()
 			btn.icon:SetAllPoints()
-			btn.icon:SetTexture(icons[totemIndex] or "Interface\\Icons\\INV_Misc_QuestionMark")
+			btn.icon:SetTexture(icons[copyBase or totemIndex] or "Interface\\Icons\\INV_Misc_QuestionMark")
 			btn.icon:Show()
 
 			-- Create cooldown frame for spell cooldown display
@@ -9523,12 +9963,14 @@ function ShamanPower:CreateTotemFlyout(element)
 			cdText:SetShadowOffset(1, -1)
 			cdText:Hide()
 			btn.cooldownText = cdText
+			self:PaintCopyMark(btn, copyRank)   -- (3.0.9.26) a copy's R1, R2...
 
 			-- Tooltip (Lua hook, works alongside secure handlers)
 			btn:HookScript("OnEnter", function(self)
 				if not ShamanPower.opt.ShowTooltips then return end
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-				GameTooltip:SetSpellByID(SPCompat.TotemTooltipID(spellID) or spellID)   -- (3.0.9.17: its picked rank)
+				-- (3.0.9.17: its picked rank; 3.0.9.26: a copy's own rank, which the game's tooltip names)
+				GameTooltip:SetSpellByID(ShamanPower:TotemChoiceTooltipID(element, totemIndex) or spellID)
 				GameTooltip:AddLine(" ")
 				if self.spPullMode and ShamanPower.RowPullTooltipLines then
 					ShamanPower:RowPullTooltipLines(self)   -- (in a Totem Row that pulls totems back)
@@ -9539,7 +9981,7 @@ function ShamanPower:CreateTotemFlyout(element)
 					GameTooltip:AddLine("|cff00ff00Left-click:|r Cast totem", 1, 1, 1)
 					GameTooltip:AddLine("|cffffcc00Right-click:|r Set as assigned totem", 1, 1, 1)
 				end
-				if ShamanPower.opt.enableMiddleClickPopOut ~= false then
+				if ShamanPower.opt.enableMiddleClickPopOut ~= false and not copyRank then   -- (3.0.9.26: a copy has no pop-out of its own)
 					GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out element", 1, 1, 1)
 				end
 				GameTooltip:Show()
@@ -9557,8 +9999,10 @@ function ShamanPower:CreateTotemFlyout(element)
 				local assignButton = (self.spSource or self):GetAttribute("assignButton")
 					or (ShamanPower.opt.swapFlyoutClickButtons and "LeftButton" or "RightButton")
 				if button == assignButton then
-					local totemIdx = self.totemIndex
+					-- (3.0.9.26) a copy assigns its totem and becomes the main copy; any other pick lets one go
+					local totemIdx = ShamanPower:TotemBaseIndex(self.totemIndex)
 					local elem = element
+					ShamanPower:NoteTotemChoice(elem, self.totemIndex)
 
 					if InCombatLockdown() then
 						-- In combat: secure handler already changed the spell
@@ -9576,6 +10020,7 @@ function ShamanPower:CreateTotemFlyout(element)
 							ShamanPower.pendingAssignments = {}
 						end
 						ShamanPower.pendingAssignments[elem] = totemIdx
+						ShamanPower:PaintMainCopyMark(elem)   -- (3.0.9.26: its R1 on the button, now)
 						ShamanPower:MarkAssignedInFlyout(elem)
 						-- the dropped totem now differs from (or matches) the new one: its icon above, now
 						ShamanPower:UpdateActiveTotemOverlays()
@@ -9601,11 +10046,21 @@ function ShamanPower:CreateTotemFlyout(element)
 							end
 						end
 					end
+				elseif (button == "LeftButton" or button == "RightButton") and ShamanPower:DropSetsAssignment() then
+					-- (3.0.9.26) the cast click, where the totem dropped becomes the assignment (Dynamic Mode, Grid's
+					-- Left-Click Also Assigns): which choice it was, for when it lands (UpdateDynamicTotemIcons)
+					-- (a cast that never lands, GCD or no mana, is forgotten after 2 seconds)
+					ShamanPower.copyCastPending = ShamanPower.copyCastPending or {}
+					ShamanPower.copyCastAt = ShamanPower.copyCastAt or {}
+					ShamanPower.copyCastPending[element] = self.totemIndex
+					ShamanPower.copyCastAt[element] = GetTime()
 				end
 			end)
 
 			-- Middle-click to pop out single totem (3.0.9.24, #24: or the Rebind Middle-Click Pop-Out key)
+			-- (3.0.9.26) not a copy: a pop-out is its totem's, at that totem's Rank
 			btn.spPopOutClick = function(self)
+				if copyRank then return end
 				if InCombatLockdown() then
 					print("|cff0070ddShamanPower:|r Cannot pop out during combat")
 					return
@@ -9625,6 +10080,7 @@ function ShamanPower:CreateTotemFlyout(element)
 			end)
 
 			btn.totemIndex = totemIndex
+			btn.spCopyRank = copyRank   -- (3.0.9.26) a copy (Also Show): its rank
 			btn.flyoutRank = rankOf[totemIndex] or totemIndex
 			btn.spellID = spellID
 			btn.talentSpellID = isTalentTotem and spellID or nil
@@ -9724,11 +10180,13 @@ function ShamanPower:CreateTotemFlyout(element)
 			-- (left or right click, as the macro: a middle-click (pop out) or another button changes nothing)
 			if button ~= "LeftButton" and button ~= "RightButton" then return end
 			local elem = element
+			ShamanPower:NoteTotemChoice(elem, 0)   -- (3.0.9.26) no main copy either
 			if InCombatLockdown() then
 				-- the secure helper already cleared the spell; show it now, save it after the fight
 				ShamanPower:ShowEmptySlotArt(elem, true)
 				ShamanPower.pendingAssignments = ShamanPower.pendingAssignments or {}
 				ShamanPower.pendingAssignments[elem] = 0
+				ShamanPower:PaintMainCopyMark(elem)   -- (3.0.9.26: no R1 on it now)
 				ShamanPower:MarkAssignedInFlyout(elem)
 				ShamanPower:UpdateActiveTotemOverlays()   -- a totem still down is no longer the assigned one
 			else
@@ -10042,13 +10500,14 @@ function ShamanPower:MarkAssignedInFlyout(element)
 	if not (flyout and flyout.box) then return end
 	-- the choice a click on the button casts is the one drawn faded, in every style
 	-- (With activeTotemAsMain, buttons SHOW the totem that is down, but still cast
-	-- the assigned one: as UpdateFlyoutVisibility's hideIndex)
-	local cur = self:AssignedIndex(element)
+	-- the assigned one: as UpdateFlyoutVisibility's hideIndex) (3.0.9.26: a main copy, not its totem)
+	local cur = self:AssignedChoice(element)
 	for _, btn in ipairs(flyout.allButtons or {}) do
 		if btn.icon then
 			local on = btn.totemIndex == cur
 			btn.icon:SetAlpha(on and 0.3 or 1)
 			btn.icon:SetDesaturated(on and true or false)
+			if btn.spCopyMark then btn.spCopyMark:SetAlpha(on and 0.3 or 1) end   -- (3.0.9.26: its R1 faded with it)
 		end
 	end
 end
@@ -10086,7 +10545,7 @@ function ShamanPower:UpdateFlyoutVisibility(element)
 	-- the button but still cast the assigned one; leaving the one that is down out
 	-- meant a dropped totem other than the assigned one could not be cast or assigned
 	-- again until it was gone (reported 2026-10-04). It stays in the flyout now.
-	local hideIndex = currentTotemIndex
+	local hideIndex = self:ChoiceFor(element, currentTotemIndex)   -- (3.0.9.26: a main copy, and its totem shows)
 
 	-- For horizontal bar, flyout is vertical. For vertical bar (both "Vertical" and "VerticalLeft"), flyout is horizontal.
 	local isHorizontalBar = self:IsTotemBarHorizontal()
@@ -10268,6 +10727,7 @@ function ShamanPower:RefreshTotemFlyouts()
 			local totems = self.Totems[element]
 			for _, btn in ipairs(flyout.buttons) do
 				local spellName = SPCompat.TotemCastSpell(btn.spellID, GetSpellInfo(btn.spellID))   -- (3.0.9.17: its picked rank)
+				if btn.spCopyRank then spellName = self:TotemChoiceCast(element, btn.totemIndex) end   -- (3.0.9.26: a copy's own)
 				if spellName then
 					btn:SetAttribute("spell", spellName)
 				end
@@ -10329,6 +10789,10 @@ function ShamanPower:UpdateFlyoutClickBehavior()
 
 	local swapped = self.opt.swapFlyoutClickButtons
 	self:MoveFlyoutCastBindings(swapped and "RightButton" or "LeftButton")
+	-- (3.0.9.26) TBC Anniversary: the shield and imbue flyouts clicking like the totem flyouts follow it too
+	if not SPCompat.FOREVER and self.CdbarFlyoutsLikeTotems and self:CdbarFlyoutsLikeTotems() and self.RecreateCooldownBar then
+		self:RecreateCooldownBar()
+	end
 
 	for element = 1, 4 do
 		local flyout = self.totemFlyouts[element]
@@ -10489,7 +10953,7 @@ function ShamanPower:UpdateTotemFlyoutEnabled()
 				elseif useRightClickAssigned then
 					local assignedIndex = assignments[element] or 0
 					local assignedSpellID = assignedIndex > 0 and self:GetTotemSpell(element, assignedIndex)
-					local assignedSpellName = assignedSpellID and SPCompat.TotemCastSpell(assignedSpellID, GetSpellInfo(assignedSpellID))
+					local assignedSpellName = assignedSpellID and self:MainTotemCast(element, assignedSpellID, GetSpellInfo(assignedSpellID))
 					if assignedSpellName then
 						btn:SetAttribute("type2", "spell")
 						btn:SetAttribute("spell2", assignedSpellName)
@@ -10532,7 +10996,7 @@ function ShamanPower:UpdateTotemFlyoutEnabled()
 					local assignedSpellName = assignedSpellID and GetSpellInfo(assignedSpellID)
 					if assignedSpellName then
 						btn:SetAttribute("type2", "spell")
-						assignedSpellName = SPCompat.TotemCastSpell(assignedSpellID, assignedSpellName)   -- (3.0.9.17: its picked rank)
+						assignedSpellName = self:MainTotemCast(element, assignedSpellID, assignedSpellName)   -- (3.0.9.17: its picked rank; 3.0.9.26: a main copy's)
 						btn:SetAttribute("spell2", assignedSpellName)
 					else
 						btn:SetAttribute("type2", "spell")
@@ -10584,6 +11048,7 @@ function ShamanPower:UpdateCooldownBarFlyoutEnabled()
 				self.weaponImbueButton:SetAttribute("macrotext2", offHandMacro)
 			end
 		end
+		self:ApplyImbueRemoveClick()   -- (3.0.9.26) Right-Click Removes Your Weapon Imbue, unless the flyout has the right-click
 	end
 
 	-- the shield button's right-click: the flyout's (above), or Right-Click Casts Your Other Shield
@@ -10756,7 +11221,8 @@ ShamanPower.ResetSections = {
 	padding = {
 		label = "Button Padding",
 		keys = { "totemBarPadding", "cooldownBarPadding" },
-		apply = function(self) self:UpdateRoster(); self:UpdateCooldownBar() end,
+		-- (3.0.9.26, sayanel on Discord 12-18) laid out solo too: UpdateRoster lays the bar out only in a group
+		apply = function(self) self:UpdateLayout(); self:UpdateRoster(); self:UpdateCooldownBar() end,
 	},
 }
 
@@ -10835,10 +11301,248 @@ ShamanPower.COOLDOWN_TYPE_COUNT = 14
 
 function ShamanPower:CooldownTypeExists(cooldownType)
 	if cooldownType == 1 or cooldownType == 7 then return true end   -- a shield and an imbue exist everywhere
+	if type(cooldownType) == "number" and cooldownType >= self.CDBAR_CUSTOM_FIRST then   -- (3.0.9.26) one of your own
+		return self:CdbarCustomOf(cooldownType) ~= nil
+	end
 	for _, entry in ipairs(self.TrackedCooldowns or {}) do
 		if entry[5] == cooldownType and spSpellExists(entry[1]) then return true end
 	end
 	return false
+end
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.26, Pui on Discord 12-28: "add items to cooldown bar, like serenity field or second wind") Your own items
+-- and spells on the Cooldown Bar, added with the Items row's + (ShamanPower_Config CdbarIcons.lua) by name or ID, as
+-- Ready Reminders' Custom Reminders are. Each is a real item of the bar: its cooldown, its click (an item is used by
+-- its ID, from your bags or worn; a spell is cast by its name, the highest rank you know), in fights too (the
+-- button's attributes are written out of a fight, as every other item's), its place, Hide, its right-click menu.
+-- Saved in opt.cdbarCustom = { { t = "item" | "spell", id = n, name = s, ct = n, hidden = true | nil }, ... }:
+-- ct (101 and up) is its cooldownType: its place in opt.cooldownBarOrder, its own settings (opt.cdbarItem[ct],
+-- ShamanPowerCdItems.lua: it has what a cooldown has) and its frame's name. None to start (nil): nothing changes.
+-- ---------------------------------------------------------------------------
+ShamanPower.CDBAR_CUSTOM_FIRST = 101
+
+function ShamanPower:CdbarCustomList()
+	local list = self.opt and self.opt.cdbarCustom
+	if type(list) == "table" then return list end
+	return nil
+end
+
+function ShamanPower:CdbarCustomOf(ct)
+	for _, rec in ipairs(self:CdbarCustomList() or {}) do
+		if type(rec) == "table" and rec.ct == ct then return rec end
+	end
+	return nil
+end
+
+-- the game's name for it now (an item's may not have come yet: the saved one)
+function ShamanPower:CdbarCustomName(rec)
+	if rec.t == "item" then
+		local name = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(rec.id)
+		if not name and GetItemInfo then name = GetItemInfo(rec.id) end
+		if type(name) == "string" and name ~= "" and not (issecretvalue and issecretvalue(name)) then return name end
+		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, rec.id) end
+		return rec.name or ("Item " .. tostring(rec.id))
+	end
+	return SPCompat.SpellName(rec.id) or rec.name or ("Spell " .. tostring(rec.id))
+end
+
+function ShamanPower:CdbarCustomIcon(rec)
+	local icon
+	if rec.t == "item" then
+		icon = C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(rec.id)
+		if not icon and GetItemInfoInstant then icon = select(5, GetItemInfoInstant(rec.id)) end
+	else
+		icon = C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(rec.id)
+		if not icon and GetSpellTexture then icon = GetSpellTexture(rec.id) end
+		if not icon then icon = select(3, GetSpellInfo(rec.id)) end
+	end
+	return icon or 134400   -- (the question mark)
+end
+
+-- an item you have: in your bags or worn. A count or answer the game hides (a fight on WoW: Forever): the last
+-- answer it gave for that item (none yet: yes, so the button isn't grayed by a hidden value)
+function ShamanPower:CdbarCustomHasItem(id)
+	local secret = issecretvalue
+	local seen = self._cdbarCustomHave
+	local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+	if count then
+		local ok, n = pcall(count, id)
+		if ok and secret and secret(n) then
+			if seen and seen[id] ~= nil then return seen[id] end
+			return true
+		end
+		if ok and type(n) == "number" and n > 0 then
+			if not seen then seen = {}; self._cdbarCustomHave = seen end
+			seen[id] = true
+			return true
+		end
+	end
+	local worn = (C_Item and C_Item.IsEquippedItem) or IsEquippedItem
+	local have = false
+	if worn then
+		local ok, on = pcall(worn, id)
+		if ok and not (secret and secret(on)) and on == true then have = true end
+	end
+	if not seen then seen = {}; self._cdbarCustomHave = seen end
+	seen[id] = have
+	return have
+end
+
+-- yours to use: an item you have, a spell you know (any rank). Else it's dark in the Items row, as an item not learned
+-- yet, and a spell gets no button (as every spell of the bar); an item keeps its button, grayed while you have none
+function ShamanPower:CdbarCustomKnown(rec)
+	if rec.t == "item" then return self:CdbarCustomHasItem(rec.id) end
+	if SPCompat.KnowsSpellID and SPCompat.KnowsSpellID(rec.id) then return true end
+	return PlayerKnowsSpellByID(rec.id) and true or false
+end
+
+-- An item's cooldown (start, duration), read as Ready Reminders' Item Cooldown reads it: the game's, and when the game
+-- won't say (a hidden value in a fight on WoW: Forever, or nothing) the last run it said
+function ShamanPower:CdbarCustomItemCooldown(btn)
+	local get = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+	if get then
+		local ok, start, dur, enable = pcall(get, btn.spCustomItem)
+		local secret = issecretvalue
+		if ok and type(start) == "number" and type(dur) == "number"
+			and not (secret and (secret(start) or secret(dur) or secret(enable)))
+			and enable ~= false and enable ~= 0 then
+			local l = btn.spItemLast or {}
+			l[1], l[2] = start, dur
+			btn.spItemLast = l
+			return start, dur, 1
+		end
+	end
+	local l = btn.spItemLast
+	if l then return l[1], l[2], 1 end
+	return 0, 0, 1
+end
+
+-- The bar's items to build: TrackedCooldowns, then your own ({ spell ID or nil, name, "cooldown", nil, ct, record })
+function ShamanPower:CooldownBarEntries()
+	local list = self:CdbarCustomList()
+	if not list or #list == 0 then return self.TrackedCooldowns end
+	local out = {}
+	for i, e in ipairs(self.TrackedCooldowns) do out[i] = e end
+	for _, rec in ipairs(list) do
+		if type(rec) == "table" and (rec.t == "item" or rec.t == "spell") and type(rec.id) == "number" and type(rec.ct) == "number" then
+			out[#out + 1] = { (rec.t == "spell") and rec.id or nil, rec.name, "cooldown", nil, rec.ct, rec }
+		end
+	end
+	return out
+end
+
+-- An ID for a name: a spell in your spellbook by that name (the highest rank), an item in your bags or worn
+function ShamanPower:CdbarCustomFindByName(t, typed)
+	local secret = issecretvalue
+	local function plain(v) return type(v) == "number" and not (secret and secret(v)) end
+	if t == "spell" then
+		local info = C_Spell and C_Spell.GetSpellInfo and C_Spell.GetSpellInfo(typed)
+		if type(info) == "table" and plain(info.spellID) then return info.spellID end
+		local id = select(7, GetSpellInfo(typed))
+		if plain(id) then return id end
+		return nil
+	end
+	local low = typed:lower()
+	local function named(id)
+		if not plain(id) then return nil end
+		local n = self:CdbarCustomName({ t = "item", id = id })
+		if n and n:lower() == low then return id end
+		return nil
+	end
+	local box = C_Container
+	local slots = (box and box.GetContainerNumSlots) or rawget(_G, "GetContainerNumSlots")
+	local itemAt = (box and box.GetContainerItemID) or rawget(_G, "GetContainerItemID")
+	if slots and itemAt then
+		for bag = 0, rawget(_G, "NUM_TOTAL_EQUIPPED_BAG_SLOTS") or rawget(_G, "NUM_BAG_SLOTS") or 4 do
+			local ok, n = pcall(slots, bag)
+			if ok and plain(n) then
+				for slot = 1, n do
+					local ok2, id = pcall(itemAt, bag, slot)
+					local hit = ok2 and named(id)
+					if hit then return hit end
+				end
+			end
+		end
+	end
+	for slot = 1, 19 do
+		local ok, id = pcall(GetInventoryItemID, "player", slot)
+		local hit = ok and named(id)
+		if hit then return hit end
+	end
+	return nil
+end
+
+-- The + : true, or false and the line the box shows in red. t: "item" or "spell"; text: a name or an ID
+function ShamanPower:CdbarCustomAdd(t, text)
+	if t ~= "item" and t ~= "spell" then return false end
+	local typed = tostring(text or ""):match("^%s*(.-)%s*$") or ""
+	if typed == "" then return false, "Type a name or an ID." end
+	local id = typed:match("^%d+$") and tonumber(typed) or nil
+	if not id then
+		id = self:CdbarCustomFindByName(t, typed)
+		if not id then
+			return false, (t == "item") and "There's no item by that name in your bags or on you."
+				or "There's no spell you know by that name."
+		end
+	end
+	local name
+	if t == "item" then
+		local get = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+		local ok, itemID = false, nil
+		if get then ok, itemID = pcall(get, id) end
+		if not (ok and itemID) then return false, "There's no item with that ID." end
+		name = self:CdbarCustomName({ t = "item", id = id })
+	else
+		if not spSpellExists(id) then return false, "There's no spell with that ID." end
+		name = SPCompat.SpellName(id)
+	end
+	for _, rec in ipairs(self:CdbarCustomList() or {}) do
+		if rec.t == t and (rec.id == id or (t == "spell" and name and SPCompat.SpellName(rec.id) == name)) then
+			return false, (name or rec.name or "That") .. " is already on the Cooldown Bar."
+		end
+	end
+	if t == "spell" then   -- one of the bar's own (Riptide, Grounding Totem ...): it's there already
+		for _, e in ipairs(self.TrackedCooldowns) do
+			if e[1] == id or (name and SPCompat.SpellName(e[1]) == name) then
+				return false, (name or "That") .. " is one of the Cooldown Bar's own items: click it in the row to show it."
+			end
+		end
+	end
+	local list = self:CdbarCustomList()
+	if not list then list = {}; self.opt.cdbarCustom = list end
+	local ct = self.CDBAR_CUSTOM_FIRST
+	for _, rec in ipairs(list) do
+		if type(rec.ct) == "number" and rec.ct >= ct then ct = rec.ct + 1 end
+	end
+	list[#list + 1] = { t = t, id = id, name = name, ct = ct }
+	if self.opt.cdbarItem then self.opt.cdbarItem[ct] = nil end   -- (nothing left from an old one)
+	self:RecreateCooldownBar()   -- (in a fight: when it ends)
+	return true, ct
+end
+
+-- Remove: off the bar, with its own settings and its place
+function ShamanPower:CdbarCustomRemove(ct)
+	local list = self:CdbarCustomList()
+	if not list then return end
+	for i = #list, 1, -1 do
+		if list[i].ct == ct then table.remove(list, i) end
+	end
+	if #list == 0 then self.opt.cdbarCustom = nil end
+	if self.opt.cdbarItem then self.opt.cdbarItem[ct] = nil end
+	local order = self.opt.cooldownBarOrder
+	if type(order) == "table" then
+		for i = #order, 1, -1 do if order[i] == ct then table.remove(order, i) end end
+	end
+	self:RecreateCooldownBar()
+end
+
+-- Show This Icon / Hide This Icon on one of your own
+function ShamanPower:CdbarCustomSetShown(ct, on)
+	local rec = self:CdbarCustomOf(ct)
+	if not rec then return end
+	rec.hidden = (not on) or nil
+	self:RecreateCooldownBar()
 end
 
 -- The order the bar is sorted by: the saved order, limited to what this client
@@ -10852,6 +11556,11 @@ function ShamanPower:GetCooldownBarOrder()
 	end
 	for t = 1, self.COOLDOWN_TYPE_COUNT do
 		if not seen[t] and self:CooldownTypeExists(t) then out[#out + 1] = t; seen[t] = true end
+	end
+	-- (3.0.9.26) your own, in the order you added them, at the end until moved
+	for _, rec in ipairs(self:CdbarCustomList() or {}) do
+		local t = type(rec) == "table" and rec.ct
+		if t and not seen[t] then out[#out + 1] = t; seen[t] = true end
 	end
 	return out
 end
@@ -10977,7 +11686,10 @@ function ShamanPower:ApplyTotemFlyoutButtonSize()
 		local flyout = self.totemFlyouts and self.totemFlyouts[element]
 		if flyout then
 			flyout.buttonSize = size
-			for _, b in ipairs(flyout.allButtons or {}) do b:SetSize(size, size) end
+			for _, b in ipairs(flyout.allButtons or {}) do
+				b:SetSize(size, size)
+				if b.spCopyRank then self:PaintCopyMark(b, b.spCopyRank) end   -- (3.0.9.26: its R1 sized with it)
+			end
 			self:LayoutFlyoutButtons(flyout)
 			self:UpdateFlyoutVisibility(element)
 		end
@@ -10994,6 +11706,14 @@ function ShamanPower:RebuildTotemFlyout(element)
 			btn:Hide()
 			btn.spFlyoutChild = nil
 			btn:SetParent(nil)
+			-- (3.0.9.26) a copy's button casts nothing once retired (taken out, it is not built again)
+			if btn.spCopyRank then
+				for _, n in ipairs({ "1", "2" }) do
+					btn:SetAttribute("type" .. n, nil)
+					btn:SetAttribute("spell" .. n, nil)
+					btn:SetAttribute("macrotext" .. n, nil)
+				end
+			end
 		end
 	end
 	self.totemFlyouts[element] = nil
@@ -11008,21 +11728,31 @@ function ShamanPower:AddMissingFlyoutButtons()
 		if flyout and totems then
 			local have = {}
 			local missing = false
+			-- (3.0.9.26) the copies it should have (Also Show, rank learned): one missing or one let go, built again
+			local copies = {}
+			for _, c in ipairs(self:TotemCopies(element)) do copies[c] = true end
 			for _, btn in ipairs(flyout.allButtons or {}) do
 				have[btn.totemIndex] = true
-				-- (3.0.9.17) or a picked rank's cast that changed: one picked, one learned under it, or one let go
-				-- (the button still carries the old rank's text where the plain name is wanted now)
-				local my = btn:GetAttribute("mySpell")
-				if not self:IsOff() and (SPCompat.HasTotemCastAliases(btn.spellID) or SPCompat.TotemPickedRank(btn.spellID)
-						or (my and my ~= SPCompat.SpellName(btn.spellID)))
-					and my ~= SPCompat.TotemCastSpell(btn.spellID) then
-					missing = true -- refresh secure cast/assign actions after learning a renamed rank
+				if btn.spCopyRank then
+					if not copies[btn.totemIndex] then missing = true end
+				else
+					-- (3.0.9.17) or a picked rank's cast that changed: one picked, one learned under it, or one let go
+					-- (the button still carries the old rank's text where the plain name is wanted now)
+					local my = btn:GetAttribute("mySpell")
+					if not self:IsOff() and (SPCompat.HasTotemCastAliases(btn.spellID) or SPCompat.TotemPickedRank(btn.spellID)
+							or (my and my ~= SPCompat.SpellName(btn.spellID)))
+						and my ~= SPCompat.TotemCastSpell(btn.spellID) then
+						missing = true -- refresh secure cast/assign actions after learning a renamed rank
+					end
 				end
 			end
 			for totemIndex, spellID in pairs(totems) do
 				if not have[totemIndex] then
 					if PlayerKnowsTotem(spellID) then missing = true break end
 				end
+			end
+			for c in pairs(copies) do
+				if not have[c] then missing = true break end
 			end
 			if missing then self:RebuildTotemFlyout(element) end
 		end
@@ -11551,6 +12281,13 @@ function ShamanPower:CooldownBarSpellKey()
 		if PlayerKnowsSpellByID(s[1]) then key = key + bit end
 		bit = bit * 2
 	end
+	-- (3.0.9.26) your own spells too: one learned later gets its button at once
+	for _, rec in ipairs(self:CdbarCustomList() or {}) do
+		if type(rec) == "table" and rec.t == "spell" and type(rec.id) == "number" then
+			if self:CdbarCustomKnown(rec) then key = key + bit end
+			bit = bit * 2
+		end
+	end
 	return key
 end
 
@@ -11702,12 +12439,18 @@ function ShamanPower:CreateCooldownBar()
 	local padding = 4
 	local numButtons = 0
 
-	for i, spellData in ipairs(self.TrackedCooldowns) do
+	for i, spellData in ipairs(self:CooldownBarEntries()) do   -- (3.0.9.26: then your own, CooldownBarEntries)
 		local spellID, spellName, spellType, optionKey = spellData[1], spellData[2], spellData[3], spellData[4]
-		local name, _, icon = GetSpellInfo(spellID)
+		local custom = spellData[6]   -- one of your own (an item has no spell ID)
+		local name, _, icon
+		if spellID then name, _, icon = GetSpellInfo(spellID) end
 
 		-- Check if this item is enabled in options (default to true if not set)
 		local isEnabled = (optionKey == nil) or (self.opt[optionKey] ~= false)
+		if custom then
+			isEnabled = not custom.hidden
+			icon = self:CdbarCustomIcon(custom)
+		end
 
 		-- Skip Totemic Call on cooldown bar if it should be on totem bar instead
 		if spellID == 36936 and self:CdItemOpt(2, "onTotemBar") then
@@ -11729,6 +12472,9 @@ function ShamanPower:CreateCooldownBar()
 				local _, _, sIcon = GetSpellInfo(shieldData[1])
 				if sIcon then icon = sIcon end
 			end
+		elseif custom then
+			-- (3.0.9.26) your own: a spell you know; an item always (grayed while you have none, so it keeps its place)
+			knowsSpell = (custom.t == "item") or self:CdbarCustomKnown(custom)
 		else
 			-- IsSpellKnown answers by ID and needs no string at all, which is the
 			-- point: a client can ship a live spell with its name encrypted
@@ -11744,7 +12490,7 @@ function ShamanPower:CreateCooldownBar()
 
 			-- An encrypted name means GetSpellInfo gave us no icon either, so
 			-- fall back rather than drawing a blank button.
-			if not icon then
+			if not icon and spellID then
 				icon = (C_Spell and C_Spell.GetSpellTexture and C_Spell.GetSpellTexture(spellID))
 					or (GetSpellTexture and GetSpellTexture(spellID))
 					or "Interface\\Icons\\INV_Misc_QuestionMark"
@@ -11758,7 +12504,9 @@ function ShamanPower:CreateCooldownBar()
 			else
 				templateString = "SecureActionButtonTemplate"
 			end
-			local btn = CreateFrame("Button", ShamanPower:FreshFrameName("ShamanPowerCD" .. i), bar, templateString)   -- (FreshFrameName: the keys)
+			-- (your own: named by their cooldownType, so one added or removed never renames the others)
+			local frameBase = custom and ("ShamanPowerCDC" .. spellData[5]) or ("ShamanPowerCD" .. i)
+			local btn = CreateFrame("Button", ShamanPower:FreshFrameName(frameBase), bar, templateString)   -- (FreshFrameName: the keys)
 			btn:SetSize(buttonSize, buttonSize)
 			btn:RegisterForClicks("AnyUp", "AnyDown")
 
@@ -11880,7 +12628,13 @@ function ShamanPower:CreateCooldownBar()
 
 			-- Store spell info
 			btn.spellID = spellID
-			btn.spellName = SPCompat.SpellLabel(spellID, spellName)
+			if custom then
+				btn.spellName = self:CdbarCustomName(custom)
+				btn.spCustom = custom   -- (3.0.9.26) one of your own
+				btn.spCustomItem = (custom.t == "item") and custom.id or nil   -- its cooldown: CdbarCustomItemCooldown
+			else
+				btn.spellName = SPCompat.SpellLabel(spellID, spellName)
+			end
 			btn.spellType = spellType
 			btn.defaultShieldSpell = defaultShieldSpell
 
@@ -11918,19 +12672,26 @@ function ShamanPower:CreateCooldownBar()
 				ShamanPower:SetSnippet(btn, "_onleave", SP_SECURE_ONLEAVE_SELF)
 
 				-- SECURE HANDLER: Show flyout on right-click when in click mode (WORKS IN COMBAT)
+				-- (3.0.9.26: with Right-Click Removes Your Shield, the shifted right-click removes instead: "shiftpullback")
 				ShamanPower:SetSnippet(btn, "_onmouseup", [[
 					local button = button
 					if button == "RightButton" and self:GetAttribute("OpenMenu") == "click" then
-						self:ChildUpdate("show", true)
+						if not (self:GetAttribute("shiftpullback") and IsShiftKeyDown()) then
+							self:ChildUpdate("show", true)
+						end
 					end
 				]])
 
 				-- Right-Click Casts Your Other Shield (ApplyShieldButtonClicks) puts that shield on the button
 				-- through secure helpers, in a fight too: the icon and the flyout follow (ShieldButtonChanged)
 				btn:HookScript("PostClick", function() ShamanPower:ShieldButtonChanged(true) end)
+			elseif btn.spCustomItem then
+				-- (3.0.9.26) your own item: used by its ID, from your bags or worn (the game's secure /use)
+				btn:SetAttribute("type1", "macro")
+				btn:SetAttribute("macrotext1", "/use item:" .. btn.spCustomItem)
 			else
 				-- Regular cooldown buttons cast their spell
-				local castSpellName = GetSpellInfo(spellID)
+				local castSpellName = spellID and GetSpellInfo(spellID)
 				if castSpellName then
 					btn:SetAttribute("type1", "spell")
 					btn:SetAttribute("spell1", castSpellName)
@@ -11940,32 +12701,7 @@ function ShamanPower:CreateCooldownBar()
 			-- Tooltip and flyout
 			if spellType == "shield" then
 				-- Use HookScript for tooltip (works alongside secure handlers)
-				btn:HookScript("OnEnter", function(self)
-					if not ShamanPower.opt.ShowTooltips then return end
-					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetText("Shield Spells")
-					if self.activeShieldID then
-						local activeName = GetSpellInfo(self.activeShieldID)
-						GameTooltip:AddLine("Active: " .. (activeName or "Unknown"), 0, 1, 0)
-					else
-						GameTooltip:AddLine("No shield active", 1, 0.5, 0.5)
-					end
-					-- Right-Click Casts Your Other Shield: both clicks (Swap Left and Right Click trades them)
-					if ShamanPower:ShieldOtherClickActive() then
-						local cur = ShamanPower:ShieldIndexOfName(self:GetAttribute("spell1")) or ShamanPower:AssignedShieldIndex()
-						local other = ShamanPower:OtherShieldIndex(cur)
-						local curName = cur and SPCompat.SpellName(ShamanPower.ShieldSpells[cur][1])
-						local otherName = other and SPCompat.SpellName(ShamanPower.ShieldSpells[other][1])
-						if curName and otherName then
-							GameTooltip:AddLine(ShamanPower:ClickLabel(true) .. " Cast " .. curName, 1, 1, 1)
-							GameTooltip:AddLine(ShamanPower:ClickLabel(false) .. " Cast " .. otherName .. " and keep it on the button", 1, 1, 1)
-						end
-					end
-					if ShamanPower.opt.enableMiddleClickPopOut ~= false then
-						GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
-					end
-					GameTooltip:Show()
-				end)
+				btn:HookScript("OnEnter", function(self) ShamanPower:ShieldButtonTooltip(self) end)
 
 				btn:HookScript("OnLeave", function()
 					GameTooltip:Hide()
@@ -11974,8 +12710,12 @@ function ShamanPower:CreateCooldownBar()
 				btn:SetScript("OnEnter", function(self)
 					if not ShamanPower.opt.ShowTooltips then return end
 					GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-					GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(self.spellID) or self.spellID)
-					if ShamanPower.opt.enableMiddleClickPopOut ~= false then
+					if self.spCustomItem then
+						GameTooltip:SetItemByID(self.spCustomItem)   -- (3.0.9.26) your own item: its own tooltip
+					else
+						GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(self.spellID) or self.spellID)
+					end
+					if ShamanPower.opt.enableMiddleClickPopOut ~= false and not self.spCustom then   -- (yours don't pop out)
 						GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 					end
 					GameTooltip:Show()
@@ -11990,6 +12730,7 @@ function ShamanPower:CreateCooldownBar()
 			btn.spPopOutClick = function(self)
 				-- Check if pop-out is enabled
 				if ShamanPower.opt.enableMiddleClickPopOut == false then return end
+				if self.spCustom then return end   -- (3.0.9.26) your own items stay on the bar
 
 				local cdType = self.cooldownType
 				local key = "cd_" .. cdType
@@ -13547,12 +14288,16 @@ function ShamanPower:UpdateCooldownButtons()
 
 		elseif btn.spellType == "cooldown" then
 			-- Check cooldown
-			local start, duration, enabled = GetSpellCooldown(btn.spellID)
+			-- (3.0.9.26: your own item: the item's cooldown, CdbarCustomItemCooldown; the engine's draw is a spell's)
+			local item = btn.spCustomItem
+			local start, duration, enabled
+			if item then start, duration, enabled = self:CdbarCustomItemCooldown(btn)
+			else start, duration, enabled = GetSpellCooldown(btn.spellID) end
 			-- on a cooldown longer than the global one; on WoW: Forever the game's own
 			-- flags say it, the estimate only when they cannot (EngineCooldownRunning)
 			local cooling = start and start > 0 and duration > 1.5
 			local real   -- WoW: Forever: the game's own answer for the Ready cue too (nil: none)
-			if engine then cooling = self:EngineCooldownRunning(btn, btn.spellID, cooling); real = btn._cdReal end
+			if engine and not item then cooling = self:EngineCooldownRunning(btn, btn.spellID, cooling); real = btn._cdReal end
 			if SPCompat.FOREVER and (btn.spellID == 437009 or btn.spellID == 36936) then
 				self:UpdateCallSuggestion(btn, cooling)
 			end
@@ -13565,7 +14310,7 @@ function ShamanPower:UpdateCooldownButtons()
 			elseif btn._cueCdEnd then
 				busy = true
 			end
-			if engine and cooling then
+			if engine and cooling and not item then
 				self:FeedEngineBarCooldown(btn, start, duration, showSweep, showBars, textLocation, showText, barPosition)
 			elseif cooling then
 				-- Radial swipe only when chosen; otherwise the vertical grey sweep below
@@ -13710,6 +14455,8 @@ function ShamanPower:UpdateCooldownButtons()
 						end
 					end
 					btn.icon:SetDesaturated(not anyTotem)
+				elseif item then
+					btn.icon:SetDesaturated(not self:CdbarCustomHasItem(item))   -- (3.0.9.26) your own item: gray while you have none
 				else
 					btn.icon:SetDesaturated(false)
 				end
@@ -13727,8 +14474,8 @@ function ShamanPower:UpdateCooldownButtons()
 			local readMain, readOff = hasMain, hasOff   -- (running out, below: the game's own read)
 			-- the style (the totem bar's, or the cooldown bar's own): the imbue the button shows on each hand,
 			-- whether each hand counts as up, the ones shown above it, the one in its corner
-			local actualMain = hasMain and (self.EnchantIDToImbue[mainID] or self.lastMainHandImbue or 1) or nil
-			local actualOff = hasOff and (self.EnchantIDToImbue[offID] or self.lastOffHandImbue or 2) or nil
+			local actualMain = self:CooldownBarHandImbue(hasMain, mainID, mainExp, self.lastMainHandImbue, 1, "main")
+			local actualOff = self:CooldownBarHandImbue(hasOff, offID, offExp, self.lastOffHandImbue, 2, "off")
 			local viewMain, viewOff, upMain, upOff, above1, above2, cornerImbue = self:CooldownBarImbueView(actualMain, actualOff)
 			hasMain, hasOff = upMain, upOff
 			do
@@ -14497,6 +15244,7 @@ function ShamanPower:UpdatePartyDotPositions()
 		if btn and dots then self:PositionPartyDots(dots, btn) end
 		local ov = self.activeTotemOverlays and self.activeTotemOverlays[element]
 		if ov and ov.dots and ov.frame then self:PositionPartyDots(ov.dots, ov.frame) end
+		if self.StoredCopyMain and self:StoredCopyMain(element) then self:PaintMainCopyMark(element) end   -- (3.0.9.26)
 	end
 	if self.UpdateTotemProgressBarPositions then self:UpdateTotemProgressBarPositions() end
 	if self.UpdatePulseBarPositions then self:UpdatePulseBarPositions() end
@@ -14534,7 +15282,9 @@ function ShamanPower:UpdateTotemBarOpacity()
 			local btn = self.totemButtons[element]
 			if btn then
 				if fullWhenActive or fadeNoTotem then
-					local haveTotem = self:GetElementTotemInfo(element)
+					local haveTotem, totemName = self:GetElementTotemInfo(element)
+					-- (3.0.9.26, Draqone on Discord 12-20) Call Bars: another Call's bar has that totem, and goes full or fades for it
+					if haveTotem and self.CallBarsTakesTotem and self:CallBarsTakesTotem(element, totemName) then haveTotem = false end
 					if haveTotem then
 						btn:SetAlpha(fullWhenActive and 1.0 or opacity)
 					else
@@ -15080,46 +15830,18 @@ function ShamanPower:CreateWeaponImbueButton()
 	ShamanPower:SetSnippet(btn, "_onleave", SP_SECURE_ONLEAVE_SELF)
 
 	-- SECURE HANDLER: Show flyout on right-click when in click mode (WORKS IN COMBAT)
+	-- (3.0.9.26: with Right-Click Removes Your Weapon Imbue, the shifted right-click removes instead: "shiftpullback")
 	ShamanPower:SetSnippet(btn, "_onmouseup", [[
 		local button = button
 		if button == "RightButton" and self:GetAttribute("OpenMenu") == "click" then
-			self:ChildUpdate("show", true)
+			if not (self:GetAttribute("shiftpullback") and IsShiftKeyDown()) then
+				self:ChildUpdate("show", true)
+			end
 		end
 	]])
 
 	-- Tooltip (Lua hooks work alongside secure handlers)
-	btn:HookScript("OnEnter", function(self)
-		if not ShamanPower.opt.ShowTooltips then return end
-		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		GameTooltip:SetText("Weapon Imbues")
-
-		-- Show current enchant status
-		local hasMain, mainExp, _, mainID, hasOff, offExp, _, offID = GetWeaponEnchantInfo()
-		if hasMain then
-			local imbueType = ShamanPower.EnchantIDToImbue[mainID]
-			local imbueName = imbueType and SPCompat.SpellLabel(ShamanPower.WeaponImbueSpells[imbueType], ShamanPower.WeaponEnchantNames[imbueType]) or "Unknown"
-			GameTooltip:AddLine("Main Hand: " .. imbueName .. " (" .. math.floor(mainExp/60000) .. "m)", 0, 1, 0)
-		else
-			GameTooltip:AddLine("Main Hand: None", 1, 0.5, 0.5)
-		end
-
-		if ShamanPower:CanDualWield() then
-			if hasOff then
-				local imbueType = ShamanPower.EnchantIDToImbue[offID]
-				local imbueName = imbueType and SPCompat.SpellLabel(ShamanPower.WeaponImbueSpells[imbueType], ShamanPower.WeaponEnchantNames[imbueType]) or "Unknown"
-				GameTooltip:AddLine("Off Hand: " .. imbueName .. " (" .. math.floor(offExp/60000) .. "m)", 0, 1, 0)
-			else
-				GameTooltip:AddLine("Off Hand: None", 1, 0.5, 0.5)
-			end
-		end
-
-		GameTooltip:AddLine(" ")
-		GameTooltip:AddLine(ShamanPower:ClickLabel(true) .. " Apply to Main Hand", 1, 1, 1)
-		if ShamanPower:CanDualWield() then
-			GameTooltip:AddLine(ShamanPower:ClickLabel(false) .. " Apply to Off Hand", 1, 1, 1)
-		end
-		GameTooltip:Show()
-	end)
+	btn:HookScript("OnEnter", function(self) ShamanPower:ImbueButtonTooltip(self) end)
 
 	btn:HookScript("OnLeave", function()
 		GameTooltip:Hide()
@@ -15328,6 +16050,9 @@ function ShamanPower:ShieldButtonChanged(ownClick)
 		self:UpdateCooldownButtons()   -- the icon now (textures only), not at the next pass
 	else
 		self:AssignShield(idx)
+		-- (3.0.9.26, Hot Dork's report on Discord 12-19) the icon now too, as in a fight: a pick that casts
+		-- nothing (a right-click in the flyout) waited for the bar's next pass, up to a second
+		self:UpdateCooldownButtons()
 	end
 end
 
@@ -15454,7 +16179,9 @@ function ShamanPower:SetImbueButtonMacros()
 	btn:SetAttribute("macrotext1", "/cast [@none] " .. mainSpell .. "\n/use 16\n/click StaticPopup1Button1")
 	btn:SetAttribute("type2", "macro")
 	btn:SetAttribute("macrotext2", "/cast [@none] " .. offSpell .. "\n/use 17\n/click StaticPopup1Button1")
+	btn.spImbueCast2 = btn:GetAttribute("macrotext2")   -- (3.0.9.26: put back when a remove click goes, ApplyImbueRemoveClick)
 	btn.currentImbueName = mainSpell
+	self:ApplyImbueRemoveClick()   -- (3.0.9.26) Right-Click Removes Your Weapon Imbue takes the right-click
 end
 
 -- An imbue made a hand's assigned one (a pick, or Dynamic: the one you put on): out of combat
@@ -15468,6 +16195,25 @@ function ShamanPower:AssignImbue(hand, idx)
 		self.lastMainHandImbue = idx
 	end
 	self:SetImbueButtonMacros()
+end
+
+-- The imbue a hand's enchant reads as on the Cooldown Bar (CooldownBarImbueView's actualMain / actualOff; nil: no
+-- enchant): a shaman imbue by its enchant ID; any other enchant the last imbue put on that hand, else fallback, as
+-- before. (3.0.9.26, sAks on CurseForge 12-22: a healer's Mana Oil read as Windfury, so with another imbue assigned
+-- the button showed it missing) With the imbue's Count Oils and Stones as Your Imbue on, an enchant that is no shaman
+-- imbue (an oil, a stone) reads as that hand's assigned imbue: lit, as if it were on. left: its milliseconds left; 15
+-- seconds or less is a totem's enchant (Windfury Totem's), never an oil, as Running Out reads it (ShamanPowerCues.lua).
+function ShamanPower:CooldownBarHandImbue(has, id, left, last, fallback, hand)
+	if not has then return nil end
+	local imbue = self.EnchantIDToImbue[id]
+	if imbue then return imbue end
+	if type(id) == "number" and type(left) == "number" and not (issecretvalue and (issecretvalue(id) or issecretvalue(left)))
+		and left > 15000 and self:CdItemOpt(7, "oilCounts") then
+		local main = self:DefaultImbueIndex()
+		if hand == "off" then return self:AssignedOffImbue(main) or main or last or fallback end
+		return main or last or fallback
+	end
+	return last or fallback
 end
 
 -- Which imbue the button shows on each hand, whether each hand counts as up, which show above it
@@ -15653,6 +16399,105 @@ function ShamanPower:ShieldOtherClickActive()
 		and self:KnownShieldCount() >= 2) and true or false
 end
 
+-- (3.0.9.26, Hot Dork on Discord 12-19) Cooldown Bar > Clicks, as the totem bar's Right-Click Pulls That Totem
+-- Back: Right-Click Removes Your Shield. The right-click removes, before Right-Click Casts Your Other Shield; while
+-- Flyout Requires Right-Click opens a shield flyout with the right-click, shift+right-click removes instead, as the
+-- totem bar's Shift+Right-Click Pulls That Totem Back. With one shield known there is no flyout: the right-click.
+function ShamanPower:ShieldFlyoutTakesRightClick()
+	return (self:FlyoutOpensOnRightClick() and self.shieldFlyout ~= nil) and true or false
+end
+function ShamanPower:ShieldRemoveClickActive()
+	return (self.opt and self.opt.cdbarRightClickRemovesShield == true and not self:ShieldFlyoutTakesRightClick()) and true or false
+end
+function ShamanPower:ShieldRemoveShiftActive()
+	return (self.opt and self.opt.cdbarRightClickRemovesShield == true and self:ShieldFlyoutTakesRightClick()) and true or false
+end
+
+-- The removing click: a /cancelaura for each shield (only one is ever up), so it needs no read of which one is up
+-- and works in fights (the game's own secure slash command, both clients)
+function ShamanPower:ShieldRemoveMacro()
+	local text
+	for _, d in ipairs(self.ShieldSpells) do
+		local name = SPCompat.SpellName(d[1])
+		if name then text = (text and (text .. "\n") or "") .. "/cancelaura " .. name end
+	end
+	return text
+end
+
+-- Right-Click Removes Your Weapon Imbue (TBC Anniversary only): right-click takes the imbue off the main hand,
+-- shift+right-click off the off hand (the game's secure cancelaura with a weapon slot). Not on WoW: Forever: its
+-- secure action asks C_PaperDollInfo, which doesn't see shaman imbues there (SPCompat.lua, Weapon imbues), so it
+-- is unproven and left out. While Flyout Requires Right-Click opens an imbue flyout with the right-click,
+-- shift+right-click takes the main hand's off instead (the shift is the flyout's then, as the shield's above).
+function ShamanPower:ImbueFlyoutTakesRightClick()
+	return (self:FlyoutOpensOnRightClick() and self.weaponImbueFlyout ~= nil) and true or false
+end
+function ShamanPower:ImbueRemoveClickActive()
+	return (not SPCompat.FOREVER and self.opt and self.opt.cdbarRightClickRemovesImbue == true
+		and not self:ImbueFlyoutTakesRightClick()) and true or false
+end
+function ShamanPower:ImbueRemoveShiftActive()
+	return (not SPCompat.FOREVER and self.opt and self.opt.cdbarRightClickRemovesImbue == true
+		and self:ImbueFlyoutTakesRightClick()) and true or false
+end
+
+-- The imbue button's right-click while Right-Click Removes Your Weapon Imbue is on (out of combat; the callers
+-- write its cast first, so switched off only what this put there is taken away). Made again with the flyout too
+-- (CreateWeaponImbueFlyout): whether a flyout takes the right-click is known then.
+function ShamanPower:ApplyImbueRemoveClick()
+	local btn = self.weaponImbueButton
+	if not btn or InCombatLockdown() then return end
+	if btn.spImbueRemove then   -- what this put there last time, before it is worked out again
+		if btn:GetAttribute("type2") == "cancelaura" then btn:SetAttribute("type2", nil) end
+		btn:SetAttribute("target-slot2", nil)
+		btn:SetAttribute("shift-type2", nil)
+		btn:SetAttribute("shift-target-slot2", nil)
+		btn:SetAttribute("shiftpullback", nil)
+		btn.spImbueRemove = nil
+		if btn:GetAttribute("type2") == nil and btn.spImbueCast2 and not self:FlyoutOpensOnRightClick() then
+			btn:SetAttribute("type2", "macro")   -- the off hand's cast it had (SetImbueButtonMacros)
+			btn:SetAttribute("macrotext2", btn.spImbueCast2)
+		end
+	end
+	if self:ImbueRemoveClickActive() then
+		btn:SetAttribute("type2", "cancelaura")
+		btn:SetAttribute("macrotext2", nil)
+		btn:SetAttribute("target-slot2", 16)
+		btn:SetAttribute("shift-type2", "cancelaura")
+		btn:SetAttribute("shift-target-slot2", 17)
+		btn.spImbueRemove = true
+	elseif self:ImbueRemoveShiftActive() then
+		btn:SetAttribute("shift-type2", "cancelaura")
+		btn:SetAttribute("shift-target-slot2", 16)
+		btn:SetAttribute("shiftpullback", true)   -- (the flyout's snippet leaves a shifted right-click alone)
+		btn.spImbueRemove = true
+	end
+end
+
+-- Flyouts Click Like the Totem Flyouts (Cooldown Bar > Clicks): in the shield and imbue flyouts left-click only
+-- casts and right-click only puts it on the button, as a totem flyout's clicks. Off: as before (left-click casts
+-- and puts it on the button; the shield's right-click puts it there, the imbue's casts it on the off hand).
+function ShamanPower:CdbarFlyoutsLikeTotems()
+	return (self.opt and self.opt.cdbarFlyoutsClickLikeTotems == true) and true or false
+end
+
+-- TBC Anniversary's Swap Left and Right Click in Flyouts trades the totem flyouts' two clicks by their attributes
+-- (UpdateFlyoutClickBehavior: right-click casts, left-click assigns); WoW: Forever flips the mouse on every flyout
+-- (ApplyClickSwap), which these follow by themselves. So on Anniversary, clicking like the totem flyouts means the
+-- cast on button 2 and the pick on button 1 while it is on.
+function ShamanPower:LikeTotemsAttrSwap()
+	return (not SPCompat.FOREVER and self.opt and self.opt.swapFlyoutClickButtons == true
+		and self:CdbarFlyoutsLikeTotems()) and true or false
+end
+
+-- A flyout click's label while clicking like the totem flyouts: the cast (cast = true) or the pick, shifted or not
+function ShamanPower:LikeTotemsClickLabel(cast, shift)
+	if not self:LikeTotemsAttrSwap() then return self:ClickLabel(cast, shift) end
+	local text = cast and "Right-click" or "Left-click"
+	if shift then text = "Shift+" .. text:lower() end
+	return (cast and "|cff00ff00" or "|cffffcc00") .. text .. ":|r"
+end
+
 -- The macro lines that make shield idx the button's shield: its cast, plus what the button's other click
 -- does right now (the Swap fill, or the other-shield macro)
 function ShamanPower:ShieldAssignLines(idx)
@@ -15691,7 +16536,10 @@ function ShamanPower:ApplyShieldButtonClicks()
 	self._shieldClicksPending = nil
 	local swapped = self:ClicksSwapped()
 	local idx = self:ShieldIndexOfName(btn:GetAttribute("spell1")) or self:AssignedShieldIndex()
-	local macro = self:ShieldOtherClickActive() and idx and self:ShieldOtherMacro(idx)
+	-- (3.0.9.26) Right-Click Removes Your Shield first: Swap Left and Right Click makes it the left-click, as the
+	-- totem buttons' pull-back
+	local remove = self:ShieldRemoveClickActive() and self:ShieldRemoveMacro()
+	local macro = remove or (self:ShieldOtherClickActive() and idx and self:ShieldOtherMacro(idx))
 	local wasFlipped = btn.spClickFlipped and true or false
 	if macro then
 		spFlipClicks(btn, swapped)
@@ -15701,15 +16549,31 @@ function ShamanPower:ApplyShieldButtonClicks()
 		end
 		spSetAttr(btn, "type2", "macro")
 		spSetAttr(btn, "macrotext2", macro)
-		btn.spShieldOther = true
+		btn.spShieldOther = (not remove) or nil
+		btn.spShieldRemove = remove and true or nil
 	else
-		if btn.spShieldOther then   -- switched off, or nothing to switch to: the right-click is free again
+		if btn.spShieldOther or btn.spShieldRemove then   -- switched off, or nothing to switch to: the right-click is free again
 			spSetAttr(btn, "type2", nil)
 			spSetAttr(btn, "macrotext2", nil)
 			btn.spShieldOther = nil
+			btn.spShieldRemove = nil
 		end
 		spFlipClicks(btn, false)
 		if CLICK_SWAP_SUPPORTED then spFillOtherClick(btn, swapped and not self:FlyoutOpensOnRightClick()) end
+	end
+	-- (3.0.9.26) Right-Click Removes Your Shield while the flyout has the right-click: shift+right-click removes, as the
+	-- totem bar's Shift+Right-Click Pulls That Totem Back (the flyout's snippet leaves that click alone: "shiftpullback")
+	local shiftRemove = self:ShieldRemoveShiftActive() and self:ShieldRemoveMacro()
+	if shiftRemove then
+		spSetAttr(btn, "shift-type2", "macro")
+		spSetAttr(btn, "shift-macrotext2", shiftRemove)
+		spSetAttr(btn, "shiftpullback", true)
+		btn.spShieldShiftRemove = true
+	elseif btn.spShieldShiftRemove then
+		spSetAttr(btn, "shift-type2", nil)
+		spSetAttr(btn, "shift-macrotext2", nil)
+		spSetAttr(btn, "shiftpullback", nil)
+		btn.spShieldShiftRemove = nil
 	end
 	self:ApplyShieldPickMacros()
 	-- the button flipped (or back): its key presses the other mouse button now (KeyMouseButton). A frame
@@ -15751,19 +16615,25 @@ function ShamanPower:ApplyShieldPickMacros()
 	if not flyout then return end
 	local hover = not flyout.box and not flyout.grid
 	if hover then self:FlyoutResortHelper("S", btn) end
+	-- (3.0.9.26) Flyouts Click Like the Totem Flyouts: the cast click only casts, the button keeps its shield
+	local castOnly = self:CdbarFlyoutsLikeTotems()
+	-- (TBC Anniversary, Swap Left and Right Click in Flyouts on: the cast on button 2, as the totem flyouts')
+	local castN, assignN = "1", "2"
+	if self:LikeTotemsAttrSwap() then castN, assignN = "2", "1" end
 	for _, fb in ipairs(flyout.buttons or {}) do
 		local assign = self:ShieldAssignLines(fb.shieldIndex)
 		local cast = assign .. "\n/cast " .. fb.spellName
+		if castOnly then cast = "/cast " .. fb.spellName end
 		if flyout.box then
-			fb.spPick = { ["1"] = cast }   -- finished by ApplyFlyoutPickMacros (Close Flyout After Casting From It)
+			fb.spPick = { [castN] = cast }   -- finished by ApplyFlyoutPickMacros (Close Flyout After Casting From It)
 			assign = assign .. "\n/click SPFCS\n/click SPFRS"
 		elseif hover then
 			cast, assign = cast .. "\n/click SPFUS", assign .. "\n/click SPFUS"
 		end
-		fb:SetAttribute("type1", "macro")
-		fb:SetAttribute("macrotext1", cast)
-		fb:SetAttribute("type2", "macro")
-		fb:SetAttribute("macrotext2", assign)
+		fb:SetAttribute("type" .. castN, "macro")
+		fb:SetAttribute("macrotext" .. castN, cast)
+		fb:SetAttribute("type" .. assignN, "macro")
+		fb:SetAttribute("macrotext" .. assignN, assign)
 	end
 	if flyout.box then self:ApplyFlyoutPickMacros() end
 end
@@ -15813,7 +16683,10 @@ function ShamanPower:ShieldFlyoutTooltipLines(fb)
 		local r, g, b = 0.5, 0.5, 0.5
 		if GRAY_FONT_COLOR and GRAY_FONT_COLOR.GetRGB then r, g, b = GRAY_FONT_COLOR:GetRGB() end
 		GameTooltip:AddLine("On the shield button now", r, g, b)
-		GameTooltip:AddLine(self:ClickLabel(true) .. " Cast it", 1, 1, 1)
+		GameTooltip:AddLine(self:LikeTotemsClickLabel(true) .. " Cast it", 1, 1, 1)   -- (= ClickLabel unless that swaps)
+	elseif self:CdbarFlyoutsLikeTotems() then   -- (3.0.9.26) Flyouts Click Like the Totem Flyouts
+		GameTooltip:AddLine(self:LikeTotemsClickLabel(true) .. " Cast it (the button keeps its shield)", 1, 1, 1)
+		GameTooltip:AddLine(self:LikeTotemsClickLabel(false) .. " Make it the button's shield (no cast)", 1, 1, 1)
 	else
 		GameTooltip:AddLine(self:ClickLabel(true) .. " Cast it and make it the button's shield", 1, 1, 1)
 		GameTooltip:AddLine(self:ClickLabel(false) .. " Make it the button's shield (no cast)", 1, 1, 1)
@@ -15911,10 +16784,14 @@ function ShamanPower:CreateShieldFlyout()
 			-- After either click the secure part is done, in a fight too (the helpers): the icon and the
 			-- flyout follow, the saved choice too (in a fight: when it ends). Out of a fight a hover flyout
 			-- closes here as well (an arrow flyout's macros close it).
-			btn:HookScript("PostClick", function(self, button)
+			-- (3.0.9.26, Hot Dork's report on Discord 12-19) It closes on the release: a mouse click acts on its
+			-- release (the game's SecureActionButton_OnClick: a mouse press never acts, whatever "Cast action
+			-- keybinds on key down" says). Closed on the press, the button was gone before its release, so
+			-- neither click did anything out of a fight (no cast, no pick): the flyout only closed.
+			btn:HookScript("PostClick", function(self, button, down)
 				if button ~= "LeftButton" and button ~= "RightButton" then return end
 				local flyoutData = ShamanPower.shieldFlyout
-				if not InCombatLockdown() and flyoutData and not flyoutData.box and not flyoutData.grid then
+				if not down and not InCombatLockdown() and flyoutData and not flyoutData.box and not flyoutData.grid then
 					for _, flyoutBtn in ipairs(flyoutData.buttons) do flyoutBtn:Hide() end
 				end
 				ShamanPower:ShieldButtonChanged()
@@ -16072,6 +16949,7 @@ function ShamanPower:CreateWeaponImbueFlyout()
 	-- Style, Grid's row too (3.0.9.22)
 	if others == 0 or (grid and others < 2) or self:CdItemOpt(7, "flyoutShow") == false then
 		if self.boxFlyouts then self.boxFlyouts.I = nil end
+		self:ApplyImbueRemoveClick()   -- (3.0.9.26) no flyout: the right-click is the remove's
 		return
 	end
 
@@ -16089,6 +16967,12 @@ function ShamanPower:CreateWeaponImbueFlyout()
 		buttonParent = self:EnsureFlyoutBox("I", parentButton, flyout,
 			function() ShamanPower:LayoutWeaponImbueFlyout() end) or parentButton
 	end
+
+	-- (3.0.9.26) Flyouts Click Like the Totem Flyouts; with two weapons its shifted clicks are the off hand's
+	local likeTotems = self:CdbarFlyoutsLikeTotems()
+	local dual = likeTotems and self:CanDualWield()
+	local castN, pickN = "1", "2"
+	if self:LikeTotemsAttrSwap() then castN, pickN = "2", "1" end
 
 	-- Create buttons for each known imbue as children of the imbue button
 	for imbueIndex = 1, 4 do
@@ -16121,13 +17005,38 @@ function ShamanPower:CreateWeaponImbueFlyout()
 			-- Click to cast imbue spell (left=main hand, right=off hand)
 			local mainHandMacro = "/cast [@none] " .. spellName .. "\n/use 16\n/click StaticPopup1Button1"
 			local offHandMacro = "/cast [@none] " .. spellName .. "\n/use 17\n/click StaticPopup1Button1"
-			if flyout.box then
-				btn.spPick = { ["1"] = mainHandMacro, ["2"] = offHandMacro }   -- finished by ApplyFlyoutPickMacros
+			if likeTotems then
+				-- (3.0.9.26) Flyouts Click Like the Totem Flyouts: the cast click casts on the main hand and picks
+				-- nothing; the other click picks it for the main hand and casts nothing (PostClick), closing an arrow
+				-- flyout as a totem's pick does. With two weapons the shifted clicks are the off hand's.
+				-- (TBC Anniversary, Swap Left and Right Click in Flyouts on: the cast on button 2, as the totem flyouts')
+				local close = flyout.box and "/click SPFCI\n/click SPFRI" or nil
+				if flyout.box then
+					btn.spPick = { [castN] = mainHandMacro }   -- finished by ApplyFlyoutPickMacros
+					if dual then btn.spPick["shift-" .. castN] = offHandMacro end
+				end
+				btn:SetAttribute("type" .. castN, "macro")
+				btn:SetAttribute("macrotext" .. castN, mainHandMacro)
+				btn:SetAttribute("type" .. pickN, close and "macro" or nil)
+				btn:SetAttribute("macrotext" .. pickN, close)
+				if dual then
+					btn:SetAttribute("shift-type" .. castN, "macro")
+					btn:SetAttribute("shift-macrotext" .. castN, offHandMacro)
+					btn:SetAttribute("shift-type" .. pickN, close and "macro" or nil)
+					btn:SetAttribute("shift-macrotext" .. pickN, close)
+				end
+				btn.spPickButton = (pickN == "1") and "LeftButton" or "RightButton"
+				btn.spDualShift = dual or nil
+			else
+				if flyout.box then
+					btn.spPick = { ["1"] = mainHandMacro, ["2"] = offHandMacro }   -- finished by ApplyFlyoutPickMacros
+				end
+				btn:SetAttribute("type1", "macro")
+				btn:SetAttribute("macrotext1", mainHandMacro)
+				btn:SetAttribute("type2", "macro")
+				btn:SetAttribute("macrotext2", offHandMacro)
 			end
-			btn:SetAttribute("type1", "macro")
-			btn:SetAttribute("macrotext1", mainHandMacro)
-			btn:SetAttribute("type2", "macro")
-			btn:SetAttribute("macrotext2", offHandMacro)
+			btn.spLikeTotems = likeTotems or nil
 
 			-- Icon
 			local iconTex = btn:CreateTexture(nil, "ARTWORK")
@@ -16142,7 +17051,12 @@ function ShamanPower:CreateWeaponImbueFlyout()
 			highlight:SetColorTexture(1, 1, 1, 0.3)
 
 			-- Hide flyout after click
-			btn:HookScript("PostClick", function(self, button)
+			-- (3.0.9.26, Hot Dork's report on Discord 12-19) On the release only: a mouse click acts on its release
+			-- (the game's SecureActionButton_OnClick: a mouse press never acts, whatever "Cast action keybinds on
+			-- key down" says). Closed on the press, the button was gone before its release: the pick below landed,
+			-- the cast never came. A key on key down casts on the press; its release closes and picks here.
+			btn:HookScript("PostClick", function(self, button, down)
+				if down then return end
 				-- Hide flyout buttons only if NOT in combat (in combat, secure handler handles it)
 				if not InCombatLockdown() then
 					local flyoutData = ShamanPower.weaponImbueFlyout
@@ -16159,7 +17073,14 @@ function ShamanPower:CreateWeaponImbueFlyout()
 				-- The pick is that hand's assigned imbue: left-click the main hand, right-click the off hand (with
 				-- no off-hand weapon a right-click lands on the main hand too, so it is the main hand's). In a
 				-- fight the button's casts change when it ends (the bar is made again then).
-				local hand = (ShamanPower:LogicalButton(self, button) == "LeftButton" or not ShamanPower:HasOffHandWeapon()) and "main" or "off"
+				local logical = ShamanPower:LogicalButton(self, button)
+				local hand = (logical == "LeftButton" or not ShamanPower:HasOffHandWeapon()) and "main" or "off"
+				-- (3.0.9.26) Flyouts Click Like the Totem Flyouts: the cast click picks nothing; the other click is the
+				-- pick, the main hand's (shifted with two weapons: the off hand's)
+				if self.spLikeTotems then
+					if logical ~= (self.spPickButton or "RightButton") then return end
+					hand = (IsShiftKeyDown() and ShamanPower:HasOffHandWeapon()) and "off" or "main"
+				end
 				if InCombatLockdown() then
 					if hand == "main" then
 						ShamanPower.lastMainHandImbue, ShamanPower.opt.preferredImbue = imbueIndex, imbueIndex
@@ -16169,6 +17090,9 @@ function ShamanPower:CreateWeaponImbueFlyout()
 					ShamanPower._cdBarRebuildPending = true
 				else
 					ShamanPower:AssignImbue(hand, imbueIndex)
+					-- (3.0.9.26, Hot Dork's report on Discord 12-19) the button's icon now, not at the bar's next
+					-- pass (up to a second); a changed icon makes this flyout again, so that waits for the release too
+					ShamanPower:UpdateCooldownButtons()
 				end
 			end)
 
@@ -16178,9 +17102,18 @@ function ShamanPower:CreateWeaponImbueFlyout()
 				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 				GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(ShamanPower.WeaponImbueSpells[imbueIndex]) or ShamanPower.WeaponImbueSpells[imbueIndex])
 				GameTooltip:AddLine(" ")
-				GameTooltip:AddLine(ShamanPower:ClickLabel(true) .. " Apply to Main Hand (sets default)", 1, 1, 1)
-				if ShamanPower:CanDualWield() then
-					GameTooltip:AddLine(ShamanPower:ClickLabel(false) .. " Apply to Off Hand", 1, 1, 1)
+				if self.spLikeTotems then   -- (3.0.9.26) Flyouts Click Like the Totem Flyouts
+					GameTooltip:AddLine(ShamanPower:LikeTotemsClickLabel(true) .. " Apply to Main Hand (the button keeps its imbue)", 1, 1, 1)
+					GameTooltip:AddLine(ShamanPower:LikeTotemsClickLabel(false) .. " Make it the button's imbue (no cast)", 1, 1, 1)
+					if self.spDualShift then
+						GameTooltip:AddLine(ShamanPower:LikeTotemsClickLabel(true, true) .. " Apply to Off Hand", 1, 1, 1)
+						GameTooltip:AddLine(ShamanPower:LikeTotemsClickLabel(false, true) .. " Make it the off hand's imbue (no cast)", 1, 1, 1)
+					end
+				else
+					GameTooltip:AddLine(ShamanPower:ClickLabel(true) .. " Apply to Main Hand (sets default)", 1, 1, 1)
+					if ShamanPower:CanDualWield() then
+						GameTooltip:AddLine(ShamanPower:ClickLabel(false) .. " Apply to Off Hand", 1, 1, 1)
+					end
 				end
 				GameTooltip:Show()
 			end)
@@ -16199,6 +17132,7 @@ function ShamanPower:CreateWeaponImbueFlyout()
 	self:UpdateCooldownFlyoutOpacity()   -- new buttons take the imbue's own Flyout Opacity (every rebuild)
 	if flyout.box then self:ApplyFlyoutPickMacros() end
 	self:ApplyClickSwap()
+	self:ApplyImbueRemoveClick()   -- (3.0.9.26) a flyout on the right-click: the remove on shift+right-click
 
 	-- Layout the flyout buttons
 	self:LayoutWeaponImbueFlyout()
@@ -16209,10 +17143,10 @@ end
 -- or the same as the main hand's), by the style's view (CooldownBarImbueView)
 function ShamanPower:ImbuesShownOnButton()
 	if self._imbueShown1 then return self._imbueShown1, self._imbueShown2 or 0 end
-	local hasMain, _, _, mainID, hasOff, _, _, offID = GetWeaponEnchantInfo()
+	local hasMain, mainLeft, _, mainID, hasOff, offLeft, _, offID = GetWeaponEnchantInfo()
 	if issecretvalue and (issecretvalue(hasMain) or issecretvalue(hasOff)) then return self:DefaultImbueIndex() or 0, 0 end
-	local actualMain = hasMain and (self.EnchantIDToImbue[mainID] or self.lastMainHandImbue or 1) or nil
-	local actualOff = hasOff and (self.EnchantIDToImbue[offID] or self.lastOffHandImbue or 2) or nil
+	local actualMain = self:CooldownBarHandImbue(hasMain, mainID, mainLeft, self.lastMainHandImbue, 1, "main")
+	local actualOff = self:CooldownBarHandImbue(hasOff, offID, offLeft, self.lastOffHandImbue, 2, "off")
 	local viewMain, viewOff = self:CooldownBarImbueView(actualMain, actualOff)
 	local first = viewMain or viewOff or 0
 	return first, (viewOff and viewOff ~= first) and viewOff or 0
@@ -16701,6 +17635,8 @@ function ShamanPower:UpdateTotemBarVisibility(force)
 	if shouldHide then
 		if townHide then fade = self:TownFades() else fade = self.opt.fadeInsteadOfHide == true end
 	end
+	-- (3.0.9.26) Out Of The Way's Show When I Mouse Over Them: the faded bar under the mouse is at full
+	if townHide and fade and self.TownHovered and self:TownHovered("tb") then shouldHide, fade = false, false end
 	if fade then shouldHide = false end
 	-- the controller bar is showing (WoW: Forever controller mode): the same buttons twice, so the totem
 	-- bar hides; its keys, and the controller bar's slots that press them, keep working while hidden
@@ -16848,6 +17784,9 @@ end
 -- marks). In combat nothing is written: callers queue for the regen pass.
 function ShamanPower:ApplyAssignment(element, totemIndex)
 	if InCombatLockdown() then return false end
+	-- (3.0.9.26) a copy's index: its totem is assigned and the copy is the main copy; any other pick lets one go
+	self:NoteTotemChoice(element, totemIndex)
+	totemIndex = self:TotemBaseIndex(totemIndex)
 	ShamanPower_Assignments[self.player] = ShamanPower_Assignments[self.player] or {}
 	ShamanPower_Assignments[self.player][element] = totemIndex or 0
 	self:UpdateMiniTotemBar()
@@ -17118,7 +18057,7 @@ function ShamanPower:UpdateMiniTotemBar()
 					end
 				elseif spellName then
 					totemButton:SetAttribute("type1", "spell")
-					totemButton:SetAttribute("spell1", SPCompat.TotemCastSpell(spellID, spellName))   -- (3.0.9.17) its picked rank
+					totemButton:SetAttribute("spell1", self:MainTotemCast(element, spellID, spellName))   -- (3.0.9.17) its picked rank (3.0.9.26: a main copy's)
 				end
 
 				-- Right-click behavior: Totemic Call by default, assigned totem if option enabled, or flyout trigger
@@ -17139,7 +18078,7 @@ function ShamanPower:UpdateMiniTotemBar()
 					local assignedSpellName = assignedSpellID and GetSpellInfo(assignedSpellID)
 					if assignedSpellName then
 						totemButton:SetAttribute("type2", "spell")
-						assignedSpellName = SPCompat.TotemCastSpell(assignedSpellID, assignedSpellName)   -- (3.0.9.17: its picked rank)
+						assignedSpellName = self:MainTotemCast(element, assignedSpellID, assignedSpellName)   -- (3.0.9.17: its picked rank; 3.0.9.26: a main copy's)
 						totemButton:SetAttribute("spell2", assignedSpellName)
 					else
 						-- No assigned totem, fall back to Totemic Call
@@ -17491,8 +18430,10 @@ function ShamanPower:SetupGCDSwipes()
 end
 
 function ShamanPower:TriggerGCDSwipe(spellID)
-	-- Get the current GCD from spell cooldown
-	local start, duration = GetSpellCooldown(2484)  -- Earthbind Totem as reference
+	-- Get the current GCD from spell cooldown. (3.0.9.26) The reference is Healing Wave (Rank 1, every shaman's first
+	-- spell): no cooldown of its own on either game (SpellCooldowns: 0, global 1.5 s), so it reads only the global
+	-- cooldown. Earthbind Totem was the reference, and its own 15 s cooldown hid the sweep for 15 s after each Earthbind.
+	local start, duration = GetSpellCooldown(331)
 	if not start or start == 0 then
 		-- Fallback: standard 1.5 second GCD
 		start = GetTime()
@@ -17536,8 +18477,9 @@ function ShamanPower:TotemBarTooltip(button, element)
 
 	GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
 	if spellID then
-		-- the spell's own tooltip, as the flyout's buttons show it, with the clicks under it (3.0.9.17: its picked rank)
-		GameTooltip:SetSpellByID(SPCompat.TotemTooltipID(spellID) or spellID)
+		-- the spell's own tooltip, as the flyout's buttons show it, with the clicks under it (3.0.9.17: its picked rank;
+		-- 3.0.9.26: a main copy's rank)
+		GameTooltip:SetSpellByID(self:TotemChoiceTooltipID(element, self:ChoiceFor(element, totemIndex)) or spellID)
 		GameTooltip:AddLine(" ")
 		GameTooltip:AddLine(self:ClickLabel(true) .. " Cast totem", 0.7, 0.7, 0.7)
 		-- The other click depends on options (Totem Rows: this element's choices are its row,
@@ -17564,6 +18506,112 @@ function ShamanPower:TotemBarTooltip(button, element)
 	if self.opt.enableMiddleClickPopOut ~= false and not (self.RowsActive and self:RowsActive()) then
 		GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 	end
+	GameTooltip:Show()
+end
+
+-- (3.0.9.26, Hot Dork's report on Discord 12-19) The Cooldown Bar's shield and imbue buttons: the totem bar's
+-- tooltip (TotemBarTooltip above): the spell's own tooltip for what a click casts, what is up now, then what each
+-- click does, in the totem bar's gray (0.7), then the pop-out line.
+function ShamanPower:ShieldButtonTooltip(btn)
+	if not self.opt.ShowTooltips then return end
+	GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+	local cur = self:ShieldIndexOfName(btn:GetAttribute("spell1")) or self:AssignedShieldIndex()
+	local d = cur and self.ShieldSpells[cur]
+	local curName = d and SPCompat.SpellName(d[1])
+	if curName then
+		GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(d[1]) or d[1])
+	else
+		GameTooltip:SetText("Shield Spells")
+	end
+	if btn.activeShieldID then
+		local activeName = GetSpellInfo(btn.activeShieldID)
+		GameTooltip:AddLine("Active: " .. (activeName or "Unknown"), 0, 1, 0)
+	else
+		GameTooltip:AddLine("No shield active", 1, 0.5, 0.5)
+	end
+	if curName then
+		GameTooltip:AddLine(" ")
+		local g = 0.7
+		-- a right-click that opens the flyout is never the cast, Swap or not (ApplyShieldButtonClicks)
+		local opensOnRight = self.shieldFlyout and self:FlyoutOpensOnRightClick()
+		local castLabel = opensOnRight and "|cff00ff00Left-click:|r" or self:ClickLabel(true)
+		if self:ShieldRemoveClickActive() then
+			GameTooltip:AddLine(castLabel .. " Cast " .. curName, g, g, g)
+			GameTooltip:AddLine(self:ClickLabel(false) .. " Remove your shield", g, g, g)
+		elseif self:ShieldOtherClickActive() then
+			-- Right-Click Casts Your Other Shield: both clicks (Swap Left and Right Click trades them)
+			local other = self:OtherShieldIndex(cur)
+			local otherName = other and SPCompat.SpellName(self.ShieldSpells[other][1])
+			GameTooltip:AddLine(castLabel .. " Cast " .. curName, g, g, g)
+			if otherName then
+				GameTooltip:AddLine(self:ClickLabel(false) .. " Cast " .. otherName .. " and keep it on the button", g, g, g)
+			end
+		else
+			GameTooltip:AddLine(castLabel .. " Cast " .. curName, g, g, g)
+			if opensOnRight then GameTooltip:AddLine("|cffffcc00Right-click:|r Show flyout", g, g, g) end
+			if self:ShieldRemoveShiftActive() then   -- (the flyout has the right-click: the shifted one removes)
+				GameTooltip:AddLine("|cffffcc00Shift+right-click:|r Remove your shield", g, g, g)
+			end
+		end
+	end
+	if self.opt.enableMiddleClickPopOut ~= false then
+		GameTooltip:AddLine("|cff00ccff" .. self:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
+	end
+	GameTooltip:Show()
+end
+
+function ShamanPower:ImbueButtonTooltip(btn)
+	if not self.opt.ShowTooltips then return end
+	GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
+	local main = self:DefaultImbueIndex()
+	local id = main and self.WeaponImbueSpells[main]
+	if id then
+		GameTooltip:SetSpellByID(SPCompat.HighestKnownRank and SPCompat.HighestKnownRank(id) or id)
+	else
+		GameTooltip:SetText("Weapon Imbues")
+	end
+	-- what is on each hand now (a time the game keeps hidden in a fight is left out)
+	local hasMain, mainExp, _, mainID, hasOff, offExp, _, offID = GetWeaponEnchantInfo()
+	local secret = issecretvalue or function() return false end
+	local function handLine(label, has, exp, enchantID)
+		if secret(has) then return end
+		if has then
+			local imbueType = not secret(enchantID) and self.EnchantIDToImbue[enchantID] or nil
+			local imbueName = imbueType and SPCompat.SpellLabel(self.WeaponImbueSpells[imbueType], self.WeaponEnchantNames[imbueType]) or "Unknown"
+			local left = ""
+			if type(exp) == "number" and not secret(exp) then left = " (" .. math.floor(exp / 60000) .. "m)" end
+			GameTooltip:AddLine(label .. ": " .. imbueName .. left, 0, 1, 0)
+		else
+			GameTooltip:AddLine(label .. ": None", 1, 0.5, 0.5)
+		end
+	end
+	handLine("Main Hand", hasMain, mainExp, mainID)
+	local dual = self:CanDualWield()
+	if dual then handLine("Off Hand", hasOff, offExp, offID) end
+	GameTooltip:AddLine(" ")
+	local g = 0.7
+	local opensOnRight = self.weaponImbueFlyout and self:FlyoutOpensOnRightClick()
+	if opensOnRight and self:ClicksSwapped() then
+		-- (WoW: Forever, Swap Left and Right Click + Flyout Requires Right-Click: the button is flipped, so the
+		-- right-click is the cast and also opens the flyout, and the left-click has nothing: ApplyClickSwap,
+		-- UpdateCooldownBarFlyoutEnabled)
+		GameTooltip:AddLine("|cff00ff00Right-click:|r Apply to Main Hand and show flyout", g, g, g)
+	elseif opensOnRight then
+		GameTooltip:AddLine("|cff00ff00Left-click:|r Apply to Main Hand", g, g, g)
+		GameTooltip:AddLine("|cffffcc00Right-click:|r Show flyout", g, g, g)
+		if self:ImbueRemoveShiftActive() then
+			GameTooltip:AddLine("|cffffcc00Shift+right-click:|r Remove your main hand's imbue", g, g, g)
+		end
+	else
+		GameTooltip:AddLine(self:ClickLabel(true) .. " Apply to Main Hand", g, g, g)
+		if self:ImbueRemoveClickActive() then
+			GameTooltip:AddLine(self:ClickLabel(false) .. " Remove your main hand's imbue", g, g, g)
+			if dual then GameTooltip:AddLine(self:ClickLabel(false, true) .. " Remove your off hand's imbue", g, g, g) end
+		elseif dual then
+			GameTooltip:AddLine(self:ClickLabel(false) .. " Apply to Off Hand", g, g, g)
+		end
+	end
+	-- (no pop-out line: the imbue button has no middle-click, as before)
 	GameTooltip:Show()
 end
 
@@ -19094,42 +20142,7 @@ function ShamanPower:UpdateDropAllButton()
 	if not assignments then return end
 
 	-- Build ordered list of assigned totems using custom drop order
-	local newSequence = {}
-	local totemSpells = {}
-	local dropOrder = self.opt.dropOrder or {1, 2, 3, 4}
-	-- Build exclude table for easy lookup
-	local excludeTotem = {
-		[1] = self.opt.excludeEarthFromDropAll,
-		[2] = self.opt.excludeFireFromDropAll,
-		[3] = self.opt.excludeWaterFromDropAll,
-		[4] = self.opt.excludeAirFromDropAll,
-	}
-	for _, element in ipairs(dropOrder) do
-		-- Skip if this totem type is excluded
-		if not excludeTotem[element] then
-			local totemIndex = assignments[element] or 0
-			if totemIndex and totemIndex > 0 then
-				local spellID = self:GetTotemSpell(element, totemIndex)
-				if spellID then
-					local spellName = GetSpellInfo(spellID)
-					-- Fallback to our stored name if GetSpellInfo fails
-					if SPCompat.HasTotemCastAliases(spellID) then spellName = SPCompat.TotemCastName(spellID) end
-					if not spellName and (GetLocale() == "enUS" or GetLocale() == "enGB") then
-						spellName = self:GetTotemName(element, totemIndex)
-						-- Add "Totem" suffix if not present (for castsequence compatibility)
-						if spellName and not spellName:find("Totem") and not spellName:find("Elemental") then
-							spellName = spellName .. " Totem"
-						end
-					end
-					if spellName then
-						local icon = self:GetTotemIcon(element, totemIndex)
-						table.insert(newSequence, {element = element, spellName = spellName, icon = icon, spellID = spellID})
-						table.insert(totemSpells, SPCompat.TotemCastSpell(spellID, spellName))   -- (3.0.9.17) its picked rank
-					end
-				end
-			end
-		end
-	end
+	local newSequence, totemSpells = self:DropAllSteps(assignments, nil, self.CallPage and self:CallPage() or 1)   -- (3.0.9.26: your bar's Call's order)
 
 	-- Build the macro text to check if it changed
 	local sequenceText, macroText = nil, ""
@@ -19169,6 +20182,64 @@ function ShamanPower:UpdateDropAllButton()
 
 	-- Update icon to show next totem
 	self:UpdateDropAllIcon()
+end
+
+-- The order Drop All drops a Call's totems in, one per click, and the elements it skips ({ [element] = true }).
+-- (3.0.9.26, the owner: "can we make DIFFERENT drop orders?") Call of the Ancestors and Call of the Spirits (page 2, 3)
+-- can have their own (opt.callDropOrders[page] = { order, skip }, set in Drop All's menu with your bar on that Call, or
+-- the Call's own menu on Totem Bar > Bar); without one, and for Call of the Elements: Drop All's own, as before.
+function ShamanPower:DropAllOrder(page)
+	local o = self.opt
+	local own = (page == 2 or page == 3) and type(o.callDropOrders) == "table" and o.callDropOrders[page]
+	if type(own) == "table" and type(own.order) == "table" and #own.order == 4 then
+		return own.order, type(own.skip) == "table" and own.skip or {}
+	end
+	return o.dropOrder or { 1, 2, 3, 4 }, {
+		[1] = o.excludeEarthFromDropAll,
+		[2] = o.excludeFireFromDropAll,
+		[3] = o.excludeWaterFromDropAll,
+		[4] = o.excludeAirFromDropAll,
+	}
+end
+
+-- Drop All's one-per-click steps for four totems ({ [element] = totem index }, 0 = none): in its drop order, the
+-- elements kept out of Drop All skipped. Returns the steps ({ element, spellName, icon, spellID }) and the names the
+-- /castsequence casts. (3.0.9.26, A158-A160) The same list for every Drop All: the totem bar's (your assignments) and,
+-- on WoW: Forever, each Call's (ShamanPowerTotemSets.lua SP:CallDropList: the Call flyout, the extra bars, the keys).
+-- notMine: a Call your bar isn't on, whose totems cast at their picked rank (as its own buttons), never your main copy's.
+-- page: whose drop order (ShamanPower:DropAllOrder; nil = Drop All's own, as before).
+function ShamanPower:DropAllSteps(indexes, notMine, page)
+	local newSequence = {}
+	local totemSpells = {}
+	local dropOrder, excludeTotem = self:DropAllOrder(page)
+	for _, element in ipairs(dropOrder) do
+		-- Skip if this totem type is excluded
+		if not excludeTotem[element] then
+			local totemIndex = indexes and indexes[element] or 0
+			if totemIndex and totemIndex > 0 then
+				local spellID = self:GetTotemSpell(element, totemIndex)
+				if spellID then
+					local spellName = GetSpellInfo(spellID)
+					-- Fallback to our stored name if GetSpellInfo fails
+					if SPCompat.HasTotemCastAliases(spellID) then spellName = SPCompat.TotemCastName(spellID) end
+					if not spellName and (GetLocale() == "enUS" or GetLocale() == "enGB") then
+						spellName = self:GetTotemName(element, totemIndex)
+						-- Add "Totem" suffix if not present (for castsequence compatibility)
+						if spellName and not spellName:find("Totem") and not spellName:find("Elemental") then
+							spellName = spellName .. " Totem"
+						end
+					end
+					if spellName then
+						local icon = self:GetTotemIcon(element, totemIndex)
+						table.insert(newSequence, {element = element, spellName = spellName, icon = icon, spellID = spellID})
+						-- (3.0.9.17) its picked rank (3.0.9.26: a main copy's, on your own bar)
+						table.insert(totemSpells, notMine and SPCompat.TotemCastSpell(spellID, spellName) or self:MainTotemCast(element, spellID, spellName))
+					end
+				end
+			end
+		end
+	end
+	return newSequence, totemSpells
 end
 
 -- The sequence the button's /castsequence really runs (written with its macro text,
@@ -19362,6 +20433,9 @@ function ShamanPower:DropAllTooltip(button)
 
 	GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
 	GameTooltip:AddLine("Drop All Totems", 1, 0.8, 0)
+	-- (3.0.9.26, A158-A160, WoW: Forever) one per click with the Calls in use: the Call whose totems it drops
+	local callName = self.DropAllCallName and self:DropAllCallName()
+	if callName then GameTooltip:AddLine(callName, 1, 1, 1) end
 
 	-- Show current/next totem (the step the game's sequence is really on)
 	local step, seq = self:DropAllStep()
@@ -19387,6 +20461,9 @@ function ShamanPower:DropAllTooltip(button)
 	GameTooltip:AddLine(" ", 1, 1, 1)
 	GameTooltip:AddLine("Starts over after the last totem, when combat ends, or "
 		.. self:DropAllResetSeconds() .. " seconds after your last press", 0.5, 0.5, 0.5, true)
+	-- (3.0.9.26, A161) the Call flyout opened by a click (Open Call Flyout in Drop All's menu): that click
+	local openClick = self.CallFlyoutOn and self:CallFlyoutOn() and self:CallFlyoutOpenClick()
+	if openClick then GameTooltip:AddLine("|cff00ccff" .. openClick .. ":|r Pick another Call", 1, 1, 1) end
 	if self.opt.enableMiddleClickPopOut ~= false then
 		GameTooltip:AddLine("|cff00ccff" .. ShamanPower:PopOutClickText() .. ":|r Pop out", 1, 1, 1)
 	end
@@ -21181,6 +22258,7 @@ function ShamanPower:OnRosterSettled()
 		self._dotRoomGrouped = grouped
 		if self.UpdatePartyDotPositions then self:UpdatePartyDotPositions() end
 		self:PositionActiveOverlays()   -- the dropped-totem icons step past the dots too
+		for e = 1, 4 do if self:StoredCopyMain(e) then self:PaintMainCopyMark(e) end end   -- (3.0.9.26) R1 beside the dots
 		-- Blizzard's Totem Bar styles its own bars (after the fight when in one)
 		if self.UsingBlizzardTotemBar and self:UsingBlizzardTotemBar() and self.QueueBlizzardTotemBarRefresh then
 			self.QueueBlizzardTotemBarRefresh()
@@ -22344,7 +23422,7 @@ function ShamanPower:UpdateSPMacros()
 		elseif totemIndex > 0 then
 			local spellID = self:GetTotemSpell(element, totemIndex)
 			if spellID then
-				local spellName = SPCompat.TotemCastSpell(spellID, GetSpellInfo(spellID))
+				local spellName = self:MainTotemCast(element, spellID, GetSpellInfo(spellID))   -- (3.0.9.26: a main copy's rank)
 				if spellName then
 					body = body .. spellName
 				else
@@ -22360,16 +23438,9 @@ function ShamanPower:UpdateSPMacros()
 		track(macroName, self:CreateOrUpdateMacro(macroName, icon, body))
 	end
 
-	-- Create/update Drop All macro
+	-- Create/update Drop All macro ((3.0.9.26) in the drop order of the Call your bar is on, as the button)
 	local totemSpells = {}
-	local dropOrder = self.opt.dropOrder or {1, 2, 3, 4}
-	-- Build exclude table for easy lookup
-	local excludeTotem = {
-		[1] = self.opt.excludeEarthFromDropAll,
-		[2] = self.opt.excludeFireFromDropAll,
-		[3] = self.opt.excludeWaterFromDropAll,
-		[4] = self.opt.excludeAirFromDropAll,
-	}
+	local dropOrder, excludeTotem = self:DropAllOrder(self.CallPage and self:CallPage() or 1)
 	for _, element in ipairs(dropOrder) do
 		-- Skip if this totem type is excluded
 		if not excludeTotem[element] then
@@ -22377,7 +23448,7 @@ function ShamanPower:UpdateSPMacros()
 			if totemIndex > 0 then
 				local spellID = self:GetTotemSpell(element, totemIndex)
 				if spellID then
-					local spellName = SPCompat.TotemCastSpell(spellID, GetSpellInfo(spellID))
+					local spellName = self:MainTotemCast(element, spellID, GetSpellInfo(spellID))   -- (3.0.9.26: a main copy's rank)
 					if spellName then
 						table.insert(totemSpells, spellName)
 					end
@@ -22413,7 +23484,12 @@ function ShamanPower:UpdateSPMacros()
 		local callName = SPCompat.FOREVER and SPCompat.KnowsSpellID(c[2]) and self.CallBarTicked and self:CallBarTicked(c[3])
 			and GetSpellInfo(c[2]) or nil
 		if callName then
-			track(c[1], self:CreateOrUpdateMacro(c[1], "INV_Misc_QuestionMark", "#showtooltip\n/cast " .. callName))
+			-- (3.0.9.26, A158-A160) Drop All Casts Call of the Elements off: that Call's totems one per press, as its bar's Drop All
+			local body = "/cast " .. callName
+			if self.opt.dropAllUsesTotemSets == false and self.CallDropMacro then
+				body = self:CallDropMacro(c[3]) or "/cast -- No totems assigned"
+			end
+			track(c[1], self:CreateOrUpdateMacro(c[1], "INV_Misc_QuestionMark", "#showtooltip\n" .. body))
 		end
 	end
 
@@ -22964,7 +24040,7 @@ function ShamanPower:FlyoutSpellClickKey(spellName, element)
 		local flyout = self.totemFlyouts and self.totemFlyouts[element]
 		local cast = self.opt.swapFlyoutClickButtons and "RightButton" or "LeftButton"
 		for _, btn in ipairs(flyout and flyout.allButtons or {}) do
-			if btn.totemIndex and btn.totemIndex > 0 and btn.spellID then
+			if btn.totemIndex and btn.totemIndex > 0 and btn.spellID and not btn.spCopyRank then   -- (3.0.9.26: the totem's own)
 				local name = GetSpellInfo(btn.spellID)
 				if SPCompat.HasTotemCastAliases(btn.spellID) then name = SPCompat.TotemCastName(btn.spellID) end
 				if name == spellName then return self:FlyoutClickKey(btn, cast) end
@@ -25018,13 +26094,20 @@ function ShamanPower:ThemeBorderEdges(btn, on, spot, element)
 		local field = (spot == "cd.boxes") and "borderSizeCooldown" or ((spot == "cd.flyout-boxes") and "borderSizeCooldownFlyouts")
 			or ((spot == "tb.flyout-boxes") and "borderSizeFlyouts" or "borderSize")
 		local px = (self.ThemeField and self:ThemeField(field)) or 2
-		if edges.px ~= px then
-			edges.px = px
+		-- (3.0.9.26, Raylan) Icon Border Sides (Appearance > Colors & Borders): a side turned off is left out here;
+		-- the left and right edges then run on into that corner. All four on = today's edges.
+		local onT, onB = true, true
+		if self.ThemeBorderSideOn then onT, onB = self:ThemeBorderSideOn(1), self:ThemeBorderSideOn(2) end
+		local cornerT, cornerB = 0, 0
+		if onT then cornerT = px end
+		if onB then cornerB = px end
+		if edges.px ~= px or edges.cornerT ~= cornerT or edges.cornerB ~= cornerB then
+			edges.px, edges.cornerT, edges.cornerB = px, cornerT, cornerB
 			for i = 1, 4 do edges[i]:ClearAllPoints() end
 			edges[1]:SetPoint("TOPLEFT", icon, "TOPLEFT"); edges[1]:SetPoint("TOPRIGHT", icon, "TOPRIGHT"); edges[1]:SetHeight(px)
 			edges[2]:SetPoint("BOTTOMLEFT", icon, "BOTTOMLEFT"); edges[2]:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT"); edges[2]:SetHeight(px)
-			edges[3]:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, -px); edges[3]:SetPoint("BOTTOMLEFT", icon, "BOTTOMLEFT", 0, px); edges[3]:SetWidth(px)
-			edges[4]:SetPoint("TOPRIGHT", icon, "TOPRIGHT", 0, -px); edges[4]:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, px); edges[4]:SetWidth(px)
+			edges[3]:SetPoint("TOPLEFT", icon, "TOPLEFT", 0, -cornerT); edges[3]:SetPoint("BOTTOMLEFT", icon, "BOTTOMLEFT", 0, cornerB); edges[3]:SetWidth(px)
+			edges[4]:SetPoint("TOPRIGHT", icon, "TOPRIGHT", 0, -cornerT); edges[4]:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 0, cornerB); edges[4]:SetWidth(px)
 		end
 		-- a Rounded / Circle icon: the border follows it as a ring (Keep Borders Square: the edges)
 		local iw = icon:GetWidth()
@@ -25047,7 +26130,8 @@ function ShamanPower:ThemeBorderEdges(btn, on, spot, element)
 				btn.spThemeBorderHooked = true
 				hooksecurefunc(icon, "SetTexture", function(tex)
 					local e = btn.spThemeBorder
-					if e and (e[1]:IsShown() or (e.ring and e.ring:IsShown())) then
+					-- (any side: Icon Border Sides can leave the top one out)
+					if e and (e[1]:IsShown() or e[2]:IsShown() or e[3]:IsShown() or e[4]:IsShown() or (e.ring and e.ring:IsShown())) then
 						local nr, ng, nb = ShamanPower:ThemeIconRGB(tex, spot)
 						if nr then ShamanPower:PaintBorderEdges(e, nr, ng, nb) end
 					end
@@ -25055,7 +26139,16 @@ function ShamanPower:ThemeBorderEdges(btn, on, spot, element)
 			end
 		end
 		if r then self:PaintBorderEdges(edges, r, g, b) end   -- (nil: unreadable right now, keep the last colour)
-		for i = 1, 4 do edges[i]:SetShown(not edges.ringOn) end
+		-- the square edges, each side as Icon Border Sides has it (the ring stays whole)
+		local square = not edges.ringOn
+		edges[1]:SetShown(square and onT)
+		edges[2]:SetShown(square and onB)
+		if self.ThemeBorderSideOn then
+			edges[3]:SetShown(square and self:ThemeBorderSideOn(3))
+			edges[4]:SetShown(square and self:ThemeBorderSideOn(4))
+		else
+			edges[3]:SetShown(square); edges[4]:SetShown(square)
+		end
 		if edges.ring then edges.ring:SetShown(edges.ringOn) end
 	elseif edges then
 		for i = 1, 4 do edges[i]:Hide() end
@@ -25363,7 +26456,16 @@ function ShamanPower:ThemeRegisterCore()
 	SP._themeShieldFn = function()
 		if SP.RebuildShieldChargeContainer then SP:RebuildShieldChargeContainer() end
 	end
-	SP:OnThemeChanged(function() SP:ThemeRepaintCore(); SP:ThemePaintTotemBorders() end)
+	SP:OnThemeChanged(function()
+		SP:ThemeRepaintCore(); SP:ThemePaintTotemBorders()
+		-- (3.0.9.26) Icon Border Sides changed (a row, a theme card, Standard, an import): the Dark Icons edges, the
+		-- pictures' trims and the Minimal boxes follow. Only then, so a color change walks no buttons.
+		local sides = SP.ThemeBorderSidesOff and SP:ThemeBorderSidesOff() or 0
+		if sides ~= (SP._themeSidesSeen or 0) then
+			SP._themeSidesSeen = sides
+			if SP.RefreshIconShapes then SP:RefreshIconShapes() end
+		end
+	end)
 	-- the borders follow a rebuilt or restyled totem bar and an Appearance palette change
 	-- (both return at once while the borders are off and were never made)
 	hooksecurefunc(SP, "UpdateMiniTotemBar", function() SP:ThemePaintTotemBorders() end)

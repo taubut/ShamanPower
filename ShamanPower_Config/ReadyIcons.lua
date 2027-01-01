@@ -313,7 +313,8 @@ local function SharedRow(text, values, getter, setter, scope)
 end
 -- the last line of a group: these settings of this spell on every other spell
 local COPY_NAMES = { ["When Ready"] = "Ready Effects", ["At 5 Stacks"] = "Ready Effects", ["While Holding"] = "Weapon Effects", ["When It's Gone"] = "Missing Imbue Effects",
-	["While On Cooldown"] = "Cooldown Appearance", ["When Out of Mana"] = "Out of Mana Effects" }
+	["While On Cooldown"] = "Cooldown Appearance", ["When Out of Mana"] = "Out of Mana Effects",
+	["When It Runs Out"] = "Ready Effects", ["While It's Not Down"] = "Cooldown Appearance" }   -- (3.0.9.26: a totem's, the same settings)
 local function CopyGroupRow(key, group, opts)
 	return { text = "Copy " .. (COPY_NAMES[group] or group) .. " To All Icons", onClick = function()
 		SP:ReadyReminderCopyGroup(key, opts)
@@ -502,11 +503,15 @@ local function AppearanceRows(key, entry)
 		local tl = OnOffRow(key, "Time Left", "procTime", nil, { kind = "number", text = "12" })
 		tl.tip = "The seconds Clearcasting has left, in the middle of the icon. In a fight on WoW: Forever the game counts them."
 		t[#t + 1] = tl
+	end
+	-- (3.0.9.26) a totem's time left as the same bar (off to start); its number is under Time Left
+	if entry.proc or entry.totem then
 		-- (3.0.9.22, uran0 on Discord 12-02: "I would like a timer bar") its time left as a bar (off to start), the
 		-- same Progress Bar a spell has While On Cooldown
 		local pb = ChoiceRow(key, "Progress Bar", "barStyle", Pic.With(BAR_CHOICES, { none = Pic.PLAIN,
 			below = { kind = "bar", frac = 0.6, color = Pic.Color(key, "barColor", 0.3, 0.8, 1.0) }, above = Pic.NONE }), "none")
-		pb.tip = "The time Clearcasting has left, as a bar draining below or above the icon. In a fight on WoW: Forever the game drains it."
+		pb.tip = entry.totem and "The time the totem has left, as a bar draining below or above the icon. While its cooldown shows, the cooldown."
+			or "The time Clearcasting has left, as a bar draining below or above the icon. In a fight on WoW: Forever the game drains it."
 		t[#t + 1] = pb
 		if (Opt(key, "barStyle") or "none") ~= "none" then
 			t[#t + 1] = SliderRow(key, "Bar Height", "barHeight", 2, 12, 1, 4)
@@ -534,7 +539,7 @@ local function AppearanceRows(key, entry)
 		end
 	else
 		local moment = entry.weaponSet and "While Holding" or (entry.imbue or entry.shield) and "When It's Gone" or entry.stacks and "At 5 Stacks"
-			or entry.proc and "When It Procs" or "When Ready"
+			or entry.proc and "When It Procs" or entry.totem and "When It Runs Out" or "When Ready"
 		t[#t + 1] = { text = "No glow yet: pick one under " .. moment .. " > Effect", disabled = true,
 			tip = "This icon's effect has no glow, so there is no glow look to set. Pick Glow or Glow + Pulse under " .. moment .. " > Effect." }
 	end
@@ -559,6 +564,9 @@ local function ReadyRows(key, entry, groupName)
 	t[1].tip = "What the icon does at that moment: a glow (its shape and color are under Appearance), a pulse, both, or nothing."
 	if entry.stacks then
 		t[1].tip = "What it does at 5 stacks, while they last: a glow, a pulse, both, or nothing. On Wings and Fill the emblem itself glows or pulses."
+	elseif entry.totem then   -- (3.0.9.26)
+		t[1].tip = "What the icon does the moment the totem runs out: a glow (its shape and color are under Appearance), a pulse, both, or nothing,"
+			.. " for Glow For's seconds. It shows only while the icon stays on screen: Then Its Cooldown, or Always."
 	end
 	if entry.weaponSet then   -- (A28) the set whose hold plays the effect
 		local g = ChoiceRow(key, "Glow While Holding", "wsGlow", HOLD_CHOICES, "never")
@@ -569,10 +577,16 @@ local function ReadyRows(key, entry, groupName)
 		local co = OnOffRow(key, "Glow Only In Combat", "glowCombatOnly", nil, Pic.Glow(key))
 		co.tip = "Out of a fight the icon shows with no glow; the glow comes in a fight."
 		t[#t + 1] = co
+	end
+	-- (3.0.9.26) a totem's When It Runs Out is a moment: Glow For times its whole effect (a pulse too), 3 seconds to start
+	if fx == "glow" or fx == "both" or (entry.totem and fx == "pulse") then
 		-- (3.0.9.24, Sunnier on Discord: "flash once when ready... with customizable duration")
-		local gf = SliderRow(key, "Glow For (Seconds)", "glowFor", 0, 30, 1, 0,
-			function(v) v = tonumber(v) or 0; return v <= 0 and "While Ready" or string.format("%d sec", v) end)
-		gf.tip = "How long the glow plays once it's ready, then it stops. 0: the whole time it's ready, as always."
+		local whole = entry.totem and "While Shown" or "While Ready"   -- (3.0.9.26: a totem's, after it runs out)
+		local gf = SliderRow(key, "Glow For (Seconds)", "glowFor", 0, 30, 1, entry.totem and 3 or 0,
+			function(v) v = tonumber(v) or 0; return v <= 0 and whole or string.format("%d sec", v) end)
+		gf.tip = entry.totem and ("How long the effect plays once the totem runs out, then it stops. 0: the whole time the icon stays on"
+				.. " screen after it runs out. It plays once per run-out: never again after a /reload or a loading screen.")
+			or "How long the glow plays once it's ready, then it stops. 0: the whole time it's ready, as always."
 		t[#t + 1] = gf
 	end
 	-- (3.0.9.20, Miklo on Discord 11-21) Lightning Bolt: its Effect only while Maelstrom Weapon makes it instant
@@ -590,6 +604,12 @@ local function ReadyRows(key, entry, groupName)
 		local nf = OnOffRow(key, "Dim While No Fire Totem Is Down", "noFireDim", nil, Pic.PLAIN)
 		nf.tip = "The icon is dimmed while you have no fire totem down. In fights too."
 		t[#t + 1] = nf
+		-- (3.0.9.26, Joonetic on Discord 12-18) hidden, not just dimmed; WoW: Forever, where Fire Nova needs a fire totem
+		if SPCompat and SPCompat.FOREVER then
+			local nh = OnOffRow(key, "Only Show While a Fire Totem Is Down", "noFireHide", nil, Pic.PLAIN)
+			nh.tip = "The icon shows only while you have a fire totem down. In fights too."
+			t[#t + 1] = nh
+		end
 	end
 	t[#t + 1] = { separator = true }
 	t[#t + 1] = CopyGroupRow(key, groupName or "When Ready", READY_KEYS)
@@ -668,18 +688,22 @@ local function SwapRows(key, entry)
 end
 
 local function CoolRows(key, entry)
+	-- (3.0.9.26) a totem, While It's Not Down: its look while dimmed; with a cooldown, the cooldown's sweep and countdown
+	-- too (its Progress Bar is Appearance's, its number's place and size Time Left's)
+	local totem = entry and entry.totem
+	local cd = not totem or (SP.ReadyTotems and SP.ReadyTotems.HasCooldown(entry))
 	local t = {
 		SliderRow(key, "Opacity", "dimOpacity", 0.1, 1, 0.05, 0.35, nil, true, Pic.OPACITY),
 		OnOffRow(key, "Gray Out The Icon", "desaturate", true, Pic.GRAY),
-		ChoiceRow(key, "Sweep", "sweepStyle", SWEEP_CHOICES, "radial"),
 	}
-	if Opt(key, "sweepStyle") == "vertical" then
+	if cd then t[#t + 1] = ChoiceRow(key, "Sweep", "sweepStyle", SWEEP_CHOICES, "radial") end
+	if cd and Opt(key, "sweepStyle") == "vertical" then
 		t[#t + 1] = ChoiceRow(key, "Sweep Direction", "sweepDirection", SWEEP_DIRECTION_CHOICES, "bottom", Pic.NONE)
 	end
 	-- (Above The Icon: the bar picture only draws under the icon)
-	t[#t + 1] = ChoiceRow(key, "Progress Bar", "barStyle", Pic.With(BAR_CHOICES, { none = Pic.PLAIN,
-		below = { kind = "bar", frac = 0.6, color = Pic.Color(key, "barColor", 0.3, 0.8, 1.0) }, above = Pic.NONE }), "none")
-	if (Opt(key, "barStyle") or "none") ~= "none" then
+	if not totem then t[#t + 1] = ChoiceRow(key, "Progress Bar", "barStyle", Pic.With(BAR_CHOICES, { none = Pic.PLAIN,
+		below = { kind = "bar", frac = 0.6, color = Pic.Color(key, "barColor", 0.3, 0.8, 1.0) }, above = Pic.NONE }), "none") end
+	if not totem and (Opt(key, "barStyle") or "none") ~= "none" then
 		t[#t + 1] = SliderRow(key, "Bar Height", "barHeight", 2, 12, 1, 4)
 		t[#t + 1] = ColorRow(key, entry, "Bar Color", "barColor", 0.3, 0.8, 1.0, Pic.BAR)
 		if SP.opt and SP.opt.barGradient and SP.GradientDirectionValues and SP.BarGradientDirection and SP.SetBarGradientDirection then
@@ -689,14 +713,102 @@ local function CoolRows(key, entry)
 			t[#t].tip = "One setting for these bars and every bar but the totem bar's, with Appearance > Themes."
 		end
 	end
-	t[#t + 1] = OnOffRow(key, "Show Countdown", "showCountdown", true, Pic.NUMBER)
-	if Opt(key, "showCountdown") ~= false then
-		t[#t + 1] = ChoiceRow(key, "Countdown Position", "textPosition", TEXTPOS_CHOICES, "center", Pic.NONE)
-		t[#t + 1] = SliderRow(key, "Countdown Text Size", "textSize", 0, 40, 1, 0, function(v) if (v or 0) <= 0 then return "Auto" end return tostring(v) end)
+	if cd then t[#t + 1] = OnOffRow(key, "Show Countdown", "showCountdown", true, Pic.NUMBER) end
+	if cd and Opt(key, "showCountdown") ~= false then
+		if not totem then
+			t[#t + 1] = ChoiceRow(key, "Countdown Position", "textPosition", TEXTPOS_CHOICES, "center", Pic.NONE)
+			t[#t + 1] = SliderRow(key, "Countdown Text Size", "textSize", 0, 40, 1, 0, function(v) if (v or 0) <= 0 then return "Auto" end return tostring(v) end)
+		end
 		t[#t + 1] = SliderRow(key, "Show Countdown Below", "countdownUnder", 0, 60, 1, 0, function(v) return Secs(v, "Always") end)
 	end
 	t[#t + 1] = { separator = true }
-	t[#t + 1] = CopyGroupRow(key, "While On Cooldown", COOL_KEYS)
+	-- (a totem: only what its group shows; its number's place and size and its bar are Time Left's and Appearance's)
+	local keys = COOL_KEYS
+	if totem then
+		keys = cd and { "dimOpacity", "desaturate", "sweepStyle", "sweepDirection", "showCountdown", "countdownUnder" }
+			or { "dimOpacity", "desaturate" }
+	end
+	t[#t + 1] = CopyGroupRow(key, totem and "While It's Not Down" or "While On Cooldown", keys)
+	return t
+end
+
+-- (3.0.9.26, the owner's ask, A153-A155) a totem (ShamanPower_ReadyTotems.lua): its Show, and its Time Left (the number on
+-- its icon while it's down). Where and Text Size are the countdown's own settings, so the cooldown's number sits there too
+local TOTEM_SHOWS = { { "down", "While It's Down" }, { "cooldown", "While It's Down, Then Its Cooldown" },
+	{ "always", "Always (Dim When It's Not Down)" } }
+local TOTEM_WHERE = { { "center", "In The Middle" }, { "top", "At The Top" }, { "bottom", "At The Bottom" },
+	{ "below", "Below The Icon" }, { "above", "Above The Icon" } }
+local TOTEM_COLORS = { { "white", "White" }, { "fade", "Changes As It Runs Out" }, { "own", "Your Own Color" } }
+local TOTEM_TENTHS = { { 0, "Off" }, { 3, "Under 3 sec" }, { 5, "Under 5 sec" } }
+local TIME_KEYS = { "totemTime", "textPosition", "textSize", "totemColor", "totemColorOwn", "totemRed", "totemTenths" }
+local function TotemShowRow(key, entry)
+	local T = SP.ReadyTotems
+	local cd = T and T.HasCooldown(entry)
+	local function cur() return T and T.Show(entry) or "down" end
+	local dim = tonumber(Opt(key, "dimOpacity")) or 0.35
+	local pics = { down = { kind = "number", text = "14" }, cooldown = Pic.SWEEP, always = (dim < 1) and { kind = "faded", alpha = dim } or Pic.PLAIN }
+	return { text = "Show", words = "while the totem is down",
+		value = function() return LabelOf(TOTEM_SHOWS, cur()), false end,
+		tip = "While It's Down: from the moment you drop it until it's gone, its time left in the middle. While It's Down, Then"
+			.. " Its Cooldown: then its cooldown runs, dimmed, until you can drop it again (only totems with a cooldown)."
+			.. " Always (Dim When It's Not Down): always on screen, dimmed while the totem isn't down.",
+		sub = function()
+			local now = cur()
+			local items = {}
+			for _, c in ipairs(TOTEM_SHOWS) do
+				local v = c[1]
+				if v ~= "cooldown" or cd then
+					items[#items + 1] = { text = c[2], selected = now == v, pic = pics[v], onClick = function() return Set(key, "totemShow", v) end }
+				end
+			end
+			return items
+		end }
+end
+local function TimeLeftRows(key, entry)
+	local t = {}
+	local show = OnOffRow(key, "Show Time Left", "totemTime", true, { kind = "number", text = "14" })
+	show.tip = "The seconds the totem has left, on its icon."
+	t[#t + 1] = show
+	local where = ChoiceRow(key, "Where", "textPosition", TOTEM_WHERE, "center", Pic.NONE)
+	where.tip = "Where the number sits: on the icon, or just under or over it. Its cooldown's number sits there too."
+	t[#t + 1] = where
+	local size = SliderRow(key, "Text Size", "textSize", 0, 40, 1, 0, function(v) if (v or 0) <= 0 then return "Auto" end return tostring(v) end)
+	size.tip = "Auto sizes it to the icon."
+	t[#t + 1] = size
+	if Opt(key, "totemTime") ~= false then
+		local c = ChoiceRow(key, "Color", "totemColor", TOTEM_COLORS, "fade", Pic.NONE)
+		c.tip = "Changes As It Runs Out: white, then yellow, then red as its time runs out (with Ready Reminders turned on under"
+			.. " Appearance > Colors & Borders > Buff Timers: those colors). Your Own Color: the color you pick, the whole time."
+		t[#t + 1] = c
+		if (Opt(key, "totemColor") or "fade") == "own" then
+			local own = ColorRow(key, entry, "Your Own Color", "totemColorOwn", 1, 1, 1)
+			own.tip = "The number's color."
+			t[#t + 1] = own
+		end
+		local red = SliderRow(key, "Red For The Last", "totemRed", 0, 10, 1, 5, function(v) return Secs(v, "Off") end)
+		red.tip = "The number turns red for its last seconds."
+		t[#t + 1] = red
+		local tenths = ChoiceRow(key, "Tenths Of A Second", "totemTenths", TOTEM_TENTHS, 3, Pic.NONE)
+		tenths.tip = "2.4 instead of 3 at the very end."
+		t[#t + 1] = tenths
+	end
+	t[#t + 1] = { text = "Font & Outline", value = function() return "Fonts & Textures", false end,
+		tip = "Its font and outline: Appearance > Fonts & Textures > Alerts and Reminders, shared with your other reminders' numbers.",
+		onClick = function()
+			local cfg = _G.ShamanPowerConfig
+			if cfg and cfg.Open then cfg:Open({ "settings", "settings_fonts" }) end
+			return false
+		end }
+	t[#t + 1] = { separator = true }
+	t[#t + 1] = { text = "Copy Time Left To All Totems", onClick = function()
+		local targets = {}
+		for _, e in ipairs(Ordered()) do
+			if e.totem and e.key ~= key and SP.ReadyReminderUsable(e) then targets[#targets + 1] = e.key end
+		end
+		SP:ReadyReminderCopyGroup(key, TIME_KEYS, targets)
+		Row:Changed(true)
+		return true
+	end }
 	return t
 end
 
@@ -1235,6 +1347,7 @@ local function MenuItems(key)
 	items[#items + 1] = stackShow or entry.weaponSet and { text = "Show", words = "always on screen: it shows what you hold",
 		  value = function() return "Always", false end,
 		  tip = "Weapon Set is always on screen: it shows what you hold. Only In Combat below hides it out of a fight." }
+		or entry.totem and TotemShowRow(key, entry)   -- (3.0.9.26, A155)
 		or entry.proc and { text = "Show", words = "while the buff is on you",   -- (3.0.9.14) Clearcasting
 		  value = function() return "While It's On You", false end,
 		  tip = entry.name .. " shows while the buff is on you and hides when it goes. Only In Combat below hides it out of a fight." }
@@ -1262,7 +1375,7 @@ local function MenuItems(key)
 			return list
 		  end }
 	-- (3.0.9.20) Only When Ready: Show Early, right under Show (a spell with a cooldown of its own)
-	local earlyOK = show == "ready" and not (entry.stacks or entry.weaponSet or entry.proc or entry.imbue or entry.shield)
+	local earlyOK = show == "ready" and not (entry.stacks or entry.weaponSet or entry.proc or entry.imbue or entry.shield or entry.totem)
 	if earlyOK then
 		local early = ChoiceRow(key, "Show Early", "showEarly", EARLY_CHOICES, 0)
 		early.words = "seconds before it's ready"
@@ -1306,8 +1419,16 @@ local function MenuItems(key)
 	end
 	items[#items + 1] = Group("Appearance", function() return AppearanceRows(key, entry) end,
 		"size, opacity, shape, background, border, name, the glow's look")
+	if entry.totem then
+		-- (3.0.9.26, A155) a totem: the number on its icon, then its look while it isn't down (when its Show keeps it up)
+		items[#items + 1] = Group("Time Left", function() return TimeLeftRows(key, entry) end,
+			"the number in the icon: where it sits, its size and color")
+		if SP.ReadyTotems and SP.ReadyTotems.Show(entry) ~= "down" then
+			items[#items + 1] = Group("While It's Not Down", function() return CoolRows(key, entry) end,
+				"how it looks while the totem isn't down")
+		end
 	-- the cooling settings only do something while it shows on cooldown
-	if not entry.weaponSet and (show == "cooldown" or show == "always" or show == "always_bright"
+	elseif not entry.weaponSet and (show == "cooldown" or show == "always" or show == "always_bright"
 		or (earlyOK and (tonumber(Opt(key, "showEarly")) or 0) > 0)) then   -- (3.0.9.20) Show Early: its seconds look this way
 		items[#items + 1] = Group("While On Cooldown", function() return CoolRows(key, entry) end,
 			"how it looks while it's on cooldown")
@@ -1319,11 +1440,12 @@ local function MenuItems(key)
 	-- what it does at its moments
 	items[#items + 1] = { text = "Effects & Sound", label = true }
 	local readyName = entry.weaponSet and "While Holding" or entry.imbue and "While Imbue Is Missing" or entry.shield and "While Shield Is Missing"
-		or entry.stacks and "At 5 Stacks" or entry.proc and "When It Procs" or "When Ready"
+		or entry.stacks and "At 5 Stacks" or entry.proc and "When It Procs" or entry.totem and "When It Runs Out" or "When Ready"
 	items[#items + 1] = Group(readyName, function() return ReadyRows(key, entry, readyName) end,
 		entry.weaponSet and "the effect while you hold a set" or entry.imbue and "the effect while an imbue is missing"
 		or entry.shield and "the effect while your shield is missing"
-		or entry.stacks and "the effect at 5 stacks" or entry.proc and "the effect while it is on you" or "the effect the moment it's ready")
+		or entry.stacks and "the effect at 5 stacks" or entry.proc and "the effect while it is on you"
+		or entry.totem and "the effect the moment it runs out" or "the effect the moment it's ready")
 	if entry.weaponSet then   -- (A28)
 		items[#items + 1] = Group("On A Weapon Swap", function() return SwapRows(key, entry) end, "a sound, the Ready Flash")
 	end
@@ -1333,24 +1455,27 @@ local function MenuItems(key)
 			"a tank's dodge or parry resets it: burst, word, flash, sound")
 	end
 	-- (3.0.9.24) a Custom Reminder's item has neither: no target, no mana
-	if not entry.imbue and not entry.shield and not entry.weaponSet and not entry.stacks and not entry.proc and not entry.item then
+	-- (3.0.9.26) a totem's icon is its time left: no target, and no mana to show
+	if not entry.imbue and not entry.shield and not entry.weaponSet and not entry.stacks and not entry.proc and not entry.item and not entry.totem then
 		items[#items + 1] = Group("Out of Range", function() return RangeRows(key, entry) end,
 			"how it looks when your target is out of range")
 	end
-	if not entry.weaponSet and not entry.stacks and not entry.proc and not entry.shield and not entry.item then   -- (3.0.9.2)
+	if not entry.weaponSet and not entry.stacks and not entry.proc and not entry.shield and not entry.item and not entry.totem then   -- (3.0.9.2)
 		items[#items + 1] = Group("When Out of Mana", function() return OomRows(key, entry) end,
 			"how it looks while you can't afford it")
 	end
 	items[#items + 1] = Group("Sound", function() return SoundRows(key, entry) end,
 		entry.weaponSet and "the sound a swap plays" or entry.imbue and "the sound when an imbue goes missing"
 		or entry.shield and "the sound when your shield goes missing"
-		or entry.stacks and "the sound at 5 stacks" or entry.proc and "the sound when it procs" or "the sound the moment it's ready")
+		or entry.stacks and "the sound at 5 stacks" or entry.proc and "the sound when it procs"
+		or entry.totem and "the sound the moment it runs out" or "the sound the moment it's ready")
 	items[#items + 1] = { separator = true }
 	-- where it sits (Rows placement: the row it is on; Not On A Row: off your screen)
+	-- (3.0.9.26: on the page, the ones on no row are the Spells and Totems lines under the rows: the tips point there)
 	if rowsOn and Wide(entry) then   -- (3.0.9.2) Wings / Fill / Charge Bar Only: never on a row; its own spot or off
 		items[#items + 1] = { text = "On Row", pic = Pic.NONE, words = "its own spot, or off your screen",
 			value = function() return SP:ReadyOwnOff(key) and "Not On A Row" or "Its Own Spot", true end,
-			tip = "Wings, Fill and Charge Bar Only are three icons wide, so they sit on a spot of their own, never on a row. Not On A Row: off your screen (drag it down to Not On A Row, or back up, on the Spells row too).",
+			tip = "Wings, Fill and Charge Bar Only are three icons wide, so they sit on a spot of their own, never on a row. Not On A Row: off your screen (on this page, drag it down to the Spells line under the rows, or back up).",
 			sub = function()
 				local off = SP:ReadyOwnOff(key)
 				return {
@@ -1366,7 +1491,7 @@ local function MenuItems(key)
 				local r = i and SP:ReadyRows()[i]
 				return r and (r.name or ("Row " .. i)) or "Not On A Row", i ~= nil
 			end,
-			tip = "The row this icon sits on. Not On A Row: off your screen until you put it on one (pick one here, or drag the icon onto a row under Spells).",
+			tip = "The row this icon sits on. Not On A Row: off your screen until you put it on one (pick one here, or drag the icon onto a row on this page).",
 			sub = function()
 				local cur = SP:ReadyRowOf(key)
 				local list = {}
@@ -1494,8 +1619,10 @@ local function Caption()
 		local gap = tonumber(SP:ReadyReminderPageOpt("spacing")) or 8
 		return "Your grid as it fills: " .. per .. " icons per row, " .. gap .. " px apart. |cff3FA9F5CLICK|r a spell to show or hide it."
 			.. " |cff3FA9F5RIGHT-CLICK|r it for its settings. |cff3FA9F5DRAG|r a spell to change the order. |cff3FA9F5Dark|r spells aren't learned yet."
+			.. " Under your grid: the spells and totems that aren't shown."   -- (3.0.9.26, A155)
 	elseif mode == "rows" then
-		return "|cff3FA9F5DRAG|r a spell onto a row, between rows, or down to Not On A Row to take it off your screen. |cff3FA9F5CLICK|r a spell to show or hide it."
+		-- (3.0.9.26) the ones on no row: the Spells and Totems lines under the rows (Not On A Row before)
+		return "|cff3FA9F5DRAG|r a spell onto a row, between rows, or down to Spells or Totems below to take it off your screen. |cff3FA9F5CLICK|r a spell to show or hide it."
 			.. " |cff3FA9F5RIGHT-CLICK|r a spell for its settings, a row's name for the row's. |cff3FA9F5Dark|r spells aren't learned yet."
 	end
 	return "|cff3FA9F5CLICK|r a spell to show or hide it. |cff3FA9F5RIGHT-CLICK|r it for its settings. |cff3FA9F5DRAG|r a spell to change the order."
@@ -1552,7 +1679,7 @@ local function RowMenuItems(i)
 	t[#t + 1] = { text = "Move " .. (r.name or ("Row " .. i)), tip = "Unlocks only this row's box: drag it where you want it, then press Done.",
 		onClick = function() SP:ReadyRowMove(i); return false end }
 	t[#t + 1] = SEP_ROW
-	t[#t + 1] = { text = "Delete Row and Hide Its Icons", tip = "Its spells go to Not On A Row (off your screen until you place them again).",
+	t[#t + 1] = { text = "Delete Row and Hide Its Icons", tip = "Its spells and totems go to Spells and Totems under the rows (off your screen until you place them again).",
 		onClick = function() SP:ReadyRowDelete(i); Row:Changed(false); return false end }
 	return t
 end
@@ -1561,7 +1688,8 @@ local function RowMenu(i, holder)
 	ns.ContextMenu:Open(holder, { header = { text = RowName(i) }, items = function() return RowMenuItems(i) end })
 end
 
-local LABELS = { off = "NOT SHOWN", none = "NOT ON A ROW", own = "OWN SPOT" }
+-- (3.0.9.26, A154-A155) the ones not shown (Grid), on no row (Rows) and every one (Free): a Spells line, then a Totems line
+local LABELS = { spells = "SPELLS", totems = "TOTEMS", own = "OWN SPOT" }
 local ROW_TIP = "This row's own settings: its spacing, direction, spot and name."
 local function GroupLabel(holder, key)
 	if not holder.text then
@@ -1598,9 +1726,11 @@ local function ListItems(out)
 		end
 		for i = #known, n + 1, -1 do known[i] = nil end
 	end
-	Row.def.groupLabelWidth = (mode == "free") and 0 or GUTTER
+	-- (3.0.9.26, A155) Free: a Spells line, then a Totems line, each with its name in the gutter
+	Row.def.groupLabelWidth = GUTTER
 	if mode == "free" then
-		for _, e in ipairs(known) do out[#out + 1] = e end
+		for _, e in ipairs(known) do if not e.totem then out[#out + 1] = e; meta[e.key] = { group = "spells" } end end
+		for _, e in ipairs(known) do if e.totem then out[#out + 1] = e; meta[e.key] = { group = "totems" } end end
 		return
 	end
 	if mode == "grid" then
@@ -1618,8 +1748,12 @@ local function ListItems(out)
 		for _, e in ipairs(known) do   -- (3.0.9.2) Wings / Fill: its own spot, never in the grid
 			if SP.ReadyReminderOn(e) and Wide(e) then out[#out + 1] = e; meta[e.key] = { group = "own" } end
 		end
+		-- (3.0.9.26, A155) under the grid, the ones not shown: a Spells line, then a Totems line
 		for _, e in ipairs(known) do
-			if not SP.ReadyReminderOn(e) then out[#out + 1] = e; meta[e.key] = { group = "off" } end
+			if not SP.ReadyReminderOn(e) and not e.totem then out[#out + 1] = e; meta[e.key] = { group = "spells" } end
+		end
+		for _, e in ipairs(known) do
+			if not SP.ReadyReminderOn(e) and e.totem then out[#out + 1] = e; meta[e.key] = { group = "totems" } end
 		end
 		return
 	end
@@ -1797,7 +1931,8 @@ FlashRow = ns.IconRow.New({
 	hint = "Click: flash it when ready\nRight-click: its own spot and more",
 	-- (3.0.9.20, Kai on Discord 11-21: "When clearcasting procs, is there something similar to the ready flash")
 	-- Clearcasting too: it flashes the moment it procs (ShamanPower_ReadyProcs.lua)
-	list = function(out) for _, e in ipairs(Known(flashList)) do if not e.stacks then out[#out + 1] = e end end end,
+	-- (3.0.9.26) not the totems: their moment is When It Runs Out, in their own menus
+	list = function(out) for _, e in ipairs(Known(flashList)) do if not e.stacks and not e.totem then out[#out + 1] = e end end end,
 	textures = function(e, out) return SP:ReadyReminderIconTextures(e.key, out) end,
 	shown = function(e) return Opt(e.key, "flash") == true end,
 	learned = function(e) return SP.ReadyReminderKnown(e) and true or false end,
@@ -1815,14 +1950,20 @@ ns.CustomRows.readyFlashIcons = FlashRow
 -- Rows placement: the spells on no row, off your screen, a row of their own under the Spells row
 local unplacedList = {}
 Unplaced = ns.IconRow.New({
-	caption = "These spells are on no row, so they are off your screen. |cff3FA9F5DRAG|r one onto a row, or |cff3FA9F5CLICK|r it to put it on the last row. |cff3FA9F5RIGHT-CLICK|r it for its settings.",
+	caption = "These spells and totems are on no row, so they are off your screen. |cff3FA9F5DRAG|r one onto a row, or |cff3FA9F5CLICK|r it to put it on the last row. |cff3FA9F5RIGHT-CLICK|r it for its settings.",
 	hint = "Click: put it on the last row\nDrag: onto a row\nRight-click: its settings",
+	-- (3.0.9.26, A154) two lines: SPELLS, then TOTEMS
 	list = function(out)
 		if Mode() ~= "rows" then return end
-		for _, e in ipairs(Known(unplacedList)) do
-			if Wide(e) then
-				if SP:ReadyOwnOff(e.key) then out[#out + 1] = e end   -- (3.0.9.2: dragged off its own spot)
-			elseif not SP:ReadyRowOf(e.key) then out[#out + 1] = e end
+		local all = Known(unplacedList)
+		for pass = 1, 2 do
+			for _, e in ipairs(all) do
+				if (pass == 2) == (e.totem ~= nil) then
+					if Wide(e) then
+						if SP:ReadyOwnOff(e.key) then out[#out + 1] = e end   -- (3.0.9.2: dragged off its own spot)
+					elseif not SP:ReadyRowOf(e.key) then out[#out + 1] = e end
+				end
+			end
 		end
 	end,
 	textures = function(e, out) return SP:ReadyReminderIconTextures(e.key, out) end,
@@ -1846,10 +1987,11 @@ Unplaced = ns.IconRow.New({
 		elseif not PlaceAt(e, cx, cy) then SP:ReadyRowPlace(e.key, nil, nil) end
 		if not SP.ReadyReminderOn(e) then SP:ReadyReminderSetSpell(e.key, true) end
 	end,
-	group = function() return "none" end,
+	group = function(e) return e.totem and "totems" or "spells" end,
 	groupLabel = GroupLabel,
 	groupLabelWidth = GUTTER,
-	empty = "Every spell is on a row.",
+	groupGap = 6,
+	empty = "Every spell and totem is on a row.",
 })
 ns.CustomRows.readyUnplaced = Unplaced
 

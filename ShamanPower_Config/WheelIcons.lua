@@ -9,6 +9,10 @@
 --   * ALL YOUR TOTEMS (wheelPool): every totem by element. Drag one up onto a wheel: it stays here too, so the same
 --     totem goes on as many wheels as the player likes. A green line under it: it's on a wheel.
 --   * LOOK (wheelLook): picked by picture, each card a small wheel drawn from the ring's own pieces.
+--   * (3.0.9.26, Hot Dork) + Add a Wheel under the last wheel, as Ready Reminders' + Add a Row; an added wheel's menu
+--     has Delete This Wheel, as a row's has Delete Row. Its key box: Keys (SP.TotemWheelKeyBoxes, below).
+--   * (3.0.9.26, Diex1000) YOUR SPELLS (wheelSpells) and YOUR ITEMS (wheelItems) under All Your Totems: the same rows,
+--     dragged onto the wheels the same way (NewPool, below).
 -- The settings and the ring are the Totem Wheel module's (ShamanPower_TotemWheel: SP.Wheels).
 local _, ns = ...
 local Core = ns.Core
@@ -21,28 +25,18 @@ local GUTTER = 98     -- the line names' room, as Ready Reminders' rows have it
 local PLATE = 40      -- the icon row's plate (IconRow.lua)
 local ELEM = { "Earth", "Fire", "Water", "Air" }
 local function WH() return SP.Wheels end
-local function Parse(key)
-	local e, i = string.match(tostring(key), "^(%d):(%d+)$")
-	return tonumber(e), tonumber(i)
-end
-local function TotemIcon(key)
-	local e, i = Parse(key)
-	if not (e and i) then return 134400 end
-	return (SP.GetTotemIcon and SP:GetTotemIcon(e, i)) or 134400
-end
-local function TotemName(key)
-	local e, i = Parse(key)
-	return (e and i and SP.GetTotemName and SP:GetTotemName(e, i)) or "Totem"
-end
-local function Knows(key)
-	local e, i = Parse(key)
-	return e and i and SP.KnowsTotem and SP:KnowsTotem(e, i) and true or false
-end
+-- (3.0.9.26) a slot's key: a totem, a spell or an item (the module reads it: SP.Wheels.ParseKey)
+local function TotemIcon(key) return WH().KeyIcon(key) end
+local function TotemName(key) return WH().KeyName(key) end
+local function Knows(key) return WH().KeyReady(key) end
+local function IsItem(key) return WH().ParseKey(key) == "item" end
 
-local Row, Pool
+local Row, Pool, Spells, Items
 local function Redraw()
 	if Row then Row:Changed(false) end
 	if Pool then Pool:Changed(false) end
+	if Spells then Spells:Changed(false) end
+	if Items then Items:Changed(false) end
 end
 
 -- a wheel's rename box (Ready Reminders' row rename, the same dialog)
@@ -82,6 +76,19 @@ local function WheelMenuItems(w)
 	t[#t + 1] = SEP
 	t[#t + 1] = { text = "Take Every Totem Off", disabled = #W.Cfg(w).totems == 0,
 		onClick = function() W.ClearWheel(w); Redraw(); return false end }
+	-- (3.0.9.26) a wheel added with + Add a Wheel goes the way a Ready Reminders row does (Wheels 1-4 stay: their
+	-- keys are in WoW's Key Bindings; Turn On turns one off)
+	if W.IsAdded and W.IsAdded(w) then
+		t[#t + 1] = { text = "Delete This Wheel", tip = "The wheel and its key go. Its totems, spells and items stay in the"
+			.. " lists below.",
+			onClick = function()
+				if InCombatLockdown() then
+					print("|cff0070ddShamanPower|r: |cffe64a4aThe wheels can't change in combat - try again after the fight.|r")
+					return false
+				end
+				W.DeleteWheel(w); Redraw(); return false
+			end }
+	end
 	return t
 end
 local function WheelMenu(w, holder)
@@ -94,7 +101,7 @@ local function Label(holder, text, sub)
 		holder.nameText:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -8)
 		holder.nameText:SetJustifyH("LEFT")
 		holder.nameText:SetWidth(GUTTER - 6)
-		holder.nameText:SetWordWrap(false)
+		holder.nameText:SetWordWrap(true)   -- (3.0.9.26: a long name or spellbook tab wraps, never cut)
 		holder.keyText = holder:CreateFontString(nil, "OVERLAY")
 		holder.keyText:SetFontObject(Core.fonts.small)
 		holder.keyText:SetPoint("TOPLEFT", holder.nameText, "BOTTOMLEFT", 0, -3)
@@ -120,10 +127,54 @@ local function DropAt(cx, cy, skipKey)
 		if sy[i] == lineY then
 			local x = list[i]
 			w = w or x.w
-			if not x.isEmpty and x.tk ~= skipKey and cx >= sx[i] + PLATE / 2 then at = at + 1 end
+			if not x.isEmpty and x.key ~= skipKey and cx >= sx[i] + PLATE / 2 then at = at + 1 end
 		end
 	end
 	return w, at
+end
+
+-- (3.0.9.26, Vaxum on Discord 12-29: "the right-click options don't allow picking a rank at all"; mockup A147) a
+-- totem spot's Rank, for that spot on that wheel only: Highest (the totem's own Rank from its Totem Bar menu, as
+-- before) or one of the ranks you know. Built like the Totem Bar menu's Rank (TotemBarIcons.lua RankRow).
+local function RankRow(item)
+	local W = WH()
+	local kind, e, i = W.ParseKey(item.tk)
+	if kind ~= "totem" then return nil end
+	local ranks, top = W.TotemRanks(e, i)
+	if not ranks or top < 1 then return nil end
+	local function set(n)
+		W.SetSpotRank(item.w, item.pos, n)
+		if InCombatLockdown() then print("|cff0070ddShamanPower|r: The new rank is used once the fight ends.") end
+		Redraw()
+		return false
+	end
+	return {
+		text = "Rank",
+		tip = "The rank this spot casts, on this wheel only. Highest: the totem's own Rank (its Totem Bar menu). Put the"
+			.. " totem on the wheel again for a second spot at another rank.",
+		words = "cast a lower rank to save mana",
+		pic = { kind = "none" },
+		value = function()
+			local cur = W.SpotRank(item.w, item.pos)
+			if cur then return "Rank " .. cur, true end
+			return "Highest", false
+		end,
+		sub = function()
+			local cur = W.SpotRank(item.w, item.pos)
+			-- what Highest casts now: the totem's own Rank (Totem Bar menu), else the highest you know
+			local own = top
+			local id = SP:GetTotemSpell(e, i)
+			if id and SPCompat.TotemPickedRank then own = select(2, SPCompat.TotemPickedRank(id)) or top end
+			local list = { { text = "Highest", selected = cur == nil,
+				value = function() return "Rank " .. own, false end,
+				tip = "The totem's own Rank, from its Totem Bar menu (the highest you know unless you picked one there).",
+				onClick = function() return set(nil) end }, SEP }
+			for n = 1, top do
+				list[#list + 1] = { text = "Rank " .. n, selected = cur == n, onClick = function() return set(n) end }
+			end
+			return list
+		end,
+	}
 end
 
 -- ---------------------------------------------------------------------------
@@ -138,10 +189,13 @@ Row = ns.IconRow.New({
 	list = function(out)
 		local W = WH()
 		if not W then return end
-		for w = 1, W.COUNT do
+		for _, w in ipairs(W.Ids()) do
 			local totems = W.Cfg(w).totems
-			for _, key in ipairs(totems) do
-				out[#out + 1] = { key = w .. "|" .. key, w = w, tk = key, name = TotemName(key) }
+			-- (3.0.9.26) by spot: the same totem may be on a wheel twice, at two ranks
+			for pos, key in ipairs(totems) do
+				local rank = W.KeyRankCast(key)   -- (the rank it casts: R1 as on the ring)
+				out[#out + 1] = { key = w .. "|" .. pos .. "|" .. key, w = w, pos = pos, tk = key, rank = rank,
+					name = TotemName(key) .. (rank and (" (Rank " .. rank .. ")") or "") }
 			end
 			if #totems == 0 then out[#out + 1] = { key = "empty" .. w, w = w, isEmpty = true, name = W.Name(w) } end
 		end
@@ -158,7 +212,10 @@ Row = ns.IconRow.New({
 		if item.isEmpty then return W.Name(item.w) .. " has no totems yet: drag some up from All Your Totems." end
 		local t = item.name .. ": on " .. W.Name(item.w) .. "."
 		if not W.On(item.w) then t = t .. " " .. W.Name(item.w) .. " is turned off (click its name)." end
-		if not Knows(item.tk) then t = t .. " You haven't learned it yet: it shows on the wheel once you do." end
+		if not Knows(item.tk) then
+			if IsItem(item.tk) then t = t .. " It isn't in your bags right now: it shows on the wheel once it is."
+			else t = t .. " You haven't learned it yet: it shows on the wheel once you do." end
+		end
 		return t
 	end,
 	group = function(item) return item.w end,
@@ -166,7 +223,7 @@ Row = ns.IconRow.New({
 	groupGap = 6,
 	groupLabel = function(holder, w)
 		local W = WH()
-		local k = GetBindingKey("SHAMANPOWER_WHEEL" .. w)
+		local k = GetBindingKey(W.Action(w))
 		Label(holder, W.Name(w), k and ("|cffFFD100" .. k .. "|r") or "|cffffa040No key|r")
 		holder.spWheel = w
 		if not holder.spClick then
@@ -176,11 +233,16 @@ Row = ns.IconRow.New({
 			Core:AttachTooltip(holder, "This wheel", "Its name, Turn On, Cast On Release, Set As Main Totem.", "Click: its settings")
 		end
 	end,
+	-- (3.0.9.26, Vaxum) a spot at a fixed rank: R1 in its icon's corner (mockup A147), as Totem Bar > Bar marks a copy
+	cornerMark = function(item) if item.rank then return "R" .. item.rank end return nil end,
 	menu = function(item)
 		if item.isEmpty then return WheelMenuItems(item.w) end
 		local name = WH().Name(item.w)
-		local r = { { text = "Take It Off " .. name, onClick = function() WH().SetTotem(item.w, item.tk, false); Redraw(); return false end },
-			SEP, { text = name, label = true } }
+		local r = { { text = "Take It Off " .. name, onClick = function() WH().RemoveSpot(item.w, item.pos); Redraw(); return false end } }
+		local rank = RankRow(item)
+		if rank then r[#r + 1] = rank end
+		r[#r + 1] = SEP
+		r[#r + 1] = { text = name, label = true }
 		for _, x in ipairs(WheelMenuItems(item.w)) do r[#r + 1] = x end
 		return r
 	end,
@@ -189,90 +251,191 @@ Row = ns.IconRow.New({
 		if item.isEmpty or InCombatLockdown() then return end
 		local cx, cy = Row:CursorInFrame()
 		if not (cx and cy) then return end
-		local w, at = DropAt(cx, cy, item.tk)   -- (its own place not counted: it comes off first)
+		local w, at = DropAt(cx, cy, item.key)   -- (its own place not counted: it comes off first)
 		if not w then return end
-		if not WH().PlaceTotem(w, item.tk, at, item.w) then
+		if not WH().MoveSpot(item.w, item.pos, w, at) then
 			print("|cff0070ddShamanPower|r: " .. WH().Name(w) .. " is full (12 totems).")
 		end
 		Redraw()
 	end,
 	movable = function(item) return not item.isEmpty end,
 	crossGroups = true,
-	dropTargets = function() return { Pool } end,
+	-- (3.0.9.26) down onto any of the lists under the wheels (All Your Totems, Your Spells, Your Items): off the wheel
+	dropTargets = function() return { Pool, Spells, Items } end,
 	dropOut = function(item, target)
-		if target ~= Pool or item.isEmpty or InCombatLockdown() then return end
-		WH().SetTotem(item.w, item.tk, false)
+		if not (target == Pool or target == Spells or target == Items) or item.isEmpty or InCombatLockdown() then return end
+		WH().RemoveSpot(item.w, item.pos)
 		Redraw()
 	end,
 	locked = function() return InCombatLockdown() end,
 	onLocked = function()
 		print("|cff0070ddShamanPower|r: |cffe64a4aThe wheels can't change in combat - try again after the fight.|r")
 	end,
+	-- (3.0.9.26, Hot Dork: "Let us add unbounded additional totem wheels.") the + tile under the last wheel, as
+	-- Ready Reminders' Add a Row
+	add = {
+		name = "Add a Wheel",
+		tip = "A new empty wheel under the others. Put totems on it: drag them up onto it, or pick it in a totem's Put It"
+			.. " On. Give it a key under Keys.",
+		hint = "Click: add a wheel",
+		click = function() if WH() then WH().AddWheel() end end,
+	},
 })
 ns.CustomRows.wheelRows = Row
 
 -- ---------------------------------------------------------------------------
 -- ALL YOUR TOTEMS
 -- ---------------------------------------------------------------------------
-Pool = ns.IconRow.New({
+-- (3.0.9.26) one of the lists under the wheels (All Your Totems, Your Spells, Your Items): drag up onto a wheel,
+-- right-click for Put It On; spec = { caption, hint, list, group, groupLabel, notReady, empty }
+local function NewPool(spec)
+	return ns.IconRow.New({
+		caption = spec.caption,
+		hint = "Drag: onto a wheel\nRight-click: put it on a wheel",
+		empty = spec.empty,
+		list = spec.list,
+		textures = function(item, out) out[1] = TotemIcon(item.tk); return 1 end,
+		shown = function() return true end,
+		learned = function(item) return Knows(item.tk) end,
+		mark = function(item) return WH().OnWheels(item.tk) > 0 end,
+		tooltip = function(item)
+			local n = WH().OnWheels(item.tk)
+			local t = item.name .. ": " .. (n == 0 and "on no wheel yet." or ("on " .. n .. (n == 1 and " wheel." or " wheels.")))
+			if not Knows(item.tk) then t = t .. spec.notReady end
+			return t
+		end,
+		menu = function(item)
+			local W = WH()
+			local r = { { text = "Put It On", label = true } }
+			for _, w in ipairs(W.Ids()) do
+				local has = W.HasTotem(w, item.tk)
+				r[#r + 1] = { text = W.Name(w), selected = has, onClick = function()
+					if not has and #W.Cfg(w).totems >= W.MAX then
+						print("|cff0070ddShamanPower|r: " .. W.Name(w) .. " is full (12 totems).")
+						return false
+					end
+					W.SetTotem(w, item.tk, not has)
+					Redraw()
+					return false
+				end }
+			end
+			return r
+		end,
+		move = function() end,
+		dragOutOnly = true,
+		dropTargets = function() return { Row } end,
+		dropOut = function(item, target, cx, cy)
+			if target ~= Row or InCombatLockdown() then return end
+			local w, at = DropAt(cx, cy)
+			if not w then return end
+			-- (3.0.9.26) a totem: always a new spot (drag it up again for a second one, at its own Rank); a spell or
+			-- an item already on that wheel moves to the new place, as a totem did before
+			local W = WH()
+			local done
+			if W.ParseKey(item.tk) == "totem" then done = W.AddSpot(w, item.tk, at)
+			else done = W.PlaceTotem(w, item.tk, at, nil) end
+			if not done then
+				print("|cff0070ddShamanPower|r: " .. WH().Name(w) .. " is full (12 totems).")
+			end
+			Redraw()
+		end,
+		group = spec.group,
+		groupLabelWidth = GUTTER,
+		groupLabel = spec.groupLabel,
+		locked = function() return InCombatLockdown() end,
+		onLocked = function()
+			print("|cff0070ddShamanPower|r: |cffe64a4aThe wheels can't change in combat - try again after the fight.|r")
+		end,
+	})
+end
+
+Pool = NewPool({
 	caption = "|cff3FA9F5DRAG|r a totem up onto a wheel. It stays here too, so the same totem can go on as many wheels as"
 		.. " you like. A |cff3FD07Agreen line|r under a totem: it's on a wheel. |cff3FA9F5RIGHT-CLICK|r it to put it on"
 		.. " a wheel from a list.",
-	hint = "Drag: onto a wheel\nRight-click: put it on a wheel",
 	list = function(out)
 		local W = WH()
 		if not W then return end
 		for _, t in ipairs(W.AllTotems()) do out[#out + 1] = { key = "pool|" .. t.key, tk = t.key, e = t.e, name = t.name } end
 	end,
-	textures = function(item, out) out[1] = TotemIcon(item.tk); return 1 end,
-	shown = function() return true end,
-	learned = function(item) return Knows(item.tk) end,
-	mark = function(item) return WH().OnWheels(item.tk) > 0 end,
-	tooltip = function(item)
-		local n = WH().OnWheels(item.tk)
-		local t = item.name .. ": " .. (n == 0 and "on no wheel yet." or ("on " .. n .. (n == 1 and " wheel." or " wheels.")))
-		if not Knows(item.tk) then t = t .. " You haven't learned it yet." end
-		return t
-	end,
-	menu = function(item)
-		local W = WH()
-		local r = { { text = "Put It On", label = true } }
-		for w = 1, W.COUNT do
-			local has = W.HasTotem(w, item.tk)
-			r[#r + 1] = { text = W.Name(w), selected = has, onClick = function()
-				if not has and #W.Cfg(w).totems >= W.MAX then
-					print("|cff0070ddShamanPower|r: " .. W.Name(w) .. " is full (12 totems).")
-					return false
-				end
-				W.SetTotem(w, item.tk, not has)
-				Redraw()
-				return false
-			end }
-		end
-		return r
-	end,
-	move = function() end,
-	dragOutOnly = true,
-	dropTargets = function() return { Row } end,
-	dropOut = function(item, target, cx, cy)
-		if target ~= Row or InCombatLockdown() then return end
-		local w, at = DropAt(cx, cy)
-		if not w then return end
-		if not WH().PlaceTotem(w, item.tk, at, nil) then
-			print("|cff0070ddShamanPower|r: " .. WH().Name(w) .. " is full (12 totems).")
-		end
-		Redraw()
-	end,
+	notReady = " You haven't learned it yet.",
 	group = function(item) return item.e end,
-	groupLabelWidth = GUTTER,
 	groupLabel = function(holder, e) Label(holder, string.upper(ELEM[e] or ""), nil) end,
-	locked = function() return InCombatLockdown() end,
-	onLocked = function()
-		print("|cff0070ddShamanPower|r: |cffe64a4aThe wheels can't change in combat - try again after the fight.|r")
-	end,
 })
 ns.CustomRows.wheelPool = Pool
-SP.TotemWheelRows = { wheels = Row, pool = Pool }   -- (the tests reach the rows here)
+
+-- ---------------------------------------------------------------------------
+-- (3.0.9.26, Diex1000 on Discord 12-07: "optionally spells or items too") YOUR SPELLS: your shaman spells by their
+-- spellbook tab (not passives, not totems); YOUR ITEMS: what you carry that has a use, your trinkets first
+-- ---------------------------------------------------------------------------
+Spells = NewPool({
+	caption = "|cff3FA9F5DRAG|r a spell up onto a wheel. It stays here too, so the same spell can go on as many wheels as"
+		.. " you like. A |cff3FD07Agreen line|r under a spell: it's on a wheel. |cff3FA9F5RIGHT-CLICK|r it to put it on"
+		.. " a wheel from a list.",
+	empty = "No spells to put on a wheel yet.",
+	list = function(out)
+		local W = WH()
+		if not (W and W.AllSpells) then return end
+		for _, s in ipairs(W.AllSpells()) do
+			out[#out + 1] = { key = "spell|" .. s.key, tk = s.key, tab = s.tab or "", name = s.name }
+		end
+	end,
+	notReady = " You haven't learned it yet.",
+	group = function(item) return item.tab end,
+	groupLabel = function(holder, tab) Label(holder, string.upper(tab or ""), nil) end,
+})
+ns.CustomRows.wheelSpells = Spells
+
+local ITEM_GROUPS = { equipped = "EQUIPPED", bags = "BAGS" }
+Items = NewPool({
+	caption = "|cff3FA9F5DRAG|r an item up onto a wheel: anything you carry that has a use, such as potions, your trinkets"
+		.. " or your hearthstone. It stays here too, so the same item can go on as many wheels as you like. A"
+		.. " |cff3FD07Agreen line|r under an item: it's on a wheel. |cff3FA9F5RIGHT-CLICK|r it to put it on a wheel"
+		.. " from a list.",
+	empty = "Nothing in your bags has a use right now. Potions, trinkets and the like show here.",
+	list = function(out)
+		local W = WH()
+		if not (W and W.AllItems) then return end
+		for _, it in ipairs(W.AllItems()) do
+			out[#out + 1] = { key = "item|" .. it.key, tk = it.key, where = it.equipped and "equipped" or "bags",
+				name = it.name }
+		end
+	end,
+	notReady = " It isn't in your bags right now.",
+	group = function(item) return item.where end,
+	groupLabel = function(holder, where) Label(holder, ITEM_GROUPS[where] or "", nil) end,
+})
+ns.CustomRows.wheelItems = Items
+SP.TotemWheelRows = { wheels = Row, pool = Pool, spells = Spells, items = Items }   -- (the tests reach the rows here)
+
+-- (3.0.9.26) an added wheel's key box (Keys, and General > Keybinds), as Wheels 1-4 have (Widgets.lua KEYBOXES);
+-- the module calls this whenever its wheels change
+function SP.TotemWheelKeyBoxes()
+	local W = WH()
+	if not (W and W.Ids and ns.KeyBoxRow) then return end
+	for _, w in ipairs(W.Ids()) do
+		if w > W.COUNT then
+			ns.KeyBoxRow("wheel" .. w, { action = W.Action(w),
+				label = function() return W.Name(w) end,
+				tip = "Hold this key to open the wheel, move toward a totem and let go. Its totems: Bars > Totem Wheel." })
+		end
+	end
+end
+SP.TotemWheelKeyBoxes()
+
+-- (3.0.9.26) Your Spells and Your Items follow what you learn and carry: drawn again while they're on screen, out of
+-- a fight (nothing runs while the page is closed)
+do
+	local watch = CreateFrame("Frame")
+	watch:RegisterEvent("SPELLS_CHANGED")
+	watch:RegisterEvent("BAG_UPDATE_DELAYED")
+	watch:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
+	watch:SetScript("OnEvent", function()
+		if InCombatLockdown() then return end
+		local shown = (Spells.frame and Spells.frame:IsVisible()) or (Items.frame and Items.frame:IsVisible())
+		if shown then Redraw() end
+	end)
+end
 
 -- ---------------------------------------------------------------------------
 -- LOOK: picked by picture. Each card is a small wheel drawn from the ring's own pieces (the dark disc, the totems,
@@ -296,7 +459,16 @@ local GROUPS = {
 		{ "logoname", "Logo + Name", "The ShamanPower logo, the wheel's name under it (the totem's while you point at one)." },
 		{ "logo", "Logo Only", "Just the ShamanPower logo." },
 		{ "name", "Name Only", "The wheel's name (the totem's while you point at one)." } } },
+	-- (3.0.9.26, @goatgoat944 on YouTube 12-29: "tool tips on the totem wheels when selecting or atleast an option to
+	-- name the totems"; mockup A148) both off to start
+	{ key = "tips", label = "TOOLTIPS", choices = {
+		{ "off", "No Tooltips", "Only the name in the middle while you point at a totem, as before." },
+		{ "on", "Show Tooltips", "The game's own tooltip beside the totem you point at: the one its totem bar button shows." } } },
+	{ key = "names", label = "TOTEM NAMES", choices = {
+		{ "off", "No Names", "Just the icons round the ring, as before." },
+		{ "on", "Show Totem Names", "Every totem's name under its icon, so you can read them all at once." } } },
 }
+local ONOFF = { tips = true, names = true }   -- (these two groups store on / off)
 local CARD_W, PIC, CARD_H = 168, 128, 162
 local function BgKey()
 	local op = tonumber(WH().Look("opacity")) or 0.5
@@ -306,7 +478,7 @@ end
 -- the totems a card shows: the first wheel's (or any wheel's), else the first six you have
 local function CardTotems()
 	local W = WH()
-	for w = 1, W.COUNT do
+	for _, w in ipairs(W.Ids()) do
 		local t = W.Cfg(w).totems
 		if #t > 0 then return t, W.Name(w) end
 	end
@@ -351,19 +523,44 @@ local function MakeMini(parent)
 	SP:SetSPFont(m.name, "labels", math.max(10, math.floor(PIC * 0.08)), "")
 	m.name:SetWidth(PIC * 0.6)
 	m.name:SetWordWrap(false)
+	-- (3.0.9.26, mockup A148) Show Totem Names: a name under each icon, as the ring's (smaller); Show Tooltips: a small
+	-- picture of the game's tooltip by the totem pointed at (its title in white, its words in the tooltip's gold)
+	for _, b in ipairs(m.icons) do
+		b.label = b:CreateFontString(nil, "OVERLAY")
+		SP:SetSPFont(b.label, "labels", 7, "OUTLINE")
+		b.label:SetPoint("TOP", b, "BOTTOM", 0, -1)
+		b.label:SetJustifyH("CENTER")
+		b.label:SetWordWrap(true)
+	end
+	m.tip = CreateFrame("Frame", nil, m)
+	m.tip:SetSize(48, 24)
+	m.tip:SetFrameLevel(m:GetFrameLevel() + 8)
+	local tbg = m.tip:CreateTexture(nil, "BACKGROUND")
+	tbg:SetAllPoints(m.tip)
+	tbg:SetColorTexture(0, 0, 0, 0.9)
+	Core:MakeBorder(m.tip, "border", 1)
+	m.tip.lines = {}
+	for li, spec in ipairs({ { 30, 1, 1, 1 }, { 40, 1, 0.82, 0 }, { 34, 1, 0.82, 0 } }) do
+		local t = m.tip:CreateTexture(nil, "ARTWORK")
+		t:SetSize(spec[1], 2)
+		t:SetPoint("TOPLEFT", m.tip, "TOPLEFT", 4, -4 - (li - 1) * 6)
+		t:SetColorTexture(spec[2], spec[3], spec[4], 1)
+	end
 	return m
 end
-local function PaintMini(m, bgA, point, circle, middle, showName)
+local function PaintMini(m, bgA, point, circle, middle, showName, tips, names)
 	local W = WH()
 	local blue = W.BLUE
 	m.disc:SetVertexColor(0.06, 0.09, 0.15, bgA)
 	m.disc:SetShown(bgA > 0)
 	local list, wheelName = CardTotems()
-	local n = math.min(6, #list)
+	local n = math.min(names and 4 or 6, #list)   -- (names: four, so they have room, as the ring makes room)
 	local r, ic = PIC * 0.36, PIC * 0.2
+	if names then r, ic = PIC * 0.38, PIC * 0.16 end
 	for k, b in ipairs(m.icons) do
 		if k <= n then
 			local th = math.rad(90 - (k - 1) * 360 / n)
+			if names then th = math.rad(45 - (k - 1) * 360 / n) end   -- (on the diagonals: the names clear the middle)
 			b:SetSize(ic, ic)
 			b:ClearAllPoints()
 			b:SetPoint("CENTER", m, "CENTER", r * math.cos(th), r * math.sin(th))
@@ -374,11 +571,18 @@ local function PaintMini(m, bgA, point, circle, middle, showName)
 			b.tex:SetDesaturated(dim and true or false)
 			if dim then b.tex:SetVertexColor(0.7, 0.7, 0.7) else b.tex:SetVertexColor(1, 1, 1) end
 			b:SetAlpha(dim and 0.6 or 1)
+			b.label:SetWidth(ic + 22)
+			b.label:SetText(TotemName(list[k]))
+			if on then b.label:SetTextColor(1, 1, 1) else b.label:SetTextColor(0.85, 0.85, 0.85) end
+			b.label:SetShown(names and true or false)
 			b:Show()
 		else
 			b:Hide()
 		end
 	end
+	m.tip:ClearAllPoints()
+	if n >= 2 then m.tip:SetPoint("BOTTOM", m.icons[2], "TOP", 0, 3) end
+	m.tip:SetShown((tips and n >= 2) and true or false)
 	m.ring:SetVertexColor(blue[1], blue[2], blue[3], 1)
 	m.ring:SetShown(circle == "circle")
 	m.fill:SetShown(circle == "circle")
@@ -444,6 +648,7 @@ function Look:Build(body)
 				if self.off then return end
 				local W = WH()
 				if self.group == "bg" then W.SetLook("opacity", BG_PRESETS[self.choice])
+				elseif ONOFF[self.group] then W.SetLook(self.group, self.choice == "on")
 				else W.SetLook(self.group, self.choice) end
 				Look:Paint()
 			end)
@@ -460,6 +665,8 @@ function Look:Paint()
 	if not f then return end
 	local W = WH()
 	local cur = { bg = BgKey(), point = W.Look("point"), circle = W.Look("circle"), middle = W.Look("middle") }
+	if W.Look("tips") == true then cur.tips = "on" else cur.tips = "off" end
+	if W.Look("names") == true then cur.names = "on" else cur.names = "off" end
 	local op = tonumber(W.Look("opacity")) or 0.5
 	for _, card in ipairs(f.cards) do
 		local g, c = card.group, card.choice
@@ -468,7 +675,11 @@ function Look:Paint()
 		local point = (g == "point") and c or cur.point
 		local circle = (g == "circle") and c or cur.circle
 		local middle = (g == "middle") and c or cur.middle
-		PaintMini(card.mini, bgA, point, circle, middle, g == "middle" or g == "circle")
+		-- (3.0.9.26) each of the two new groups' pictures shows only its own choice
+		local tips = g == "tips" and c == "on"
+		local names = g == "names" and c == "on"
+		PaintMini(card.mini, bgA, point, circle, middle, g == "middle" or g == "circle" or g == "tips" or g == "names",
+			tips, names)
 		local sel = cur[g] == c
 		card.sel:SetShown(sel)
 		card.text:SetFontObject(sel and Core.fonts.row or Core.fonts.rowDim)

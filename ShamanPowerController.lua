@@ -455,6 +455,7 @@ local function Build()
 	header = CreateFrame("Frame", "ShamanPowerControllerHeader", UIParent, "SecureHandlerBaseTemplate")
 	C.frame, C.header = bar, header
 	for _, key in ipairs(C.KEYS) do MakeSlot(key) end
+	if SP.TownHoverFramesChanged then SP:TownHoverFramesChanged() end   -- (3.0.9.26) Out Of The Way's Mouse Over hooks them
 	return true
 end
 

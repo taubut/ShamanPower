@@ -452,7 +452,7 @@ SP.THEME_MODULES = {
 		{ id = "mod.reactive-boxes", label = "Alert Icons", box = true, palette = true, roles = {
 			Role("1", "Earth (Tremor)", "element", 1),
 			Role("3", "Water (Cleansing)", "element", 3) },
-		  note = "The totem icon on each alert. ShamanPower Minimal draws it as a flat element box." },
+		  note = "The totem icon on each alert and on the Reactive Totems Bar. ShamanPower Minimal draws it as a flat element box." },
 	} },
 	{ key = "readyreminders", label = "Ready Reminders", spots = {
 		{ id = "mod.readyreminders", label = "Border", settingBacked = true, roles = {
@@ -1340,7 +1340,9 @@ SP.ThemeChangedThisSession = false
 -- the colors every page has (LOOK.CaptureColors, after RESET_COLOR_KEYS).
 local LOOK = {
 	theme = { "borders", "bordersFlyouts", "bordersCooldown", "bordersCooldownFlyouts", "borderSize", "borderSizeFlyouts",
-		"borderSizeCooldown", "borderSizeCooldownFlyouts", "classColors", "showAs" },
+		"borderSizeCooldown", "borderSizeCooldownFlyouts", "classColors", "showAs",
+		-- (3.0.9.26) Icon Border Sides: true = that side left out (nil = drawn, today's look)
+		"borderOffTop", "borderOffBottom", "borderOffLeft", "borderOffRight" },
 	opt = { "barTexture", "dotShape", "dotGem", "glowShape", "procGlowOut", "frameEdge", "iconShape", "iconShapeCooldown",
 		"iconShapeReady", "iconShapeSplit", "iconBordersSquare", "iconDark", "iconDarkCooldown", "iconDarkReady", "durationBarBackground",
 		-- the Mana Bar's looks (3.0.9.20, ShamanPowerManaBar.lua; nil = its default look; its Shape 3.0.9.22)
@@ -1361,6 +1363,7 @@ end
 LOOK.SHIELD_PER = {}
 for _, sh in ipairs({ "LS", "WS", "ES" }) do
 	LOOK.SHIELD_PER[#LOOK.SHIELD_PER + 1] = "barTexture" .. sh
+	LOOK.SHIELD_PER[#LOOK.SHIELD_PER + 1] = "orbCurve" .. sh   -- (3.0.9.26) each shield's Orb Curve (0-1, nil = straight)
 	for _, part in ipairs({ "", "Direction", "Color1", "Color2", "Fade" }) do LOOK.SHIELD_PER[#LOOK.SHIELD_PER + 1] = "chargeGradient" .. sh .. part end
 end
 for _, k in ipairs(LOOK.SHIELD_PER) do LOOK.shield[#LOOK.shield + 1] = k end
@@ -1453,7 +1456,64 @@ local BORDER_SIZE = { [1] = true, [3] = true, [4] = true, [5] = true, [6] = true
 local THEME_FIELDS = { palette = PALETTE_KEY, shield = SHIELD_KEY, showAs = SHOWAS_KEY, classColors = CLASS_SET_KEY,
 	borders = { [true] = true }, bordersFlyouts = { [true] = true }, bordersCooldown = { [true] = true },
 	borderSize = BORDER_SIZE, borderSizeFlyouts = BORDER_SIZE, borderSizeCooldown = BORDER_SIZE,
-	bordersCooldownFlyouts = { [true] = true }, borderSizeCooldownFlyouts = BORDER_SIZE }
+	bordersCooldownFlyouts = { [true] = true }, borderSizeCooldownFlyouts = BORDER_SIZE,
+	borderOffTop = { [true] = true }, borderOffBottom = { [true] = true }, borderOffLeft = { [true] = true },
+	borderOffRight = { [true] = true } }
+
+-- (3.0.9.26, Raylan on Discord 12-10: "Right now you have double the borders between the different totems") Icon
+-- Border Sides (Appearance > Colors & Borders, under Colored Icon Borders): each side of the edges round the
+-- icons can be left out: the element-colored borders, the Dark Icons edge, the icon picture's own dark frame on
+-- Square, and the black edge round a ShamanPower Minimal box, on every bar and flyout that draws them (Ready
+-- Reminders keep theirs). 1 top, 2 bottom, 3 left, 4 right, the order every set of edges is made in. One setting
+-- for all of them; nil = drawn (today's look).
+SP.BORDER_SIDE_FIELDS = { "borderOffTop", "borderOffBottom", "borderOffLeft", "borderOffRight" }
+function SP:ThemeBorderSideOn(i)
+	local t = T()
+	local field = SP.BORDER_SIDE_FIELDS[i]
+	return not (t and field and t[field] == true)
+end
+-- the sides turned off as one number (1 top, 2 bottom, 4 left, 8 right; 0 = every side drawn)
+function SP:ThemeBorderSidesOff()
+	local t = T()
+	if not t then return 0 end
+	local n = 0
+	if t.borderOffTop == true then n = n + 1 end
+	if t.borderOffBottom == true then n = n + 2 end
+	if t.borderOffLeft == true then n = n + 4 end
+	if t.borderOffRight == true then n = n + 8 end
+	return n
+end
+-- the sides mean something right now: a bar draws a square-sided edge round its icons. Round a Rounded or Circle
+-- icon every edge is a ring, which keeps every side; Compact, Grid and Blizzard's Totem Bar draw none of these
+-- on the totem bar.
+function SP:ThemeBorderSidesApply()
+	local o, t = SP.opt, T()
+	if type(o) ~= "table" then return false end
+	local borders = t and t.borders == true
+	local function round(shape) return shape == "rounded" or shape == "circle" end
+	-- the totem bar: Square shows the picture's own frame (or a Minimal box's black edge); Flat only Dark Icons or
+	-- the borders
+	local styleNone = (SP.CompactActive and SP:CompactActive()) or (SP.GridActive and SP:GridActive())
+		or (SP.UsingBlizzardTotemBar and SP:UsingBlizzardTotemBar())
+	if not styleNone then
+		local shape = SP.IconShapeOf and SP:IconShapeOf("totem")
+		if shape == nil then return true end
+		if not round(shape) then
+			if (SP.IconDarkOf and SP:IconDarkOf("totem")) or borders then return true end
+		elseif borders and SP.BorderRingFile and SP:BorderRingFile("totem") == nil then
+			return true   -- (Keep Borders Square)
+		end
+	end
+	-- the cooldown bar: its icons are already cut inside their frame
+	if not o.showCooldownBar then return false end
+	local cdBorders = borders and t.bordersCooldown == true
+	local shape = SP.IconShapeOf and SP:IconShapeOf("cooldown")
+	if not round(shape) then
+		if (SP.IconDarkOf and SP:IconDarkOf("cooldown")) or cdBorders then return true end
+		return shape ~= "flat" and SP.ThemeBoxed and SP:ThemeBoxed("cd.boxes") and true or false
+	end
+	return cdBorders and SP.BorderRingFile and SP:BorderRingFile("cooldown") == nil or false
+end
 
 local function CleanCustom(v)
 	if type(v) ~= "table" then return nil end
@@ -1749,6 +1809,7 @@ function SP:ResetAllColorsToDefault(everything)
 		t.borders, t.bordersFlyouts, t.bordersCooldown, t.showAs = nil, nil, nil, nil
 		t.borderSize, t.borderSizeFlyouts, t.borderSizeCooldown = nil, nil, nil
 		t.bordersCooldownFlyouts, t.borderSizeCooldownFlyouts = nil, nil
+		t.borderOffTop, t.borderOffBottom, t.borderOffLeft, t.borderOffRight = nil, nil, nil, nil
 		t.custom, t.snapshot, t.written, t.applied = nil, nil, nil, nil
 		-- Standard is every default: so are the settings a theme writes (the texture ...)
 		Cards.Entries(function(_, e)
@@ -1876,6 +1937,16 @@ for _, name in ipairs({ "iconSize", "opacity", "fontSize", "fontOutline", "hideB
 	"showDebuffName", "showDebuffIcon", "showTotemName" }) do   -- (the glow is an effect: never a theme's)
 	for _, id in ipairs({ "fear", "poison", "disease" }) do
 		Cards.ADDED["e.mod.reactive." .. name .. "." .. id] = Cards.InheritedSweepDirection
+	end
+end
+-- the Reactive Totems Bar's lights (3.0.9.26; ShamanPower_ReactiveTotems registers them on mod.reactive): a theme
+-- saved before had none, so it puts each back on how it starts
+for _, name in ipairs({ "rgb", "color", "border", "debuffIcon" }) do
+	for _, id in ipairs({ "fear", "poison", "disease" }) do
+		Cards.ADDED["e.mod.reactive.barLit." .. name .. "." .. id] = function()
+			if SP.ReactiveBarLitDefault then return SP:ReactiveBarLitDefault(name) end
+			return nil
+		end
 	end
 end
 Cards.TREMOR_GLOW = { r = 1, g = 0.8, b = 0 }
@@ -2262,6 +2333,8 @@ function Cards.Migrate()
 				Cards.ADDED["e.mod.readyreminders.oomColor." .. entry.key] = Cards.InheritedSweepDirection
 				Cards.ADDED["e.mod.readyreminders.oomGlowColor." .. entry.key] = Cards.InheritedSweepDirection
 			end
+			-- (3.0.9.26) a totem's Time Left color, the same way
+			if entry.totem then Cards.ADDED["e.mod.readyreminders.totemColorOwn." .. entry.key] = Cards.InheritedSweepDirection end
 		end
 		Cards.addedReadyDirections = true
 	end
@@ -2440,6 +2513,7 @@ function Cards.Kinds()
 		for _, sh in ipairs({ "LS", "WS", "ES" }) do
 			local g = "sc.chargeGradient" .. sh
 			K["sc.barTexture" .. sh] = s()
+			K["sc.orbCurve" .. sh] = { "f" }   -- (3.0.9.26) Orb Curve
 			K[g], K[g .. "Direction"] = s(Cards.KeysOf(SP.GRADIENTS)), s(dirs)
 			K[g .. "Color1"], K[g .. "Color2"], K[g .. "Fade"] = { "c" }, { "c" }, { "f" }
 		end
@@ -2637,6 +2711,8 @@ Cards.LABEL = {
 	["t.bordersCooldown"] = "Element-Colored Borders", ["t.bordersCooldownFlyouts"] = "Element-Colored Borders",
 	["t.borderSize"] = "Border Size", ["t.borderSizeFlyouts"] = "Border Size", ["t.borderSizeCooldown"] = "Border Size",
 	["t.borderSizeCooldownFlyouts"] = "Border Size",
+	["t.borderOffTop"] = "Icon Border Sides", ["t.borderOffBottom"] = "Icon Border Sides",
+	["t.borderOffLeft"] = "Icon Border Sides", ["t.borderOffRight"] = "Icon Border Sides",
 	["o.barTexture"] = "Bar Texture", ["o.dotShape"] = "Dot Shape", ["o.dotGem"] = "Gem Dot Finish", ["o.glowShape"] = "Glow Shape", ["o.procGlowOut"] = "Proc Glow Thickness",
 	["o.frameEdge"] = "Frame Edge", ["o.iconShape"] = "Icon Shape", ["o.iconShapeCooldown"] = "Icon Shape (Cooldown Bar)",
 	["o.iconShapeReady"] = "Icon Shape (Ready Reminders)", ["o.iconBordersSquare"] = "Keep Borders Square",
@@ -2668,6 +2744,8 @@ Cards.LABEL = {
 	["sc.goneGlowThickES"] = "Earth Shield Proc Glow Thickness",
 	["sc.barTextureLS"] = "Lightning Shield Charge Bar Texture", ["sc.barTextureWS"] = "Water Shield Charge Bar Texture",
 	["sc.barTextureES"] = "Earth Shield Charge Bar Texture",
+	["sc.orbCurveLS"] = "Lightning Shield Orb Curve", ["sc.orbCurveWS"] = "Water Shield Orb Curve",   -- (3.0.9.26)
+	["sc.orbCurveES"] = "Earth Shield Orb Curve",
 	["rr.rangeColor"] = "Ready Reminders Out of Range Color",
 	["rr.buffEdgeColor"] = "Ready Reminders Buff Edge Color",
 	["rr.resetColor"] = "Ready Reminders Reset Burst Color",

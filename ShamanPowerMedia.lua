@@ -199,9 +199,143 @@ function SP:RemoveCustomSound(index)
 	return true
 end
 
+-- ============================================================================
+-- (3.0.9.26, Xuei on Discord 12-02: "custom images for the windfury proc icon") Your Pictures: the player's own picture
+-- files, the way Custom Sounds works: a folder of their own beside ShamanPower's (ShamanPower_MyPictures; an update
+-- never touches it), each added once by its file name under the name they choose (Windfury Proc's page, Icon: Your
+-- Own Picture, ShamanPowerOptions.lua). Kept account-wide (db.global.customPictures = { { file = , name = }, ... }).
+-- The game draws .tga and .blp pictures from an addon folder (ShamanPower's own pictures are .tga); it sees a new
+-- file only from the game's next start. C_UIFileAsset.IsKnownFile says whether a file is there (both clients' API;
+-- measured on Forever for sounds 11-25); it never reads the picture, so a file it can't draw would still count as
+-- there: only .tga and .blp are taken (other picture types are not proven to draw: never a blank square on a proc),
+-- and a picture is shown only once its file is found.
+-- ============================================================================
+SP.CUSTOM_PICTURE_DIR = "Interface\\AddOns\\ShamanPower_MyPictures\\"
+local PICTURE_EXTS = { ".tga", ".blp" }
+local OTHER_PICTURES = { png = true, jpg = true, jpeg = true, bmp = true, gif = true, webp = true, dds = true, tif = true, tiff = true }
+
+-- what the player typed (a file name, a name without .tga, or the whole path from Explorer) -> the file name inside
+-- the folder (subfolders kept, "\" between them)
+function SP:CustomPictureFile(typed)
+	local f = trim(typed):gsub("/", "\\"):gsub("^\"", ""):gsub("\"$", "")
+	local at = f:lower():find("shamanpower_mypictures\\", 1, true)
+	if at then f = f:sub(at + #"shamanpower_mypictures\\") end
+	return (f:gsub("^\\+", ""))
+end
+
+-- the name it goes by when none is typed: the file's own name, without folders or its ending (.tga, .blp ...)
+function SP:CustomPictureDefaultName(file)
+	local base = tostring(file or ""):match("([^\\]+)$") or ""
+	return (base:gsub("%.%w+$", ""))
+end
+
+-- true: the file is there; false: it isn't; nil: can't tell (no way to ask on this client)
+local function pictureKnown(path)
+	if not (fileAsset and fileAsset.IsKnownFile) then return nil end
+	local ok, known = pcall(fileAsset.IsKnownFile, path)
+	if not ok then return nil end
+	return known == true
+end
+
+-- the file's ending, lower case: "tga" / "blp"; "other" (a picture type that isn't taken); nil (none, or not a picture's)
+local function pictureEnding(file)
+	local ext = tostring(file or ""):match("%.(%w+)$")
+	ext = ext and ext:lower()
+	if ext == "tga" or ext == "blp" then return ext end
+	if ext and OTHER_PICTURES[ext] then return "other" end
+	return nil
+end
+
+-- the full path of an entry's file and whether it's there (a name typed with no ending tries .tga, then .blp)
+function SP:CustomPictureFind(file)
+	local base = SP.CUSTOM_PICTURE_DIR .. file
+	local ending = pictureEnding(file)
+	if ending == "other" then return base, false end
+	if ending then return base, pictureKnown(base) end
+	local unknown
+	for _, ext in ipairs(PICTURE_EXTS) do
+		local found = pictureKnown(base .. ext)
+		if found then return base .. ext, true end
+		if found == nil then unknown = true end
+	end
+	if unknown then return base .. PICTURE_EXTS[1], nil end
+	return base .. PICTURE_EXTS[1], false
+end
+
+local function pictures()
+	local g = SP.db and SP.db.global
+	if not g then return nil end
+	g.customPictures = g.customPictures or {}
+	return g.customPictures
+end
+function SP:CustomPictures() return pictures() or {} end
+
+-- each picture's state this session ("found", "missing", "unknown": can't tell) and its full path, by name; read
+-- once at login and when one is added, so a proc in a fight only looks it up
+SP.customPictureState = SP.customPictureState or {}
+local picturePath = {}
+
+local function checkPicture(e)
+	local path, found = SP:CustomPictureFind(e.file)
+	local state = "unknown"
+	if found == true then state = "found" elseif found == false then state = "missing" end
+	SP.customPictureState[e.name] = state
+	picturePath[e.name] = path
+	return state
+end
+
+function SP:CheckCustomPictures()
+	local L = pictures()
+	if not L then return end
+	for _, e in ipairs(L) do
+		if type(e) == "table" and type(e.file) == "string" and type(e.name) == "string" then checkPicture(e) end
+	end
+end
+
+-- a picture's full path by its name; nil: no such picture, or its file isn't found (never a blank square)
+function SP:CustomPicturePath(name)
+	if type(name) ~= "string" then return nil end
+	if SP.customPictureState[name] ~= "found" then return nil end
+	return picturePath[name]
+end
+
+-- Add Picture: true, its state; or false and why (said in the player's words)
+function SP:AddCustomPicture(typedFile, typedName)
+	local L = pictures()
+	if not L then return false, "Your settings aren't loaded yet." end
+	local file = self:CustomPictureFile(typedFile)
+	if file == "" then return false, "Type the picture's file name first, like wolf.tga." end
+	if pictureEnding(file) == "other" then
+		return false, "ShamanPower takes .tga and .blp pictures. Save it as .tga and add it again."
+	end
+	local name = trim(typedName)
+	if name == "" then name = self:CustomPictureDefaultName(file) end
+	if name == "" then return false, "Type a name for the picture." end
+	for _, e in ipairs(L) do
+		if type(e) == "table" and type(e.name) == "string" and e.name:lower() == name:lower() then
+			return false, "You already have a picture called " .. e.name .. "."
+		end
+	end
+	local e = { file = file, name = name }
+	L[#L + 1] = e
+	return true, checkPicture(e)
+end
+
+-- Remove: gone from the list (the file in the folder stays)
+function SP:RemoveCustomPicture(index)
+	local L = pictures()
+	local e = L and L[index]
+	if not e then return false end
+	table.remove(L, index)
+	SP.customPictureState[e.name] = nil
+	picturePath[e.name] = nil
+	return true
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(self)
 	self:UnregisterEvent("PLAYER_LOGIN")
 	SP:RegisterCustomSounds()
+	SP:CheckCustomPictures()
 end)

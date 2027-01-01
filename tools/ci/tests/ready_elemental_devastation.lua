@@ -8,7 +8,7 @@ local W = __sim.W
 local e, rowAfter
 for _, x in ipairs(SP.ReadyReminderSpells or {}) do
 	if x.key == "elementaldevastation" then e = x
-	elseif e and not (x.besideShield or x.proc or x.shield or x.custom or x.races or x.combo) then rowAfter = x.key end
+	elseif e and not (x.besideShield or x.proc or x.shield or x.custom or x.races or x.combo or x.totem) then rowAfter = x.key end   -- (3.0.9.26: the totems' row is their own)
 end
 check("Elemental Devastation is in the catalog", e ~= nil and e.proc ~= nil)
 check("after every older spell: nothing after it joins the spells' row", rowAfter == nil, tostring(rowAfter))

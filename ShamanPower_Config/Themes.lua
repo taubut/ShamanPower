@@ -465,7 +465,7 @@ local function CdBorder(s, spot, role)
 		end
 		PaintEdges(e, r, g, b)
 	end
-	for i = 1, 4 do e[i]:SetShown(on) end
+	for i = 1, 4 do e[i]:SetShown(on and SP:ThemeBorderSideOn(i)) end   -- (Icon Border Sides, as the real bar)
 end
 
 -- an empty choice / unassigned slot: faded totem art, or (ShamanPower Minimal)
@@ -592,7 +592,7 @@ DRAW.totembar = function(st)
 			BoxSlot(slots[e], spot, e, I.totems[e], CODES[e])
 			local on = SP:ThemeField("borders") == true
 			if on then PaintEdges(borders[e], SP:ThemeElement("tb.boxes", e)) end
-			for i = 1, 4 do borders[e][i]:SetShown(on) end
+			for i = 1, 4 do borders[e][i]:SetShown(on and SP:ThemeBorderSideOn(i)) end   -- (Icon Border Sides, as the real bar)
 			SetBar(bars[e], FILL[e], RGB("tb.duration", e))
 		end
 		PaintEdges(ring, RGB("tb.overlay-border", 1))
@@ -623,7 +623,7 @@ DRAW.totembar = function(st)
 		local flyOn = SP:ThemeField("borders") == true and SP:ThemeField("bordersFlyouts") == true
 		for k = 1, 2 do   -- (not the Empty choice)
 			if flyOn then PaintEdges(flyBorders[k], SP:ThemeElement("tb.flyout-boxes", 3)) end
-			for i = 1, 4 do flyBorders[k][i]:SetShown(flyOn) end
+			for i = 1, 4 do flyBorders[k][i]:SetShown(flyOn and SP:ThemeBorderSideOn(i)) end
 		end
 	end
 end
@@ -1293,6 +1293,11 @@ local BLOCKS = {
 	cooldownBorders = { label = "Also on the Cooldown Bar", search = "Cooldown Bar Border Size",
 		desc = "Gives every button on the cooldown bar a border in the color of what it shows: shields in your Shield Colors,"
 			.. " weapon imbues and element spells in their element color, other spells in the logo blue." },
+	-- (3.0.9.26, Raylan) the same rows as Appearance > Colors & Borders > Icon Border Sides
+	borderSides = { label = "Icon Border Sides", search = "Top Bottom Left Right Dark Icons",
+		desc = "Turn a side off to leave it out of the edge around each icon on the totem bar, the cooldown bar and their"
+			.. " flyouts: the colored border, the Dark Icons edge and the icon's own dark frame. Where two icons meet, turning off"
+			.. " Right (or Bottom on a vertical bar) leaves one line between them." },
 	classColors = { label = "Class Colors", search = "Gem Dot Finish party dots coverage dots class",
 		desc = "The class colors of the party dots and the Totem Coverage dots." },
 	shields = { label = "Shield Colors" },
@@ -2501,7 +2506,20 @@ for which = 1, 3 do
 		-- Earth Shield: Anniversary only (WoW: Forever has none)
 		shown = function() return ShieldBarShown(which) and (which < 3 or not SPCompat.FOREVER) end,
 		get = function() return SP.GetShieldLook and SP:GetShieldLook(which) or "bar" end,
-		set = function(k) if SP.SetShieldLook then SP:SetShieldLook(which, k) end end }
+		set = function(k) if SP.SetShieldLook then SP:SetShieldLook(which, k) end end,
+		-- (3.0.9.26, f8) Orb Curve: the same setting as on Shield Charges (each shield's menu), while orbs are picked
+		extra = function(y, W)
+			if not (SP.ShieldOpt and SP.SetShieldOpt) or (SP:GetShieldLook(which) or "bar") == "bar" then return y end
+			local _, h = Widgets:Slider(page.body, {
+				label = "Orb Curve", x = 0, y = y, width = W, min = 0, max = 1, step = 0.01, isPercent = true,
+				desc = "Bends the orbs into an arc: 0% is the straight row, 100% a half circle, each orb turning with the curve."
+					.. " The same setting as on Shield Charges (each shield's menu).",
+				get = function() return SP:ShieldOpt(SHIELD_KEY[which], "curve") or 0 end,
+				set = function(v) SP:SetShieldOpt(SHIELD_KEY[which], "curve", v) end,
+				onChanged = PageChanged,
+			})
+			return y + h + 10
+		end }
 end
 -- Shield Charges' own gradient and colors (never Bar Gradient's): the same
 -- settings as Colors & Gradient on Shield Charges
@@ -3444,6 +3462,7 @@ function Page.Search(_, query)
 	Include("classColors", classParts)
 	if SP:ThemeField("borders") == true then Include("flyoutBorders"); Include("cooldownBorders") end
 	if SP:ThemeField("borders") == true and SP:ThemeField("bordersCooldown") == true then Include("cooldownFlyoutBorders") end
+	if SP:ThemeBorderSidesApply() then Include("borderSides") end
 
 	local spots, shieldUses = {}, {}
 	for _, mod in ipairs(SP.THEME_MODULES) do
@@ -3542,6 +3561,7 @@ LayoutSig = function()
 	local parts = { SP:ThemeGlobal() == "minimal" and "m" or "-", SP:ThemeField("borders") == true and "b" or "-",
 		SP:ThemeField("bordersFlyouts") == true and "f" or "-", SP:ThemeField("bordersCooldown") == true and "c" or "-",
 		SP:ThemeField("bordersCooldownFlyouts") == true and "g" or "-",
+		SP:ThemeBorderSidesApply() and "e" or "-",   -- Icon Border Sides come and go with the square borders
 		CustomCardShown() and "c" or "-", TC.CardsSig(),
 		-- the rows under the gradient cards come and go with the style picked
 		o.barGradient or "-", o.barGradientColor1 and "1" or "0", o.outlineGradient or "-", o.outlineGradientColor1 and "1" or "0",
@@ -3741,6 +3761,29 @@ function Page.Render(_, body, W, onChanged, selection, startY)
 			if SP:ThemeField("bordersCooldownFlyouts") == true then
 				BorderSize("borderSizeCooldownFlyouts", "Cooldown Bar Flyout Border Size", "the cooldown bar's flyouts")
 			end
+		end
+	end
+	-- (3.0.9.26, Raylan) Icon Border Sides: each side of the edge around the icons (colored or dark), two to a line,
+	-- while a bar draws a square edge (the same rows as Appearance > Colors & Borders)
+	if SP:ThemeBorderSidesApply() and Includes("borderSides") then
+		y = y + Header(BLOCKS.borderSides.label, y, W)
+		local _, dh = Widgets:Description(body, { text = BLOCKS.borderSides.desc, x = 0, y = y, width = W })
+		y = y + dh
+		local colW = floor((W - 12) / 2)
+		local SIDES = { "Top", "Bottom", "Left", "Right" }
+		local lineH = 0
+		for i = 1, 4 do
+			local col = (i - 1) % 2
+			local _, sh = Widgets:Toggle(body, {
+				label = SIDES[i], x = col * (colW + 12), y = y, width = colW,
+				desc = "Draws the " .. SIDES[i]:lower() .. " side of the edge around each icon, colored or dark. Rounded and Circle"
+					.. " icons keep their whole ring unless Keep Borders Square is on.",
+				get = function() return SP:ThemeBorderSideOn(i) end,
+				set = function(v) SP:SetThemeField(SP.BORDER_SIDE_FIELDS[i], (not v) or nil) end,
+				onChanged = PageChanged,
+			})
+			lineH = max(lineH, sh)
+			if col == 1 then y = y + lineH + 6; lineH = 0 end
 		end
 	end
 	if Includes("classColors") then

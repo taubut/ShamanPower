@@ -515,11 +515,28 @@ local function ShapeKindOf(spot)
 	return k or nil
 end
 local SHAPE_INNER = { "box", "tint", "shade" }
-local function ShapeSkin(s, shape)
-	if s.shapeOn == shape then return end
-	s.shapeOn = shape
+-- (3.0.9.26, Raylan) sides: Icon Border Sides turned off (1 top, 2 bottom, 4 left, 8 right; 0 = every side, as
+-- before): a square box loses its 1 px black edge on each of them
+local function ShapeSkin(s, shape, sides)
+	sides = sides or 0
+	if s.shapeOn == shape and (s.sidesOn or 0) == sides then return end
+	s.shapeOn, s.sidesOn = shape, sides
 	local d = (shape == "flat") and 0 or 1
-	Inset(s.box, s.icon, d); Inset(s.tint, s.icon, d); Inset(s.shade, s.icon, d)
+	if sides == 0 then
+		Inset(s.box, s.icon, d); Inset(s.tint, s.icon, d); Inset(s.shade, s.icon, d)
+	else
+		local top, bottom, left, right = d, d, d, d
+		if sides % 2 == 1 then top = 0 end
+		if math.floor(sides / 2) % 2 == 1 then bottom = 0 end
+		if math.floor(sides / 4) % 2 == 1 then left = 0 end
+		if sides >= 8 then right = 0 end
+		for i = 1, #SHAPE_INNER do
+			local t = s[SHAPE_INNER[i]]
+			t:ClearAllPoints()
+			t:SetPoint("TOPLEFT", s.icon, "TOPLEFT", left, -top)
+			t:SetPoint("BOTTOMRIGHT", s.icon, "BOTTOMRIGHT", -right, bottom)
+		end
+	end
 	if s.masked then
 		s.base:RemoveMaskTexture(s.maskOut)
 		for i = 1, #SHAPE_INNER do s[SHAPE_INNER[i]]:RemoveMaskTexture(s.maskIn) end
@@ -597,6 +614,57 @@ local function HideSkin(s)
 	if s.iconMasked then s.icon:RemoveMaskTexture(s.maskOut); s.iconMasked = nil end
 	s.shapeOn = false   -- the next paint puts the shape back
 	s.kFile = false   -- the next paint starts over
+end
+
+-- ---- an icon's own tint (3.0.9.26) ---------------------------------------------
+-- sandoichi on CurseForge 12-26: "using tiny icons theme and the Ready Reminders icons don't seem to show oom effects
+-- when enabled (like fade to blue)". Ready Reminders' When Out of Mana tints the icon; the box hid it. Its owner
+-- hands the tint here (v: true / false, or the game's hidden answer in a fight, which goes straight to the colors and
+-- is never looked at; nil: none) and the box's picture takes it as the icon would: the Small icon, the faint icon.
+-- With letters only the box dims, as it already did out of a fight.
+local function TintBox(s, icon, state, miniOn, tintOn, r, g, b)
+	local tr, tg, tb = rawget(icon, "spTintR") or 1, rawget(icon, "spTintG") or 1, rawget(icon, "spTintB") or 1
+	if state == "on" then
+		if miniOn then s.mini:SetVertexColor(tr, tg, tb) end
+		if tintOn then s.tint:SetVertexColor(tr, tg, tb) end
+		return
+	end
+	if not CreateColor then return end
+	local v = rawget(icon, "spTintV")
+	if not s.cTint then s.cTint, s.cOwn = CreateColor(1, 1, 1, 1), CreateColor(1, 1, 1, 1) end
+	s.cTint:SetRGBA(tr, tg, tb, 1)
+	if miniOn and s.mini.SetVertexColorFromBoolean then
+		s.cOwn:SetRGBA(1, 1, 1, 1)
+		pcall(s.mini.SetVertexColorFromBoolean, s.mini, v, s.cTint, s.cOwn)
+	end
+	if tintOn and s.tint.SetVertexColorFromBoolean then
+		s.cOwn:SetRGBA(r, g, b, 1)
+		pcall(s.tint.SetVertexColorFromBoolean, s.tint, v, s.cTint, s.cOwn)
+	end
+	if not miniOn and not tintOn and s.box.SetVertexColorFromBoolean then
+		s.cTint:SetRGBA(r * DIMMED, g * DIMMED, b * DIMMED, 1)
+		s.cOwn:SetRGBA(r, g, b, 1)
+		pcall(s.box.SetVertexColorFromBoolean, s.box, v, s.cTint, s.cOwn)
+	end
+end
+function SP:ThemeBoxTint(icon, v, r, g, b)
+	if type(icon) ~= "table" then return end
+	local state
+	if secret(v) then state = "hidden" elseif v == true then state = "on" end
+	local same = state == rawget(icon, "spTint") and r == rawget(icon, "spTintR") and g == rawget(icon, "spTintG")
+		and b == rawget(icon, "spTintB")
+	if same and state ~= "hidden" then return end   -- (as it is)
+	local s = skins[icon]
+	if same and s and s.visible then
+		-- a new hidden answer, the same color: the box's picture takes it, nothing else is drawn again (a fight's passes)
+		icon.spTintV = v
+		TintBox(s, icon, state, s.mini:IsShown(), s.tint:IsShown(), s.kR, s.kG, s.kB)
+		return
+	end
+	icon.spTint, icon.spTintR, icon.spTintG, icon.spTintB = state, r, g, b
+	if state == "hidden" then icon.spTintV = v else icon.spTintV = nil end
+	icon.spTintGen = (rawget(icon, "spTintGen") or 0) + 1
+	if s and (on or s.visible or s.force) then Paint(s) end
 end
 
 -- ---- paint -----------------------------------------------------------------
@@ -712,19 +780,23 @@ Paint = function(s)
 	local placed = s.placed
 	if f and f.placed ~= nil then placed = f.placed end
 	local ghost = isEmpty or placed == false or a < GHOST_ALPHA
+	local mode = (f and f.showAs) or (SP.ThemeShowAs and SP:ThemeShowAs(spot)) or "both"
+	-- (3.0.9.26) the icon's own tint (SP:ThemeBoxTint, below): while it is on, the icon's color is that tint, not a
+	-- dimmed look, and the box's picture takes it; with letters only (no picture) the box dims, as before
+	local ownTint = rawget(icon, "spTint")
 	local dim = false
 	if not ghost then
 		local d = icon.IsDesaturated and icon:IsDesaturated()
 		local vr = icon:GetVertexColor()
 		if secret(d) then d = false end
 		if secret(vr) then vr = 1 end
+		if ownTint and mode ~= "letters" then vr = 1 end
 		dim = d and true or ((tonumber(vr) or 1) < 0.95)
 	end
 	local k = ghost and DARK or (dim and DIMMED or 1)
 	r, g, b = r * k, g * k, b * k
 	local da = ghost and 1 or a   -- a ghosted icon's box is solid dark, not see-through
 
-	local mode = (f and f.showAs) or (SP.ThemeShowAs and SP:ThemeShowAs(spot)) or "both"
 	local h, w = icon:GetHeight(), icon:GetWidth()
 	if not h or h < 4 then h = s.host:GetHeight() or 26 end
 	if not w or w < 4 then w = h end
@@ -734,10 +806,16 @@ Paint = function(s)
 	local ulx, uly, _, _, _, _, lrx, lry = icon:GetTexCoord()
 	local shapeKind = ShapeKindOf(isEmpty and EMPTY_SET[emptySpot] and emptySpot or spot)
 	local shape = shapeKind and SP.IconShapeOf and SP:IconShapeOf(shapeKind) or nil
+	-- (3.0.9.26) Icon Border Sides on a square box of the totem or cooldown bar (Ready Reminders keep theirs)
+	local sides = 0
+	if (shapeKind == "totem" or shapeKind == "cooldown") and shape ~= "rounded" and shape ~= "circle" and SP.ThemeBorderSidesOff then
+		sides = SP:ThemeBorderSidesOff()
+	end
+	local tintGen = rawget(icon, "spTintGen")
 
-	if s.visible and s.kShape == shape and s.kFile == file and s.kCode == code and s.kMode == mode and s.kR == r and s.kG == g and s.kB == b
+	if s.visible and s.kShape == shape and (s.kSides or 0) == sides and s.kFile == file and s.kCode == code and s.kMode == mode and s.kR == r and s.kG == g and s.kB == b
 		and s.kA == da and s.kH == h and s.kW == w and s.kTop == top and s.kYield == yield and s.kEmpty == isEmpty
-		and s.kDark == sweepDark and s.tcUlx == ulx and s.tcUly == uly and s.tcLrx == lrx and s.tcLry == lry then
+		and s.kDark == sweepDark and s.tcUlx == ulx and s.tcUly == uly and s.tcLrx == lrx and s.tcLry == lry and s.kTint == tintGen then
 		if not s.noSweeps then Sweeps(s) end   -- a sweep the button made since
 		return
 	end
@@ -745,7 +823,8 @@ Paint = function(s)
 		true, file, code, mode, r, g, b, da, h, w, top, yield, isEmpty, sweepDark
 	s.tcUlx, s.tcUly, s.tcLrx, s.tcLry = ulx, uly, lrx, lry
 	s.sweepDark = sweepDark
-	s.kShape = shape
+	s.kShape, s.kSides = shape, sides
+	s.kTint = tintGen
 
 	-- letters (the dash on an empty box): at most half the box, always inside it
 	local text = isEmpty and "-" or code
@@ -762,7 +841,7 @@ Paint = function(s)
 	local fallbackTint = not isEmpty and not lettersOn and (mode == "letters" or mode == "both")
 	local trim = (ulx == 0 and uly == 0 and lrx == 1 and lry == 1)
 
-	ShapeSkin(s, shape)
+	ShapeSkin(s, shape, sides)
 	s.base:SetShown(shape ~= "flat")   -- Flat: no black edge
 	s.box:SetVertexColor(r, g, b)
 	s.box:SetAlpha(da)
@@ -793,6 +872,11 @@ Paint = function(s)
 	end
 	s.mini:SetShown(miniOn)
 	s.miniBd:SetShown(miniOn)
+	if ownTint then
+		TintBox(s, icon, ownTint, miniOn, tintOn, r, g, b)
+	elseif miniOn then
+		s.mini:SetVertexColor(1, 1, 1)   -- (its own picture: a tint taken off)
+	end
 
 	local shadeOn = mode == "both" and tintOn and lettersOn
 	if shadeOn then s.shade:SetAlpha(da * 0.27) end
@@ -916,6 +1000,10 @@ local function TotemBar()
 				if cb and cb.icon then Skin(cb.icon, "flyout", element) end
 			end
 		end
+	end
+	-- (3.0.9.26, A149) the Call totems panel's totems (ShamanPowerTotemSets.lua): the totem flyouts' boxes
+	for _, b in pairs(SP.callTotemsPanelButtons or EMPTY) do
+		if b.icon then Skin(b.icon, "flyout", b.spElement) end
 	end
 	local da = Named("ShamanPowerAutoDropAll")
 	if da then
@@ -1131,18 +1219,44 @@ local function MinimapPins()
 		SkinNow(type(pin) == "table" and rawget(pin, "icon"), "mod.minimap-boxes")
 	end
 end
+-- the Reactive Totems Bar's buttons (3.0.9.26, A144): the alerts' own spot (Reactive Totems > Alert Icons), Tremor
+-- in Earth's color and the cleansing totems in Water's. An alert that's off gets the dark box, as a totem bar button
+-- with no totem down (Standard keeps today's gray). One force table per skin, made once.
+local REACTIVE_BAR_ELEMENT = { fear = 1, poison = 3, disease = 3 }
+local function ReactiveBar()
+	for id, element in pairs(REACTIVE_BAR_ELEMENT) do
+		local b = Named("ShamanPowerReactiveBar_" .. id)
+		local icon = b and rawget(b, "icon")
+		if icon then
+			SkinNow(icon, "mod.reactive-boxes", element)
+			local s = skins[icon]
+			if s then
+				local f = s.force
+				if not f then f = {}; s.force = f end
+				local placed = not (SP.ReactiveAlertOn and not SP:ReactiveAlertOn(id))
+				if f.placed ~= placed then
+					f.placed = placed
+					if on then Paint(s) end
+				end
+			end
+		end
+	end
+end
 local function Reminders()
 	local tr = Named("ShamanPowerTremorReminderFrame")
 	if tr then SkinNow(rawget(tr, "icon"), "mod.tremor-box", 1) end
 	for key, f in pairs(SP.readyReminderFrames or EMPTY) do
 		if type(f) == "table" then
 			local entry = rawget(f, "entry")
-			SkinNow(rawget(f, "icon"), "mod.readyreminders-boxes", REMINDER_ELEMENT[key], entry and CodeFromName(entry.name))
+			-- (3.0.9.26) a totem's reminder: its element's color, as its totem bar button
+			local element = REMINDER_ELEMENT[key] or (entry and type(entry.totem) == "table" and entry.totem.element) or nil
+			SkinNow(rawget(f, "icon"), "mod.readyreminders-boxes", element, entry and CodeFromName(entry.name))
 		end
 	end
 	for _, f in pairs(SP.reactiveFrames or EMPTY) do
 		if type(f) == "table" then SkinNow(rawget(f, "icon"), "mod.reactive-boxes") end
 	end
+	ReactiveBar()
 	local host = SP.expiringAlertsFrame
 	if type(host) == "table" and host.GetChildren then AlertKids(host:GetChildren()) end
 	MinimapPins()
@@ -1482,6 +1596,7 @@ local function EnsureHooks()
 		"CreateSPRangeTotemButton", "CreateESTrackerButton", "CreateShieldChargeDisplays", "CreateCallerButtonFrame",
 		"BuildCallerMTButton", "TotemPlatesDemo", "ApplyCompactStyle", "ApplyCompactButtonLayout", "SetGridStyle",
 		"SetTotemBarStyle", "RefreshBlizzardTotemBar", "CreateRangeCounterText", "UpdateTotemProgressBarPositions",
+		"CallTotemsPanelBuilt",   -- (3.0.9.26) the Call totems panel made new totem buttons
 	}) do
 		after(SP, name, QueueScan)
 	end
@@ -1512,6 +1627,7 @@ local function EnsureHooks()
 	for _, name in ipairs({
 		"CreateReadyReminderFrame", "TremorReminderShow", "TremorReminderTest", "TremorDemo",
 		"CreateReactiveTotemFrame", "CreateAllReactiveFrames", "ProcessAlertQueue",
+		"ReactiveBarRefresh", "SetReactiveAlertOn",   -- (the Reactive Totems Bar made, an alert turned off or on)
 	}) do
 		after(SP, name, function() if on then Reminders() end end)
 	end
